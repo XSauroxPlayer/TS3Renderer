@@ -37,4 +37,4 @@ def test_a_record_without_a_tree_and_bad_records():
     with pytest.raises(NotImplementedError):
         tree.read(record(node(0x12345678, 1.0)))
     with pytest.raises(ValueError):
-        tree.read(record(node(tree.RESET, 1.0)) + b'\0')
+        tree.read(record(node(tree.RESET, 1.0) + bytes(1)))
