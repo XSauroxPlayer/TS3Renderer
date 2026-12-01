@@ -8,6 +8,7 @@ engine.ik.evaluate, against the node's own output. Worst difference per bone the
 from __future__ import annotations
 
 import os
+import struct
 import sys
 
 import numpy as np
@@ -47,6 +48,13 @@ def resolver(aims: dict, update: int):
     return resolve
 
 
+def weight(node) -> tuple:
+    """engine.ik.evaluate's weight and drop for a recorded IK node: the weight only when the node applies it."""
+    before = np.frombuffer(node.ctx_before, '<f4')
+    w = ik.smooth(struct.unpack_from('<f', node.raw, 0x24)[0], before[0x90 // 4], before[0x50 // 4])
+    return (w if node.raw[0x28] else None), before[0x114 // 4]
+
+
 def main(argv: list[str]) -> int:
     rec = ts3rec.read(argv[1])
     lib = pkg.game()
@@ -70,7 +78,7 @@ def main(argv: list[str]) -> int:
             reqs = requests(child)
             ids = {t.object_id for r in reqs for g in r.groups for t in g.targets if t.object_id}
             out = ik.evaluate(rig, child.local, reqs, next(iter(ids & self_ids), 0), node.vtable == VT_IK_SINGLE,
-                              resolver(aims, node.update), np.frombuffer(node.ctx_before, '<f4')[0:16])
+                              resolver(aims, node.update), np.frombuffer(node.ctx_before, '<f4')[0:16], *weight(node))
             d = np.abs(np.nan_to_num(out - node.local))[:, [0, 1, 2, 4, 5, 6, 7]].max(axis=1)
             for b in np.nonzero(d > 0)[0]:
                 k = (node.vtable, rig.names[b])

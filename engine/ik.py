@@ -31,6 +31,11 @@ SMALL = F(9.999999974752427e-07)    # DAT_00fcc51c
 WEIGHT_GATE = F(2.0 ** -16)         # DAT_00fc231c: weights at or under it do not count
 EPSILON = F(2.0 ** -23)             # DAT_00fc232c
 IDENTITY = (ZERO, ZERO, ZERO, ONE)
+WEIGHT_RATE = F(5.0)                # DAT_01150624: the node weight moves by at most this much per second
+WEIGHT_MIN, WEIGHT_MAX = F(0.5), ONE    # DAT_01150628, DAT_0115062c (the wish itself is held in 0.5..1.5)
+WISH_MAX = F(1.5)                   # DAT_01150634
+PELVIS = 'b__Pelvis__'
+LEG_CHAINS, ROOT_CHAIN = (2, 3), 4  # rig chain indices the weight acts on
 
 
 @dataclass
@@ -296,8 +301,9 @@ def arc(a, b) -> tuple:
 
 
 def solve(rig: rigmod.Rig, chain: rigmod.IkChain, local: list, model: list, target: tuple,
-          swivel: float = 0.0, k1: float = 0.001, k2: float = 0.01) -> None:
+          swivel: float = 0.0, k1: float = 0.001, k2: float = 0.01, pole: tuple | None = None) -> None:
     """FUN_0057d990: one chain towards a model-space frame (position, quaternion), in place on the local frames.
+    pole is the position of the chain's pole when it is not the pole bone's own.
 
     The model frames of the chain's bones follow; those of the bones under them are the caller's to rebuild."""
     tpos, tquat = target
@@ -315,7 +321,8 @@ def solve(rig: rigmod.Rig, chain: rigmod.IkChain, local: list, model: list, targ
         e = (model[mid][0] - p0[0], model[mid][1] - p0[1], model[mid][2] - p0[2])
         l1 = _sq(e)
         l2 = _sq((model[last][0] - model[mid][0], model[last][1] - model[mid][1], model[last][2] - model[mid][2]))
-        pole = model[chain.pole]
+        if pole is None:
+            pole = model[chain.pole]
         n = _cross((pole[0] - p0[0], pole[1] - p0[1], pole[2] - p0[2]), d)
         r = _rsqrt2(_sq(n))
         n = (r * n[0], r * n[1], r * n[2])
@@ -350,6 +357,39 @@ def solve(rig: rigmod.Rig, chain: rigmod.IkChain, local: list, model: list, targ
     q = matrix_quat(matrix(model[last]))
     inverse = (ZERO - q[0], ZERO - q[1], ZERO - q[2], q[3])
     local[last][4:8] = mul(local[last][4:8], mul(inverse, tquat))
+
+
+def smooth(wish: float, previous: float, dt: float) -> F:
+    """The node's weight for this evaluation (FUN_00550920 at 00550939..00550ad1): the weight the node holds
+    (+0x24), kept in 0.5..1.5, approached from the previous evaluation's (context +0x90) by at most 5 per second
+    of the context's dt (+0x50), then kept in 0.5..1. The node keeps the result and leaves it at context +0x110."""
+    rate = F(dt) * WEIGHT_RATE
+    t = F(wish) if WEIGHT_MIN - F(wish) < ZERO else WEIGHT_MIN
+    t = WISH_MAX if WISH_MAX - t < ZERO else t
+    step = t - F(previous)
+    low = F(-0.0) - rate
+    step = step if step > low else low
+    step = step if rate > step else rate
+    w = step + F(previous)
+    w = w if WEIGHT_MIN - w < ZERO else WEIGHT_MIN
+    return WEIGHT_MAX if WEIGHT_MAX - w < ZERO else w
+
+
+def weigh(rig: rigmod.Rig, c: int, pos: tuple, pole: tuple, model: list, weight: F, drop: F) -> tuple:
+    """A chain's target position and pole position under a node weight other than 1 (FUN_00550920 at
+    00553766..00553991). A leg's third coordinate is taken from the pelvis' towards the target's by the weight, and
+    the pole moves by that same weighted difference (not by what the target moved); the target is then lowered by
+    the context's +0x114 when that is positive. The root's third coordinate is scaled by the weight."""
+    if c in LEG_CHAINS:
+        base = model[rig.index(PELVIS)][2] if PELVIS in rig.names else ZERO
+        step = ((pos[0] - pos[0]) * weight, (pos[1] - pos[1]) * weight, (pos[2] - base) * weight)
+        pos = (pos[0] + step[0], pos[1] + step[1], base + step[2])
+        pole = (pole[0] + step[0], pole[1] + step[1], pole[2] + step[2])
+        if drop > ZERO:
+            pos = (pos[0] - ZERO, pos[1] - drop, pos[2] - ZERO)
+    elif (c == ROOT_CHAIN or (c == 0 and len(rig.chains) == 1)) and ONE > weight:
+        pos = (pos[0], pos[1], pos[2] * weight)
+    return pos, pole
 
 
 def order(rig: rigmod.Rig, requests: list[Request], self_id: int) -> list[int]:
@@ -387,9 +427,11 @@ def order(rig: rigmod.Rig, requests: list[Request], self_id: int) -> list[int]:
 
 
 def evaluate(rig: rigmod.Rig, local: np.ndarray, requests: list[Request], self_id: int, single_bone: bool,
-             resolve: Resolver | None = None, world=None) -> np.ndarray:
+             resolve: Resolver | None = None, world=None, weight: float | None = None,
+             drop: float = 0.0) -> np.ndarray:
     """The node's output for its child's output and the requests the child left, both float32 (n, 12). resolve and
-    world (the Sim's world matrix, 16 floats) serve the targets on other objects.
+    world (the Sim's world matrix, 16 floats) serve the targets on other objects. weight is the node's weight
+    (smooth) when the node applies it (its byte +0x28), drop the context's float +0x114.
 
     single_bone picks the chains the node solves: the inner node (vtable FC3448) takes the chains of one bone, the
     outer one (FC3488) those of more."""
@@ -404,7 +446,12 @@ def evaluate(rig: rigmod.Rig, local: np.ndarray, requests: list[Request], self_i
         target = target_frame(request, self_id, model, resolve, world)
         if target is None:
             continue
-        solve(rig, chain, frames, model, target)
+        pole = None
+        if weight is not None and F(weight) != ONE:
+            at = tuple(model[chain.pole][0:3]) if chain.pole >= 0 else (ZERO,) * 3
+            pos, pole = weigh(rig, c, target[0], at, model, F(weight), F(drop))
+            target = pos, target[1]
+        solve(rig, chain, frames, model, target, pole=pole)
         # The game rebuilds span bones, one short of the last bone under the chain: that one keeps its old frame.
         rebuild(rig, frames, model, range(chain.bones[0], chain.bones[0] + chain.span))
     out = np.array(frames, np.float32)

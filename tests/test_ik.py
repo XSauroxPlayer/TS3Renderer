@@ -86,6 +86,42 @@ def test_target_frame_on_a_slot_takes_the_slot_position_and_both_rotations():
     np.testing.assert_allclose(quat, (0, 0, 1, 0), atol=2e-7)
 
 
+def test_foreign_frame_is_the_slot_seen_from_the_sim():
+    eye = np.eye(4, dtype=np.float32)
+    sim, obj, slot = eye.copy(), eye.copy(), eye.copy()
+    sim[3, 0:3], obj[3, 0:3], slot[3, 0:3] = (1, 0, 0), (5, 2, 0), (0, 0, 3)
+    quat, pos = ik.foreign_frame(sim, obj, slot, tuple(ik.F(v) for v in UNIT))
+    np.testing.assert_array_equal(pos, (4, 2, 3))
+    np.testing.assert_allclose(quat, UNIT, atol=2e-7)
+    sim[0, 0:3], sim[2, 0:3] = (0, 0, -1), (1, 0, 0)        # the Sim turned a quarter about the second axis
+    quat, pos = ik.foreign_frame(sim, obj, slot, tuple(ik.F(v) for v in UNIT))
+    np.testing.assert_allclose(pos @ sim[0:3, 0:3], (4, 2, 3), atol=1e-6)
+
+
+def test_smooth_follows_the_wish_at_five_per_second_within_half_and_one():
+    assert ik.smooth(1.0, 1.0, 0.1) == 1.0
+    assert ik.smooth(0.0, 1.0, 0.01) == ik.F(-0.05) + ik.F(1.0)
+    assert ik.smooth(0.0, 0.5, 0.01) == 0.5
+    assert ik.smooth(9.0, 0.9, 0.01) == ik.F(0.01) * ik.F(5.0) + ik.F(0.9)
+    assert ik.smooth(9.0, 0.99, 1.0) == 1.0
+    assert ik.smooth(0.75, 1.0, 1.0) == 0.75
+
+
+def test_weigh_moves_a_leg_target_and_its_pole_and_scales_the_root():
+    rig = make_rig([-1] * 5, [chain((i,), 1) for i in range(5)])
+    rig.names[1] = ik.PELVIS
+    model = model_of(rig, pose([(0, 0, 0), (0, 1, 2), (0, 0, 0), (0, 0, 0), (0, 0, 0)]))
+    half, zero = ik.F(0.5), ik.F(0.0)
+    pos, pole = ik.weigh(rig, 2, (ik.F(1), ik.F(3), ik.F(6)), (ik.F(7), ik.F(8), ik.F(9)), model, half, zero)
+    assert pos == (1, 3, 4) and pole == (7, 8, 11)
+    pos, pole = ik.weigh(rig, 3, (ik.F(1), ik.F(3), ik.F(6)), (ik.F(7), ik.F(8), ik.F(9)), model, half, half)
+    assert pos == (1, 2.5, 4)
+    pos, pole = ik.weigh(rig, 4, (ik.F(1), ik.F(3), ik.F(6)), (zero,) * 3, model, half, half)
+    assert pos == (1, 3, 3) and pole == (0, 0, 0)
+    pos, pole = ik.weigh(rig, 0, (ik.F(1), ik.F(3), ik.F(6)), (zero,) * 3, model, half, half)
+    assert pos == (1, 3, 6)
+
+
 def test_order_puts_a_chain_after_the_one_its_target_sits_under():
     rig = make_rig([-1, 0, 1, 2, 0, 4, 5], [chain((4, 5, 6), 2), chain((1, 2, 3), 2)])
     none = ik.Request(0.0)

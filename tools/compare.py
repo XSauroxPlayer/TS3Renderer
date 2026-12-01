@@ -100,7 +100,8 @@ class Engine:
             ids = {t.object_id for r in reqs for g in r.groups for t in g.targets if t.object_id}
             return ('IK root' if vt == VT_IK_SINGLE else 'IK limbs',
                     ik.evaluate(rig, kids[0], reqs, next(iter(ids & self.self_ids), 0), vt == VT_IK_SINGLE,
-                                iktool.resolver(self.aims, node.update), np.frombuffer(node.ctx_before, '<f4')[0:16]))
+                                iktool.resolver(self.aims, node.update), np.frombuffer(node.ctx_before, '<f4')[0:16],
+                                *iktool.weight(node)))
         elif vt == VT_LOOKAT and len(kids) == 1:
             *offset, object_id, slot = lookattool.BODY.unpack_from(node.raw, 0x30)
             aim = None

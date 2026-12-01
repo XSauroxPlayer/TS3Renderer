@@ -147,8 +147,19 @@ float32 nell'ordine di operazioni del gioco e usa le istruzioni `rsqrtss`/`rcpss
   rotazione del bersaglio.
 - **Catena di un osso** (radice): posizione = bersaglio portato nel genitore con l'inversa per cofattori
   (`FUN_00562220`), poi la rotazione del bersaglio come sopra.
-- Non riprodotto perché mai attivo in registrazione: l'interpolazione gambe/bacino del nodo (flag +0x28 con
-  +0x24 diverso da 1) e i bersagli su altri oggetti (servono le loro matrici: `resolve` in `engine/ik.py`).
+- **Bersaglio su uno slot di un altro oggetto** (`foreign_frame`; scena del computer, 1594 valutazioni a 0): il
+  nodo chiede il componente dell'oggetto al contesto (+0x48); se non lo trova il bersaglio è saltato. Posizione:
+  origine dello slot per la matrice mondo dell'oggetto, `s.w*W3 + ((s.x*W0 + s.y*W1) + s.z*W2)`, più la posizione
+  del Sim per -1, poi ruotata con l'inverso del quaternione mondo del Sim (`t = q×v + w·v`, `(q×t)*2 + v`).
+  Quaternione: `unit(inv ⊗ unit(Qoggetto ⊗ unit(Qslot ⊗ bersaglio)))`, i quaternioni presi dalle matrici.
+- **Peso del nodo** (`smooth`, `weigh`; scena del trasporto, 641 valutazioni a 0). A ogni valutazione il peso
+  voluto (+0x24), tenuto in 0,5..1,5, è avvicinato a partire dal peso precedente (contesto +0x90) di al più
+  `dt * 5`, poi tenuto in 0,5..1; il risultato torna nel nodo e va nel contesto a +0x110. Se il byte +0x28 del
+  nodo è acceso e il peso non è 1, il bersaglio cambia prima della soluzione. Catene 2 e 3 del rig (gambe): la
+  terza coordinata diventa `bacino + (bersaglio - bacino) * peso` (bacino = `b__Pelvis__` nello spazio modello, 0
+  se l'osso manca), e **al palo** si somma lo stesso `(bersaglio - bacino) * peso` (non lo spostamento del
+  bersaglio); se il contesto ha +0x114 > 0 lo si toglie dalla seconda coordinata del bersaglio. Catena 4 (radice,
+  o la 0 di un rig con una sola catena) con peso < 1: terza coordinata per il peso. Costanti a `0x1150620..34`.
 
 **Nodo sguardo** (`FUN_00559360`; `engine/lookat.py`, `python tools/lookat.py <rec>`): 2092 valutazioni, stato
 nel contesto e ossa identici al bit. Cambia solo i quaternioni di `b__Neck__`, `b__Head__`, `b__LeftEye__` e
