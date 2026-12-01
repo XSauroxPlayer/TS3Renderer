@@ -15,7 +15,7 @@ pacchetti del gioco (letti dalla cartella di installazione, mai copiati nel repo
 - `engine/pose.py`: clip campionata al tempo t (`sample`), nodo additivo, matrici delle ossa (`matrices`), tutto
   in float32 nell'ordine di operazioni del gioco. Le matrici sono nello spazio del modello, in vettori riga, come
   le scrive il registratore: `M[i] = L[i] @ M[genitore]`.
-- `engine/mixer.py`, `engine/blend.py`, `engine/ik.py`, `engine/lookat.py`: gli altri nodi dell'albero di pose
+- `engine/mixer.py`, `engine/blend.py`, `engine/ik.py`, `engine/lookat.py`, `engine/heading.py`: gli altri nodi dell'albero di pose
   (`docs/albero-pose.md`).
 
 ## Albero intero identico al bit (2026-12-01, formato 4)

@@ -53,7 +53,7 @@ scrittura/lettura comuni (0x54C5F0 / 0x54C3E0).
 | FC2554 | B3F291F8 | 55D2E0 | posa in cache di un fotogramma |
 | FC25D8 | 06662B00 | 55D4B0 | |
 | FC2604 | 06B264EA | 55DCB0 | sopra una clip che sta uscendo (peso che scende) |
-| FC2678 | 073BB514 | 55E8A0 | |
+| FC2678 | 073BB514 | 55E8A0 | **direzione** (`engine/heading.py`; scena sit, 907 valutazioni a 0): passa la posa del figlio; se il contesto lo chiede (byte +0x54, bit 2) porta l'angolo che tiene (+0x38) in -π..π, lo tiene entro ±π/2, lo avvicina dall'angolo precedente (contesto +0x9C) di al più `dt / 0,1 * π` e lo lascia nel contesto (+0x11C, byte +0x160 a 1). Nei modi (+0x50) 0x100, 0x10000, 0x900, 0xA00, 0xB00 gira attorno al secondo asse `b__Neck__` di 0,66 volte l'angolo e `b__Spine0__` di 0,33 (`q_giro ⊗ q_osso`, seno e coseno x87 del mezzo angolo, nessuna normalizzazione). Modo 0x800: niente. Gli altri modi (secondo angolo a +0x3C, contesto +0xA0/+0x120) mai visti, non riprodotti |
 | FC2848 | 0B1DC7DC | 562970 | |
 | FC2950 | 0BB6D0A5 | 5655E0 | |
 | FC29A8 | 0BFF764E | 565980 | |

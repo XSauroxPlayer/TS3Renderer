@@ -19,7 +19,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from engine import blend, ik, lookat, mixer, pkg, pose  # noqa: E402
+from engine import blend, heading, ik, lookat, mixer, pkg, pose  # noqa: E402
 from engine import clip as clipmod  # noqa: E402
 from engine import rig as rigmod  # noqa: E402
 
@@ -32,7 +32,7 @@ import ts3rec  # noqa: E402
 from frameblend import trees_of  # noqa: E402
 
 VT_ADDITIVE, VT_FRAME_BLEND = 0xFC2174, 0xFC21F8
-VT_SWAY = 0xFC2678
+VT_HEADING = 0xFC2678
 VT_BLEND, VT_OUTGOING = blendtool.VT_BLEND, blendtool.VT_OUTGOING
 VT_IK_SINGLE, VT_IK_LIMBS = iktool.VT_IK_SINGLE, iktool.VT_IK_LIMBS
 VT_LOOKAT, VT_MIXER = lookattool.VT_LOOKAT, mixertool.VT_MIXER
@@ -92,8 +92,16 @@ class Engine:
             out, _ = blend.evaluate(rig, kids[0], kids[1], blendtool.child_weight(nodes[below[1]]),
                                     self.masks.of(nodes, i, len(node.local)), node.local)
             return 'blend of two', out
-        elif vt in (VT_BLEND, VT_OUTGOING, VT_SWAY) and len(kids) == 1:
+        elif vt in (VT_BLEND, VT_OUTGOING) and len(kids) == 1:
             return 'pass-through', kids[0]
+        elif vt == VT_HEADING and len(kids) == 1:
+            before = np.frombuffer(node.ctx_before, '<f4')
+            out, angle = heading.evaluate(rig, kids[0], struct.unpack_from('<I', node.raw, 0x50)[0],
+                                          struct.unpack_from('<f', node.raw, 0x38)[0], before[0x9C // 4],
+                                          before[0x50 // 4], bool(node.ctx_before[0x54] & heading.ACTIVE))
+            if angle is not None and angle != np.frombuffer(node.ctx, '<f4')[0x11C // 4]:
+                raise SystemExit(f'update {node.update}: heading angle {angle!r} differs from the recorded one')
+            return 'heading', out
         elif vt == VT_ADDITIVE and len(kids) == 1 and node.additive in self.buffers:
             return 'additive', pose.add_deltas(kids[0], self.buffers[node.additive].local)
         elif vt in (VT_IK_SINGLE, VT_IK_LIMBS) and len(kids) == 1:
