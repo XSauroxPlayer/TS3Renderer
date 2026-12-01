@@ -145,22 +145,39 @@ def poses_by_object(rec: Recording) -> dict[int, list[Pose]]:
     return by_obj
 
 
+# The native object keeps its script ObjectId at obj+0x10 (found with id_offsets on the F1 in-game recording: Sims and
+# a computer, also present at comp+0x10).
+OBJECT_ID_AT = 0x10
+
+
+def object_id(raw: Obj) -> int:
+    return struct.unpack_from('<Q', raw.obj_head, OBJECT_ID_AT)[0] if len(raw.obj_head) >= OBJECT_ID_AT + 8 else 0
+
+
 def identify(rec: Recording, max_distance: float = 0.3) -> dict[int, ManifestObj]:
-    """Ties native objects to manifest objects: the manifest object nearest to the first recorded world position
-    (translation in row 3), when within max_distance metres and not closer to another native object."""
+    """Ties native objects to manifest objects: by the ObjectId in the object dump, else by the manifest object
+    nearest to the first recorded world position (translation in row 3), when within max_distance metres and not
+    closer to another native object."""
     objs = manifest(rec)
     if not objs:
         return {}
+    by_id = {m.object_id: m for m in objs}
+    tied: dict[int, ManifestObj] = {}
+    for obj, raw in rec.objs.items():
+        if object_id(raw) in by_id:
+            tied[obj] = by_id[object_id(raw)]
+    taken = {m.object_id for m in tied.values()}
     where = np.array([m.position for m in objs])
     best: dict[int, tuple[float, int]] = {}
     for obj, poses in poses_by_object(rec).items():
-        if not obj:
+        if not obj or obj in tied:
             continue
         d = np.linalg.norm(where - poses[0].world[3, :3], axis=1)
         i = int(d.argmin())
-        if d[i] <= max_distance and (i not in best or d[i] < best[i][0]):
+        if d[i] <= max_distance and objs[i].object_id not in taken and (i not in best or d[i] < best[i][0]):
             best[i] = (float(d[i]), obj)
-    return {obj: objs[i] for i, (_, obj) in best.items()}
+    tied.update({obj: objs[i] for i, (_, obj) in best.items()})
+    return tied
 
 
 def id_offsets(rec: Recording, tied: dict[int, ManifestObj]) -> list[str]:

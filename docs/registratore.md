@@ -75,7 +75,16 @@ secondo per oggetto). Verificato con `tools/f0_check.py`:
   `0xD43300F4_00000000` e uno ha 0. Serve il mod sonda (F1) per legare il puntatore dell'oggetto all'id dello script.
 
 ## Identità degli oggetti (F1)
-`tools/ts3rec.py` lega ogni oggetto nativo all'oggetto del manifesto più vicino alla sua prima posizione registrata
-(traslazione della matrice del mondo), entro 30 cm, e cerca poi l'`ObjectId` di ciascun oggetto legato nei byte
-salvati di oggetto e componente: se compare sempre allo stesso scostamento, quello è il campo nativo dell'id e il
-registratore potrà scriverlo direttamente. Da verificare nella prossima prova in gioco.
+L'oggetto nativo tiene l'`ObjectId` dello script a `obj+0x10` (anche a `comp+0x10`): verificato nella prova in
+gioco del 2026-12-01 (registrazione `20261201-141920_f1`) su tre Sim e un computer, e presente anche nell'oggetto
+fuori dal manifesto. Il registratore salva già quei byte, quindi `identify()` in `tools/ts3rec.py` lega ogni oggetto
+nativo al manifesto per id; solo se l'id manca usa l'oggetto del manifesto più vicino alla prima posizione registrata,
+entro 30 cm. `id_offsets()` resta per ricontrollare lo scostamento dopo una patch del gioco.
+
+Prova del 2026-12-01: `ts3r_rec 6 f1` dalla console ha scritto il comando, il registratore ha registrato 6 s
+(1441 pose, 5 oggetti), il manifesto aveva 62 oggetti e i nomi delle ossa sono arrivati dalle stringhe native.
+Misura di controllo: la mano destra di Samuel Oak seduto al computer sta a 11-13 cm dall'osso `_bind_0_mouse`.
+
+Se un comando della sonda fallisce, la sonda mostra una notifica e scrive `TS3RendererProbe_Error_*.xml` nella cartella
+dei documenti di The Sims 3: la console del gioco ingoia le eccezioni senza dire nulla. All'avvio del mondo la sonda
+scrive `TS3RendererProbe_Info_*.xml` ("commands registered"): se manca, il pacchetto non è stato caricato.

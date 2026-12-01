@@ -31,6 +31,7 @@ namespace TS3RendererProbe
             Register("ts3r_rec", "TS3Renderer: ts3r_rec [seconds] [label] records the scene with TS3Rec.asi.", OnRec);
             Register("ts3r_mark", "TS3Renderer: ts3r_mark <text> marks the running recording.", OnMark);
             Register("ts3r_stop", "TS3Renderer: ts3r_stop stops the running recording.", OnStop);
+            Recorder.Info("commands registered");
         }
 
         private static void Register(string name, string help, CommandHandler handler)
@@ -39,26 +40,54 @@ namespace TS3RendererProbe
             Commands.sGameCommands.Register(name, help, Commands.CommandType.General, handler);
         }
 
+        // The console swallows exceptions from command handlers: each handler reports its own.
         private static int OnRec(object[] parameters)
         {
-            float seconds = 10f;
-            string label = "rec";
-            if (parameters.Length > 0) float.TryParse(parameters[0].ToString(), out seconds);
-            if (parameters.Length > 1) label = parameters[1].ToString();
-            Notify("TS3Renderer: " + Recorder.Start(seconds, label));
+            try
+            {
+                float seconds = 10f;
+                string label = "rec";
+                if (parameters.Length > 0) float.TryParse(parameters[0].ToString(), out seconds);
+                if (parameters.Length > 1) label = parameters[1].ToString();
+                Notify("TS3Renderer: " + Recorder.Start(seconds, label));
+            }
+            catch (Exception ex)
+            {
+                Fail("ts3r_rec", ex);
+            }
             return 1;
         }
 
         private static int OnMark(object[] parameters)
         {
-            Recorder.Mark(string.Join(" ", Array.ConvertAll(parameters, delegate (object p) { return p.ToString(); })));
+            try
+            {
+                Recorder.Mark(string.Join(" ", Array.ConvertAll(parameters, delegate (object p) { return p.ToString(); })));
+            }
+            catch (Exception ex)
+            {
+                Fail("ts3r_mark", ex);
+            }
             return 1;
         }
 
         private static int OnStop(object[] parameters)
         {
-            Recorder.Stop();
+            try
+            {
+                Recorder.Stop();
+            }
+            catch (Exception ex)
+            {
+                Fail("ts3r_stop", ex);
+            }
             return 1;
+        }
+
+        private static void Fail(string command, Exception ex)
+        {
+            Notify("TS3Renderer: " + command + " failed: " + ex.Message);
+            Recorder.Error(command, ex);
         }
 
         internal static void Notify(string text)

@@ -44,7 +44,7 @@ def recording() -> ts3rec.Recording:
         rec.poses.append(pose(int(t * FREQ), 0xA0, (10 + 0.5 * t, 0, 20), [(0, 0, 0), (slide, foot_y, 0)]))
         rec.poses.append(pose(int(t * FREQ), 0xB0, (12, 0, 20), [(0, 0, 0), (0, 0.5, 0)]))
     obj_head = bytearray(ts3rec.OBJ_HEAD_BYTES)
-    struct.pack_into('<Q', obj_head, 0x48, SIM_ID)
+    struct.pack_into('<Q', obj_head, ts3rec.OBJECT_ID_AT, SIM_ID)
     rec.objs[0xA0] = ts3rec.Obj(0xA0, 0, bytes(obj_head), bytes(ts3rec.COMP_HEAD_BYTES))
     return rec
 
@@ -60,7 +60,16 @@ def test_identify_ties_native_objects_by_start_position():
     rec = recording()
     tied = ts3rec.identify(rec)
     assert {obj: m.object_id for obj, m in tied.items()} == {0xA0: SIM_ID, 0xB0: CHAIR_ID}
-    assert ts3rec.id_offsets(rec, tied) == ['obj+0x48']
+    assert ts3rec.id_offsets(rec, tied) == ['obj+0x10']
+
+
+def test_identify_prefers_the_object_id():
+    rec = recording()
+    # The Sim starts far from its manifest position: the ObjectId at obj+0x10 still ties it.
+    for p in rec.poses:
+        if p.obj == 0xA0:
+            p.world[3, 0] += 5
+    assert ts3rec.identify(rec)[0xA0].object_id == SIM_ID
 
 
 def test_dist_and_slide(capsys):
