@@ -87,7 +87,7 @@ Dal basso verso l'alto, confrontando l'uscita di ogni nodo con quella del figlio
 | Miscelatore 93DFFDC3 | le ossa senza curva tornano alla posa di riposo del rig (84 slot); il resto cambia di 1e-7 | riprodotto |
 | F40282A6 | somma il buffer additivo del contesto (+0x4C): posizione, quaternione, scala | riprodotto: posizione e scala identiche al bit, quaternione 1,8e-7 |
 | IK FC3448 | solo `b__ROOT_bind__` (catena di un osso) | riprodotto, identico al bit |
-| 87EB0331 | quaternioni di collo, testa e occhi (sguardo) | da fare |
+| 87EB0331 | quaternioni di collo, testa e occhi (sguardo) | riprodotto, identico al bit |
 | IK FC3488 | quaternioni di coscia, polpaccio, piede, braccio, avambraccio, mano | riprodotto, identico al bit |
 | D4E4CCF8 | miscela i due fotogrammi | riprodotto, 1,5e-7 |
 | matrici | `M[i] = L[i] @ M[genitore]`, scala sulle righe della rotazione | riprodotto, 6,6e-7 |
@@ -127,6 +127,37 @@ float32 nell'ordine di operazioni del gioco e usa le istruzioni `rsqrtss`/`rcpss
   (`FUN_00562220`), poi la rotazione del bersaglio come sopra.
 - Non riprodotto perché mai attivo in registrazione: l'interpolazione gambe/bacino del nodo (flag +0x28 con
   +0x24 diverso da 1) e i bersagli su altri oggetti (servono le loro matrici: `resolve` in `engine/ik.py`).
+
+**Nodo sguardo** (`FUN_00559360`; `engine/lookat.py`, `python tools/lookat.py <rec>`): 2092 valutazioni, stato
+nel contesto e ossa identici al bit. Cambia solo i quaternioni di `b__Neck__`, `b__Head__`, `b__LeftEye__` e
+`b__RightEye__`. Le ossa sono cercate per nome al caricamento del rig (`FUN_0057b6e0`: `b__Spine1__` a rig+0xBC,
+collo +0xC0, testa +0xC4, `b__EyeArea__` +0xCC, occhi +0xD0 e +0xD4; senza `b__Neck__` il rig usa
+`b__Neck0..3__` e `FUN_00556550`, mai visto). Passi:
+
+- **Stato:** il nodo legge dal contesto bersaglio (+0x60), peso (+0x70), imbardata, beccheggio e rollio
+  dell'aggiornamento prima (+0x78, +0x7C, +0x80) e scrive quelli nuovi a +0xE0, +0xF0, +0xF8, +0xFC, +0x100
+  (+0xF4: quanto l'animazione gira già la testa).
+- **Bersaglio:** id oggetto 0 = nessuno: il bersaglio resta quello di prima e il peso scende di `dt / 0,5`. Con
+  un oggetto il peso sale di `dt / 0,5` (limitato a 0..1) e il bersaglio è, in spazio mondo, la traslazione della
+  matrice dello slot portata nella matrice dell'oggetto, più lo scostamento del nodo (+0x30) ruotato con
+  l'oggetto. Senza slot e senza scostamento il gioco mira a tre quarti dell'altezza del riquadro dell'oggetto:
+  mai registrato, il motore lo rifiuta.
+- **Angoli:** direzione dall'osso `b__EyeArea__` al bersaglio, portata nello spazio modello; imbardata e beccheggio
+  sono gli angoli tra l'avanti (+z) della testa e quella direzione, schiacciati sui piani XZ e YZ, limitati a 65°
+  e 20°. Un beccheggio positivo si riduce fino a un decimo con il quadrato di `|imbardata| / 65°`.
+- **Dissolvenza:** `k = min(1, |d| * 2/π)`, con `d` l'angolo tra l'avanti della testa e quello di `b__Spine1__`
+  corretto con la differenza che hanno a riposo: più l'animazione gira la testa, meno lo sguardo conta (angoli
+  moltiplicati per `1 - k`, peso al massimo `1 - k`).
+- **Inseguimento** (`FUN_0055e1a0`): ogni angolo si avvicina al valore voluto di al più `dt / 0,6 * 2 * limite`.
+- **Rollio:** voluto = `-segno(f) * (1 - |f|) * 10°` con `f = imbardata / 65`, mai meno di quanto la testa è già
+  inclinata da quella parte; il nodo applica la differenza inseguita.
+- **Ossa:** collo = locale ⊗ beccheggio/2 attorno a x ⊗ imbardata/2 attorno all'asse y del modello portato
+  nell'osso; testa uguale (dopo aver ricostruito il collo) più il rollio attorno a z. Ogni osso è miscelato con il
+  vecchio per il peso: slerp, o lerp normalizzato sotto i 5°.
+- **Occhi** (`FUN_005556f0`, `FUN_00556070`): rotazione dall'avanti dell'occhio al bersaglio, al più 30°,
+  miscelata con lo stesso peso.
+- **Aritmetica:** norme e prodotti scalari dei quaternioni a coppie, `(w² + y²) + (z² + x²)`; quelli dei vettori
+  `(z² + y²) + x²`; rsqrt con uno o due passi di Newton secondo il punto; inversa con `rcp` e due passi.
 
 **Corpo nel flusso** dei nodi IK e sguardo: IK = `u8` (+0x28), `u8` (+0x29), `f32` (+0x24, peso che il nodo
 insegue nel tempo con `dt`); sguardo = `vec3` (+0x30), `u64` (+0x40), `u32` (+0x48). Stanno tutti nei primi 0x400
