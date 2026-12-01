@@ -37,12 +37,23 @@ def requests(node: ts3rec.Node) -> list[ik.Request]:
     return out
 
 
+def resolver(aims: dict, update: int):
+    """engine.ik's lookup of another object's slot, from the recorded targets ((update, object, slot) -> Target)."""
+    def resolve(object_id: int, slot: int):
+        t = aims.get((update, object_id, slot))
+        if t is None or (t.comp and not t.has_slot):
+            raise SystemExit(f'update {update}: IK target {object_id:X} slot {slot} not recorded')
+        return (t.world, t.slot_matrix) if t.comp else None
+    return resolve
+
+
 def main(argv: list[str]) -> int:
     rec = ts3rec.read(argv[1])
     lib = pkg.game()
     rig_of = {p.obj: rec.rigs[p.rig].key[1] for p in rec.poses if p.rig in rec.rigs}
     rigs: dict[int, rigmod.Rig] = {}
     self_ids = {t.object_id for t in rec.targets if t.comp and t.comp == t.self_comp}
+    aims = {(t.update, t.object_id, t.slot): t for t in rec.targets}
     worst: dict[tuple[int, str], float] = {}
     count = {VT_IK_SINGLE: 0, VT_IK_LIMBS: 0}
     for nodes in trees.by_update(rec).values():
@@ -58,10 +69,8 @@ def main(argv: list[str]) -> int:
             rig = rigs[key]
             reqs = requests(child)
             ids = {t.object_id for r in reqs for g in r.groups for t in g.targets if t.object_id}
-            if ids - self_ids:
-                raise SystemExit(f'update {node.update}: IK target on another object, not handled yet')
-            out = ik.evaluate(rig, child.local, reqs, next(iter(ids), 0),
-                              node.vtable == VT_IK_SINGLE)
+            out = ik.evaluate(rig, child.local, reqs, next(iter(ids & self_ids), 0), node.vtable == VT_IK_SINGLE,
+                              resolver(aims, node.update), np.frombuffer(node.ctx_before, '<f4')[0:16])
             d = np.abs(np.nan_to_num(out - node.local))[:, [0, 1, 2, 4, 5, 6, 7]].max(axis=1)
             for b in np.nonzero(d > 0)[0]:
                 k = (node.vtable, rig.names[b])

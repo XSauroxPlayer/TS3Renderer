@@ -23,7 +23,7 @@ from . import f32
 from . import rig as rigmod
 from .f32 import F
 
-ZERO, HALF, ONE, TWO = F(0.0), F(0.5), F(1.0), F(2.0)
+ZERO, HALF, ONE, TWO, MINUS_ONE = F(0.0), F(0.5), F(1.0), F(2.0), F(-1.0)
 SQRT2 = F(1.4142135381698608)       # DAT_00fc3fdc
 PI = F(3.1415927410125732)          # DAT_00fcc524
 TINY = F(9.999999960041972e-13)     # DAT_00fc229c
@@ -57,8 +57,9 @@ class Request:
     groups: list[Group] = field(default_factory=list)
 
 
-# (object id, slot bone) -> the slot's frame (12 floats) in the Sim's model space, for a target on another object.
-Resolver = Callable[[int, int], list]
+# (object id, slot bone) -> (world matrix of the object, matrix of the slot in the object), each 4 rows of 4, for a
+# target on another object; None when the game did not find the object.
+Resolver = Callable[[int, int], tuple | None]
 
 
 def _counts(w) -> bool:
@@ -85,12 +86,43 @@ def _qmul(a, b) -> tuple:
             b[3] * a[3] - (a[2] * b[2] + a[1] * b[1] + a[0] * b[0]))
 
 
-def target_frame(request: Request, self_id: int, model: list, resolve: Resolver | None = None):
+def _rows(m) -> list:
+    return [[F(v) for v in row] for row in np.asarray(m, np.float32).reshape(4, 4)]
+
+
+def _rotation(m: list) -> tuple:
+    return matrix_quat(tuple(tuple(row[:3]) for row in m[:3]))
+
+
+def foreign_frame(world, obj_world, slot_matrix, quat) -> tuple:
+    """(quaternion, position) in the Sim's model space of a target on a slot of another object, from the Sim's world
+    matrix, the object's and the slot's matrix in the object (FUN_00550920 at 00551b94..005526d5).
+
+    The position is the slot's origin through the object's world matrix, minus the Sim's position, turned by the
+    inverse of the Sim's world rotation. The rotation chains the quaternions of the three matrices, normalised after
+    each product."""
+    sim, obj, slot = _rows(world), _rows(obj_world), _rows(slot_matrix)
+    r = _rotation(sim)
+    inv = (ZERO - r[0], ZERO - r[1], ZERO - r[2], r[3])
+    q = _unit4(_qmul(inv, _unit4(_qmul(_rotation(obj), _unit4(_qmul(_rotation(slot), quat))))))
+    s = slot[3]
+    v = tuple(s[3] * obj[3][k] + ((s[0] * obj[0][k] + s[1] * obj[1][k]) + s[2] * obj[2][k]) + sim[3][k] * MINUS_ONE
+              for k in range(3))
+    t = ((v[2] * inv[1] - v[1] * inv[2]) + v[0] * inv[3],
+         (v[0] * inv[2] - v[2] * inv[0]) + v[1] * inv[3],
+         (v[1] * inv[0] - v[0] * inv[1]) + v[2] * inv[3])
+    return q, ((t[2] * inv[1] - t[1] * inv[2]) * TWO + v[0],
+               (t[0] * inv[2] - t[2] * inv[0]) * TWO + v[1],
+               (t[1] * inv[0] - t[0] * inv[1]) * TWO + v[2])
+
+
+def target_frame(request: Request, self_id: int, model: list, resolve: Resolver | None = None, world=None):
     """The frame a chain is solved towards, in the Sim's model space: (position, quaternion), or None when the
     request weighs nothing. model holds the model-space frames of the Sim's bones as they are at that moment.
 
     Float32 in the node's operation order. A target on a slot takes the slot's position as it is and the slot's
-    rotation times its own; a target with no slot is already a model-space frame."""
+    rotation times its own; a target with no slot is already a model-space frame; a target on another object's slot
+    comes through the two world matrices (foreign_frame) and is skipped when the object is not found."""
     if not _counts(F(request.total)):
         return None
     zero4, zero3 = (ZERO,) * 4, (ZERO,) * 3
@@ -107,9 +139,14 @@ def target_frame(request: Request, self_id: int, model: list, resolve: Resolver 
                 continue
             if e.object_id == 0 or e.slot == -1:
                 fq, ft = tuple(F(v) for v in e.quat), tuple(F(v) for v in e.pos)
-            else:
-                slot = model[e.slot] if e.object_id == self_id else resolve(e.object_id, e.slot)
+            elif e.object_id == self_id:
+                slot = model[e.slot]
                 fq, ft = _unit4(_qmul(slot[4:8], tuple(F(v) for v in e.quat))), tuple(slot[0:3])
+            else:
+                found = resolve(e.object_id, e.slot)
+                if found is None:
+                    continue
+                fq, ft = foreign_frame(world, found[0], found[1], tuple(F(v) for v in e.quat))
             gq = _blend(gq, fq, a)
             gt = tuple(a * v + t for t, v in zip(gt, ft))
         gq = _unit4(gq)
@@ -350,8 +387,9 @@ def order(rig: rigmod.Rig, requests: list[Request], self_id: int) -> list[int]:
 
 
 def evaluate(rig: rigmod.Rig, local: np.ndarray, requests: list[Request], self_id: int, single_bone: bool,
-             resolve: Resolver | None = None) -> np.ndarray:
-    """The node's output for its child's output and the requests the child left, both float32 (n, 12).
+             resolve: Resolver | None = None, world=None) -> np.ndarray:
+    """The node's output for its child's output and the requests the child left, both float32 (n, 12). resolve and
+    world (the Sim's world matrix, 16 floats) serve the targets on other objects.
 
     single_bone picks the chains the node solves: the inner node (vtable FC3448) takes the chains of one bone, the
     outer one (FC3488) those of more."""
@@ -363,7 +401,7 @@ def evaluate(rig: rigmod.Rig, local: np.ndarray, requests: list[Request], self_i
         chain, request = rig.chains[c], requests[c]
         if (len(chain.bones) == 1) != single_bone:
             continue
-        target = target_frame(request, self_id, model, resolve)
+        target = target_frame(request, self_id, model, resolve, world)
         if target is None:
             continue
         solve(rig, chain, frames, model, target)

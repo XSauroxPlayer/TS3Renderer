@@ -98,10 +98,9 @@ class Engine:
         elif vt in (VT_IK_SINGLE, VT_IK_LIMBS) and len(kids) == 1:
             reqs = iktool.requests(nodes[below[0]])
             ids = {t.object_id for r in reqs for g in r.groups for t in g.targets if t.object_id}
-            if ids - self.self_ids:
-                raise SystemExit(f'update {node.update}: IK target on another object, not handled yet')
             return ('IK root' if vt == VT_IK_SINGLE else 'IK limbs',
-                    ik.evaluate(rig, kids[0], reqs, next(iter(ids), 0), vt == VT_IK_SINGLE))
+                    ik.evaluate(rig, kids[0], reqs, next(iter(ids & self.self_ids), 0), vt == VT_IK_SINGLE,
+                                iktool.resolver(self.aims, node.update), np.frombuffer(node.ctx_before, '<f4')[0:16]))
         elif vt == VT_LOOKAT and len(kids) == 1:
             *offset, object_id, slot = lookattool.BODY.unpack_from(node.raw, 0x30)
             aim = None
@@ -112,8 +111,11 @@ class Engine:
                 if t.comp:
                     aim = lookat.Aim(t.world, t.slot_matrix if slot != -1 else None)
             before = np.frombuffer(node.ctx_before, '<f4')
-            out, _ = lookat.evaluate(rig, kids[0], before[0:16], lookattool.state(node.ctx_before, 0x60),
-                                     before[0x14], aim, offset)
+            try:
+                out, _ = lookat.evaluate(rig, kids[0], before[0:16], lookattool.state(node.ctx_before, 0x60),
+                                         before[0x14], aim, offset)
+            except NotImplementedError:
+                return RECORDED, node.local
             return 'look-at', out
         elif vt == VT_FRAME_BLEND and len(kids) == 2:
             return 'frame blend', blend.frame_blend(kids[0], kids[1], blendtool.child_weight(nodes[below[1]]))
