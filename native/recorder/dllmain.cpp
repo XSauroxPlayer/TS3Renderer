@@ -103,7 +103,7 @@ volatile LONG gTracedCount = 0, gTraceAll = 0;
 volatile LONG gUpdateSeq = 0;
 uint32_t gTrees = 0, gNodes = 0, gAdditives = 0, gTargets = 0;
 volatile LONG gSimFrame = (LONG)kNoFrame;
-uint32_t gFrames = 0, gJazz = 0;
+uint32_t gFrames = 0, gJazz = 0, gAnims = 0, gSteps = 0;
 
 bool IsTraced(uint32_t obj) {
     if (gTraceAll) return true;
@@ -449,7 +449,7 @@ void StartRecording(double seconds, const char* label) {
     fh.qpcFrequency = (uint64_t)f.QuadPart;
     EnterCriticalSection(&gOutLock);
     gOut = h; gBufLen = 0; gOutBytes = 0; gPoseSeq = gRigs = gObjs = 0;
-    gTrees = gNodes = gAdditives = gTargets = gFrames = gJazz = 0;
+    gTrees = gNodes = gAdditives = gTargets = gFrames = gJazz = gAnims = gSteps = 0;
     InterlockedExchange(&gUpdateSeq, 0);
     InterlockedExchange(&gSimFrame, (LONG)kNoFrame);
     InterlockedExchange(&gTracedCount, 0); InterlockedExchange(&gTraceAll, 0);
@@ -485,8 +485,8 @@ void StopRecording(const char* why) {
     CloseHandle(gOut);
     gOut = INVALID_HANDLE_VALUE;
     Log("[rec] stopped (%s): %u poses, %u rigs, %u objects, %u trees, %u nodes, %u additives, %u targets, "
-        "%u frames, %u Jazz calls, %llu bytes",
-        why, gPoseSeq, gRigs, gObjs, gTrees, gNodes, gAdditives, gTargets, gFrames, gJazz,
+        "%u frames, %u Jazz calls, %u animation requests, %u steps, %llu bytes",
+        why, gPoseSeq, gRigs, gObjs, gTrees, gNodes, gAdditives, gTargets, gFrames, gJazz, gAnims, gSteps,
         (unsigned long long)gOutBytes);
     LeaveCriticalSection(&gOutLock);
     InterlockedExchange(&gState, 1);
@@ -694,6 +694,95 @@ const JazzFn kJazzHooks[] = {
     HookJazz<16> };
 static_assert(sizeof(kJazzHooks) / sizeof(JazzFn) == kJazzCallCount, "one detour per Jazz call");
 
+// ---- simulation side: what reaches the animation tracks ----
+BYTE* gExe = NULL;
+
+void RecordAnim(uint32_t kind, void* self, const uint32_t* args, uint32_t nArgs, uint32_t controller) {
+    AnimHeader h = {};
+    h.qpc = Qpc(); h.thread = GetCurrentThreadId(); h.frame = (uint32_t)gSimFrame; h.kind = kind;
+    h.self = (uint32_t)(uintptr_t)self; h.nArgs = nArgs; h.controller = controller;
+    for (uint32_t i = 0; i < nArgs; ++i) h.args[i] = args[i];
+    if (kind <= kAnimStopAll) {
+        uint32_t owner = 0, runtime = 0;
+        SafeCopy(h.raw, self, 0x30);
+        memcpy(&owner, h.raw + kCompOwner, 4); memcpy(&runtime, h.raw + kCompRuntime, 4);
+        if (owner) SafeCopy(h.raw + 0x30, (void*)(uintptr_t)owner, 0x40);
+        if (runtime) SafeCopy(h.raw + 0x70, (BYTE*)(uintptr_t)runtime + kRuntimeTracks, 4);
+    } else SafeCopy(h.raw, self, 0x70);
+    if (controller && SafeCopy(&h.controllerVt, (void*)(uintptr_t)controller, 4) &&
+        h.controllerVt == (uint32_t)(uintptr_t)(gExe + kRvaClipControllerVt) &&
+        SafeCopy(h.clipState, (BYTE*)(uintptr_t)controller + kClipControllerClip, sizeof(h.clipState))) {
+        memcpy(&h.clip, h.clipState, 4);
+        if (h.clip) SafeCopy(h.clipKey, (BYTE*)(uintptr_t)h.clip + kClipKey, sizeof(h.clipKey));
+    }
+    EnterCriticalSection(&gOutLock);
+    if (gOut != INVALID_HANDLE_VALUE && gRecording) { ChunkLocked(kTagAnim, &h, sizeof(h)); ++gAnims; }
+    LeaveCriticalSection(&gOutLock);
+}
+
+typedef uint32_t(__fastcall* Anim9Fn)(void*, void*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
+                                      uint32_t, uint32_t, uint32_t);
+typedef uint32_t(__fastcall* Anim7Fn)(void*, void*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
+                                      uint32_t);
+typedef uint32_t(__fastcall* Anim5Fn)(void*, void*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
+typedef uint32_t(__fastcall* Anim1Fn)(void*, void*, uint32_t);
+typedef uint32_t(__fastcall* Anim0Fn)(void*, void*);
+typedef void(__fastcall* StepFn)(void*, void*, float);
+Anim9Fn gOrigCompPlay = NULL;
+Anim1Fn gOrigCompStopTrack = NULL;
+Anim0Fn gOrigCompStopAll = NULL, gOrigSeqStop = NULL;
+Anim7Fn gOrigSeqQueue = NULL, gOrigSeqNext = NULL;
+Anim5Fn gOrigSeqNow = NULL;
+StepFn gOrigCompStep = NULL;
+
+uint32_t __fastcall HookCompPlay(void* self, void* edx, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3,
+                                 uint32_t a4, uint32_t a5, uint32_t a6, uint32_t a7, uint32_t a8) {
+    if (gRecording) {
+        const uint32_t args[9] = { a0, a1, a2, a3, a4, a5, a6, a7, a8 };
+        RecordAnim(kAnimPlay, (BYTE*)self - kCompInterface, args, 9, a1);
+    }
+    return gOrigCompPlay(self, edx, a0, a1, a2, a3, a4, a5, a6, a7, a8);
+}
+uint32_t __fastcall HookCompStopTrack(void* self, void* edx, uint32_t priority) {
+    if (gRecording) RecordAnim(kAnimStopTrack, (BYTE*)self - kCompInterface, &priority, 1, 0);
+    return gOrigCompStopTrack(self, edx, priority);
+}
+uint32_t __fastcall HookCompStopAll(void* self, void* edx) {
+    if (gRecording) RecordAnim(kAnimStopAll, (BYTE*)self - kCompInterface, NULL, 0, 0);
+    return gOrigCompStopAll(self, edx);
+}
+template <uint32_t Kind, Anim7Fn* Orig>
+uint32_t __fastcall HookSeq7(void* self, void* edx, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4,
+                             uint32_t a5, uint32_t a6) {
+    if (gRecording) {
+        const uint32_t args[7] = { a0, a1, a2, a3, a4, a5, a6 };
+        RecordAnim(Kind, self, args, 7, a0);
+    }
+    return (*Orig)(self, edx, a0, a1, a2, a3, a4, a5, a6);
+}
+uint32_t __fastcall HookSeqNow(void* self, void* edx, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3,
+                               uint32_t a4) {
+    if (gRecording) {
+        const uint32_t args[5] = { a0, a1, a2, a3, a4 };
+        RecordAnim(kAnimSeqNow, self, args, 5, a0);
+    }
+    return gOrigSeqNow(self, edx, a0, a1, a2, a3, a4);
+}
+uint32_t __fastcall HookSeqStop(void* self, void* edx) {
+    if (gRecording) RecordAnim(kAnimSeqStop, self, NULL, 0, 0);
+    return gOrigSeqStop(self, edx);
+}
+void __fastcall HookCompStep(void* self, void* edx, float dt) {
+    if (gRecording) {
+        StepHeader h = { Qpc(), GetCurrentThreadId(), (uint32_t)gSimFrame, (uint32_t)(uintptr_t)self, 0, dt };
+        SafeCopy(&h.owner, (BYTE*)self + kCompOwner, 4);
+        EnterCriticalSection(&gOutLock);
+        if (gOut != INVALID_HANDLE_VALUE && gRecording) { ChunkLocked(kTagStep, &h, sizeof(h)); ++gSteps; }
+        LeaveCriticalSection(&gOutLock);
+    }
+    gOrigCompStep(self, edx, dt);
+}
+
 DWORD WINAPI Control(LPVOID) {
     const char* envDir = getenv("TS3REC_DIR");
     if (envDir && *envDir) _snprintf_s(gDir, sizeof(gDir), _TRUNCATE, "%s", envDir);
@@ -745,6 +834,19 @@ DWORD WINAPI Control(LPVOID) {
             if (!InstallHook(kJazzCalls[i].name, (BYTE*)exe + kJazzCalls[i].rva, (void*)kJazzHooks[i],
                              (void**)&gOrigJazz[i]))
                 return 0;
+        gExe = (BYTE*)exe;
+        if (!InstallHook("CompPlay", gExe + kRvaCompPlay, (void*)HookCompPlay, (void**)&gOrigCompPlay) ||
+            !InstallHook("CompStopTrack", gExe + kRvaCompStopTrack, (void*)HookCompStopTrack,
+                         (void**)&gOrigCompStopTrack) ||
+            !InstallHook("CompStopAll", gExe + kRvaCompStopAll, (void*)HookCompStopAll, (void**)&gOrigCompStopAll) ||
+            !InstallHook("SeqQueue", gExe + kRvaSeqQueue, (void*)HookSeq7<kAnimSeqQueue, &gOrigSeqQueue>,
+                         (void**)&gOrigSeqQueue) ||
+            !InstallHook("SeqNext", gExe + kRvaSeqNext, (void*)HookSeq7<kAnimSeqNext, &gOrigSeqNext>,
+                         (void**)&gOrigSeqNext) ||
+            !InstallHook("SeqNow", gExe + kRvaSeqNow, (void*)HookSeqNow, (void**)&gOrigSeqNow) ||
+            !InstallHook("SeqStop", gExe + kRvaSeqStop, (void*)HookSeqStop, (void**)&gOrigSeqStop) ||
+            !InstallHook("CompStep", gExe + kRvaCompStep, (void*)HookCompStep, (void**)&gOrigCompStep))
+            return 0;
     }
     Log("[rec] hooks ok; folder %s", gDir);
     InterlockedExchange(&gState, 1);

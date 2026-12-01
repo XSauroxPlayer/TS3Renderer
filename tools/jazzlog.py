@@ -1,13 +1,19 @@
 """What the scripts asked Jazz for and what the simulation built, frame by frame, for one object of a .ts3rec file
-(format 6): python tools/jazzlog.py <file.ts3rec> <object id hex> [first frame] [last frame] [-a] [-e]
+(format 6 or 7): python tools/jazzlog.py <file.ts3rec> <object id hex> [first frame] [last frame] [-a] [-e]
 
 A Jazz line is `frame at entry [frame at return] call arguments`; a tree line is the object's pose tree of that
 simulation frame in one line (layers in braces with their priority, clip as name@time*weight). Tree lines are
 printed when the shape (nodes and clips, not times and weights) changes, all of them with -a. The event filter
-calls, many and without effect on the poses, are printed with -e only."""
+calls, many and without effect on the poses, are printed with -e only.
+
+Format 7 adds what reached the object's animation tracks, `frame > request`: play (priority, mode 0 = after what is
+queued, 1 = next, 2 = now, blend in and out in seconds, the other arguments, the clip and its state), the stops, the
+requests made straight to a track's sequence (`seq_*`), and `frame steps` when the frame's steps are not one of
+1/30 s."""
 from __future__ import annotations
 
 import collections
+import struct
 import sys
 from pathlib import Path
 
@@ -35,6 +41,51 @@ def line(node: tree.Node, name: timeline.Namer, values: bool) -> str:
             for i, c in enumerate(node.children)]
     return SHORT.get(node.type, f'{node.type:08X}') + weight + ('{' if node.priorities else '(') + ' '.join(kids) \
         + ('}' if node.priorities else ')')
+
+
+def requests(rec: ts3rec.Recording, obj: int) -> tuple[dict[int, list[str]], dict[int, list[float]]]:
+    """(the animation requests for the object, the steps of its component), by frame."""
+    def owner_id(a: ts3rec.Anim) -> int:
+        return struct.unpack_from('<Q', a.raw, 0x38)[0]
+
+    name = timeline.Namer()
+    out, steps = collections.defaultdict(list), collections.defaultdict(list)
+    sequences, comps, inside = set(), set(), {}
+    for a in rec.anims:         # a component request reaches a sequence right away, on the same thread
+        if not a.kind.startswith('seq'):
+            inside[a.thread] = a
+            if owner_id(a) == obj:
+                comps.add(a.self)
+        elif (p := inside.pop(a.thread, None)) is not None and p.kind == 'play' and owner_id(p) == obj:
+            sequences.add(a.self)
+    inside = {}
+    for a in rec.anims:
+        frame = a.frame if a.frame is not None else -1
+        clip = ''
+        if a.clip:
+            time, total, _start, length, loops, done = struct.unpack_from('<4fII', a.clip_state, 0xC)
+            clip = f' {name(struct.pack('<IIQ', *a.clip))} t={time:.4f} length={length:.4f} loops={loops}'
+        if not a.kind.startswith('seq'):
+            inside[a.thread] = a
+            if owner_id(a) != obj:
+                continue
+            if a.kind == 'play':
+                f = a.floats()
+                out[frame].append(f'play {a.args[0]} mode {a.args[2]} in {f[3]:.4f} out {f[4]:.4f} '
+                                  + ' '.join(f'{x:X}' for x in a.args[5:]) + clip)
+            else:
+                out[frame].append(a.kind + ''.join(f' {x}' for x in a.args))
+        elif a.self in sequences:
+            if (p := inside.pop(a.thread, None)) is not None and p.kind == 'play':
+                continue        # the play line says it all
+            f = a.floats()
+            priority, = struct.unpack_from('<I', a.raw, 0x68)
+            out[frame].append(f'{a.kind} {priority}' + (f' in {f[1]:.4f} out {f[2]:.4f} ' + ' '.join(
+                f'{x:X}' for x in a.args[3:]) + clip if a.args else ''))
+    for step in rec.steps:
+        if step.comp in comps:
+            steps[step.frame if step.frame is not None else -1].append(step.dt)
+    return out, steps
 
 
 def drivers(rec: ts3rec.Recording, obj: int) -> set[int]:
@@ -69,12 +120,17 @@ def main(argv: list[str]) -> int:
     by_frame = trees.get(owner, {})
     name = timeline.Namer()
     before = None
-    for frame in sorted(set(by_frame) | set(calls)):
+    asked, steps = requests(rec, obj)
+    for frame in sorted(set(by_frame) | set(calls) | set(asked)):
         if not first <= frame <= last:
             continue
         for j in calls.get(frame, []):
             print(f'{frame} [{j.frame_exit}] {j.name} ' + ' '.join(f'{a:08X}' for a in j.args)
                   + (f' {j.strings}' if j.strings else '') + f' -> {j.result:08X}')
+        for text in asked.get(frame, []):
+            print(f'{frame} > {text}')
+        if steps and [round(dt * 30, 3) for dt in steps.get(frame, [])] != [1.0]:
+            print(f'{frame} steps ' + ' '.join(f'{dt:.4f}' for dt in steps.get(frame, [])))
         node = by_frame.get(frame)
         if frame in by_frame:
             shape = line(node, name, False) if node else 'no tree'

@@ -12,9 +12,9 @@ import numpy as np
 
 MAGIC = b'TS3REC\0\0'
 TAG_POSE, TAG_RIG, TAG_OBJ, TAG_MARK, TAG_TREE, TAG_NODE, TAG_ADDITIVE, TAG_TARGET, TAG_GLOBALS, TAG_FRAME, \
-    TAG_JAZZ = (
+    TAG_JAZZ, TAG_ANIM, TAG_STEP = (
     int.from_bytes(t, 'little')
-    for t in (b'POSE', b'RIG ', b'OBJ ', b'MARK', b'TREE', b'NODE', b'ADD ', b'TGT ', b'GLOB', b'FRAM', b'JAZZ'))
+    for t in (b'POSE', b'RIG ', b'OBJ ', b'MARK', b'TREE', b'NODE', b'ADD ', b'TGT ', b'GLOB', b'FRAM', b'JAZZ', b'ANIM', b'STEP'))
 FILE_HEADER = struct.Struct('<8sIIQ')
 # qpc, seq, thread, simFrame, interp, obj, objId[2], comp, compId[2], world[16], renderState, rig, nBones
 POSE_HEADER = struct.Struct('<QIIIfIIIIII16fIII')
@@ -33,6 +33,11 @@ TARGET_HEADER = struct.Struct('<IIQiIII16f16f')  # update, enter, id, slot, comp
 FRAME_HEADER = struct.Struct('<QIIfI')       # version 6: qpc, thread, frame, time, pending
 JAZZ_HEADER = struct.Struct('<QQIIIIII')     # version 6: qpc at entry and return, thread, frame at entry and return,
                                              # result, name bytes, argument dwords
+# version 7: qpc, thread, frame, kind, self, nArgs, args[9], controller, its vtable, clip, clip key (type, group,
+# instance), 0x30 bytes of clip state, 0x80 raw bytes
+ANIM_HEADER = struct.Struct('<QIIIII9IIIIIIQ48s128s')
+STEP_HEADER = struct.Struct('<QIIIIf')       # version 7: qpc, thread, frame, component, owner, dt
+ANIM_KINDS = ('play', 'stop_track', 'stop_all', 'seq_queue', 'seq_next', 'seq_now', 'seq_stop')
 TARGET_BOX = struct.Struct('<8f')            # version 5: the object's bounding box, min and max
 RIG_HEAD_BYTES, BONE_ENTRY = 0x40, 0x70
 RIG_KEY, BONE_PARENT, BONE_HASH = 0x08, 0x58, 0x5C
@@ -200,6 +205,44 @@ class JazzCall:
 
 
 @dataclass
+class Anim:
+    """A request to an object's animation tracks (version 7), written at its entry. kind 'play', 'stop_track' and
+    'stop_all' are the animation component's (self = the component); 'seq_*' are the SequenceController's of one
+    priority (self = the controller), also when they come from a component request."""
+    qpc: int
+    thread: int
+    frame: int | None       # the last frame the simulation had closed
+    kind: str
+    self: int
+    args: tuple[int, ...]   # stack dwords (floats as their bits)
+    controller: int
+    controller_vtable: int
+    clip: tuple[int, int, int] | None   # (type, group, instance) of a ClipController's clip
+    clip_state: bytes       # ClipController + 0x5D0
+    raw: bytes              # component: its first 0x30 bytes, 0x40 of its owner, the track manager pointer;
+                            # SequenceController: its 0x70 bytes
+
+    @property
+    def owner(self) -> int:
+        """The object a component request is for (its address)."""
+        return struct.unpack_from('<I', self.raw, 4)[0]
+
+    def floats(self) -> tuple[float, ...]:
+        return struct.unpack(f'<{len(self.args)}f', struct.pack(f'<{len(self.args)}I', *self.args))
+
+
+@dataclass
+class Step:
+    """One step of an animation component's tracks (version 7)."""
+    qpc: int
+    thread: int
+    frame: int | None
+    comp: int
+    owner: int
+    dt: float
+
+
+@dataclass
 class Recording:
     exe_stamp: int
     qpc_frequency: int
@@ -214,6 +257,8 @@ class Recording:
     globals: dict[int, bytes] = field(default_factory=dict)   # VA of a dumped TS3W.exe region -> bytes
     frames: list[Frame] = field(default_factory=list)
     jazz: list[JazzCall] = field(default_factory=list)
+    anims: list[Anim] = field(default_factory=list)
+    steps: list[Step] = field(default_factory=list)
 
     def global_bytes(self, va: int, size: int) -> bytes:
         for base, data in self.globals.items():
@@ -247,8 +292,8 @@ def _ik_table(body: bytes, at: int, end: int) -> list[IkChain]:
 def read(path: str) -> Recording:
     data = open(path, 'rb').read()
     magic, version, stamp, freq = FILE_HEADER.unpack_from(data, 0)
-    if magic != MAGIC or version not in (1, 2, 3, 4, 5, 6):
-        raise ValueError(f'{path}: not a version 1-6 .ts3rec file')
+    if magic != MAGIC or version not in (1, 2, 3, 4, 5, 6, 7):
+        raise ValueError(f'{path}: not a version 1-7 .ts3rec file')
     pose_data = POSE_HEADER.size + (POSE_UPDATE.size if version >= 3 else 0)
     rec = Recording(stamp, freq)
     pos = FILE_HEADER.size
@@ -314,6 +359,14 @@ def read(path: str) -> Recording:
                 at += 4 + n * 2
             rec.jazz.append(JazzCall(h[0], h[1], h[2], None if h[3] == NO_FRAME else h[3],
                                      None if h[4] == NO_FRAME else h[4], h[5], name, args, strings))
+        elif tag == TAG_ANIM:
+            h = ANIM_HEADER.unpack_from(body, 0)
+            rec.anims.append(Anim(h[0], h[1], None if h[2] == NO_FRAME else h[2], ANIM_KINDS[h[3]], h[4],
+                                  h[6:6 + h[5]], h[15], h[16], h[18:21] if h[17] else None, h[21],
+                                  h[22]))
+        elif tag == TAG_STEP:
+            h = STEP_HEADER.unpack_from(body, 0)
+            rec.steps.append(Step(h[0], h[1], None if h[2] == NO_FRAME else h[2], *h[3:]))
         elif tag == TAG_GLOBALS:
             at = 0
             while at + 8 <= len(body):

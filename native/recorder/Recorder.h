@@ -92,9 +92,26 @@ constexpr uint32_t kJazzCallCount = sizeof(kJazzCalls) / sizeof(kJazzCalls[0]);
 constexpr uint32_t kJazzArgs = 8, kMaxJazzString = 256;
 constexpr uint32_t kMonoStringLength = 8, kMonoStringChars = 0xC;
 
+// Animation requests, simulation side (docs/registratore.md). The animation component (interface at component + 8,
+// vtable 0x10443A0): Play = bool __thiscall(priority, controller, mode, float blendIn, float blendOut, byte, sync
+// master, sync flag, byte), stop of one priority, stop of all. Component: +4 owner object, +0x24 runtime, runtime
+// +0xB0 track manager. Each priority has a SequenceController (0x70 bytes, +0x68 priority): queue (7 arguments:
+// controller, blendIn, blendOut, byte, sync master, sync flag, byte), next (the same), now (5: controller, blendIn,
+// blendOut, two bytes), stop. A ClipController (vtable 0xFC2BB0) holds at +0x5D0 the clip (key at +8: type,
+// group, instance) and its times.
+constexpr uint32_t kRvaCompPlay = 0x53EBB0, kRvaCompStopTrack = 0x53CA40, kRvaCompStopAll = 0x53CA90;
+constexpr uint32_t kRvaSeqQueue = 0x167070, kRvaSeqNext = 0x167C40, kRvaSeqNow = 0x167DB0, kRvaSeqStop = 0x167AC0;
+// void __thiscall(component, float dt): one step of a component's tracks (FUN_00941680 cuts the frame's time in
+// steps of 1/30 s).
+constexpr uint32_t kRvaCompStep = 0x53EE60;
+constexpr uint32_t kCompInterface = 8, kCompOwner = 4, kCompRuntime = 0x24, kRuntimeTracks = 0xB0;
+constexpr uint32_t kRvaClipControllerVt = 0xBC2BB0, kClipControllerClip = 0x5D0, kClipKey = 8;
+enum AnimKind : uint32_t { kAnimPlay, kAnimStopTrack, kAnimStopAll, kAnimSeqQueue, kAnimSeqNext, kAnimSeqNow,
+                           kAnimSeqStop };
+
 // File: FileHeader, then chunks {uint32 tag, uint32 size, payload[size]}. Little-endian, packed.
 constexpr char kMagic[8] = {'T', 'S', '3', 'R', 'E', 'C', 0, 0};
-constexpr uint32_t kVersion = 6;
+constexpr uint32_t kVersion = 7;
 constexpr uint32_t kTagPose = 0x45534F50;  // "POSE": PoseHeader + float[nBones][16]
 constexpr uint32_t kTagRig = 0x20474952;   // "RIG ": RigHeader + raw rig head + raw bone entries + names
                                            // (per bone: uint8 length + chars, v2)
@@ -114,6 +131,8 @@ constexpr uint32_t kTagGlobals = 0x424F4C47;   // "GLOB" (v4): per region uint32
 constexpr uint32_t kTagFrame = 0x4D415246;     // "FRAM" (v6): FrameHeader, when the simulation closes a frame
 constexpr uint32_t kTagJazz = 0x5A5A414A;      // "JAZZ" (v6): JazzHeader + name + args[nArgs] + per string argument
                                                // uint32 chars + UTF-16; written when the call returns
+constexpr uint32_t kTagAnim = 0x4D494E41;      // "ANIM" (v7): AnimHeader, at the entry of an animation request
+constexpr uint32_t kTagStep = 0x50455453;      // "STEP" (v7): StepHeader, at the entry of a component's step
 constexpr uint32_t kRigHeadBytes = 0x40;
 constexpr uint32_t kObjHeadBytes = 0x100;
 constexpr uint32_t kCompHeadBytes = 0x300;
@@ -198,6 +217,30 @@ struct JazzHeader {
     uint32_t result;       // eax at return (noise for the void calls)
     uint32_t nameBytes;
     uint32_t nArgs;
+};
+struct AnimHeader {
+    uint64_t qpc;
+    uint32_t thread;
+    uint32_t frame;        // frame of the last FRAM chunk, kNoFrame before the first
+    uint32_t kind;         // AnimKind
+    uint32_t self;         // the component (not its interface) or the SequenceController
+    uint32_t nArgs;
+    uint32_t args[9];      // stack dwords
+    uint32_t controller;   // the controller argument, 0 for the stops
+    uint32_t controllerVt;
+    uint32_t clip;         // of a ClipController, else 0
+    uint32_t clipKey[4];   // type, group, instance (two dwords)
+    uint8_t clipState[0x30];   // ClipController + 0x5D0
+    uint8_t raw[0x80];     // component: its first 0x30 bytes, 0x40 of its owner, the track manager pointer;
+                           // SequenceController: its 0x70 bytes
+};
+struct StepHeader {
+    uint64_t qpc;
+    uint32_t thread;
+    uint32_t frame;
+    uint32_t comp;
+    uint32_t owner;
+    float dt;
 };
 struct RigHeader {
     uint32_t rig;
