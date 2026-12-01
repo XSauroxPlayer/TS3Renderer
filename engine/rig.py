@@ -34,6 +34,7 @@ class Rig:
     rot: np.ndarray     # (n, 4) rest rotation x, y, z, w
     scale: np.ndarray   # (n, 3)
     chains: list[IkChain] = field(default_factory=list)
+    flags: list[int] = field(default_factory=list)  # per bone, as in the file
 
     def index(self, name: str) -> int:
         return self.names.index(name)
@@ -42,7 +43,7 @@ class Rig:
 def read(data: bytes) -> Rig:
     major, _minor, n = struct.unpack_from('<III', data, 0)
     o = 12
-    names, parents, hashes, pos, rot, scale = [], [], [], [], [], []
+    names, parents, hashes, flags, pos, rot, scale = [], [], [], [], [], [], []
     for _ in range(n):
         pos.append(struct.unpack_from('<3f', data, o))
         rot.append(struct.unpack_from('<4f', data, o + 12))
@@ -51,10 +52,11 @@ def read(data: bytes) -> Rig:
         k = struct.unpack_from('<I', data, o)[0]
         names.append(data[o + 4:o + 4 + k].decode('ascii', 'replace'))
         o += 4 + k
-        _mirror, parent, h, _flags = struct.unpack_from('<iiII', data, o)
+        _mirror, parent, h, flag = struct.unpack_from('<iiII', data, o)
         o += 16
         parents.append(parent)
         hashes.append(h)
+        flags.append(flag)
     chains = []
     if major >= 4:
         o += 4 + struct.unpack_from('<I', data, o)[0]
@@ -72,4 +74,4 @@ def read(data: bytes) -> Rig:
                 under.update(i for i in range(bones[0] + 1, n) if parents[i] in under and not under.add(i))
                 chain.span = max(under) - bones[0]
             chains.append(chain)
-    return Rig(names, parents, hashes, np.array(pos), np.array(rot), np.array(scale), chains)
+    return Rig(names, parents, hashes, np.array(pos), np.array(rot), np.array(scale), chains, flags)

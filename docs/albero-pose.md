@@ -40,10 +40,10 @@ scrittura/lettura comuni (0x54C5F0 / 0x54C3E0).
 |---|---|---|---|
 | FC210C | 13EA6F90 | 54CD70 | |
 | FC2174 | F40282A6 | 54D090 | sempre sopra il miscelatore |
-| FC21A0 | 33E02B1D | 54D210 | reimposta la posa (`FUN_005744a0`) |
+| FC21A0 | 33E02B1D | 54D210 | reimposta la posa (`FUN_005744a0`) e mette la maschera a 0 su ogni osso |
 | FC21CC | D3DFC020 | 54D380 | miscela due figli (sfumatura tra clip) |
 | FC21F8 | D4E4CCF8 | 54DAF0 | miscela i due fotogrammi di simulazione |
-| FC224C | 53DEEC77 | 54E950 | **clip**: chiave a +0x398, seconda chiave a +0x3A8, tempo a +0x3C0, passo a +0x3C4 |
+| FC224C | 53DEEC77 | 54E950 | **clip**: chiave a +0x398, chiave della maschera di tracce (0x033260E3) a +0x3A8, tempo a +0x3C0, passo a +0x3C4, `u8` a +0x3C8 = maschera rimappata (mai visto diverso da 0) |
 | FC22B0 | 9419C8AB | 54F360 | |
 | FC2330 | F3F23A79 | 550920 | IK |
 | FC238C | 93DFFDC3 | 554CA0 | miscelatore |
@@ -83,7 +83,7 @@ Dal basso verso l'alto, confrontando l'uscita di ogni nodo con quella del figlio
 |---|---|---|
 | Clip | le ossa con una curva; le altre restano come erano nel buffer | riprodotto (vedi sotto) |
 | 06B264EA | niente (uscita identica al figlio) | riprodotto |
-| D3DFC020 | miscela i due figli con i loro pesi (sfumatura tra clip) | parziale: nlerp pesato torna sulla maggior parte delle ossa (mediana 5e-9), ma da 82 a 167 ossa differiscono: da capire cosa succede dove uno dei due figli non ha la curva |
+| D3DFC020 | miscela i due figli con il peso del secondo, solo sulle ossa che la maschera lascia passare | riprodotto, identico al bit (vedi sotto) |
 | Miscelatore 93DFFDC3 | le ossa senza curva tornano alla posa di riposo del rig (84 slot); il resto cambia di 1e-7 | riprodotto |
 | F40282A6 | somma il buffer additivo del contesto (+0x4C): posizione, quaternione, scala | riprodotto: posizione e scala identiche al bit, quaternione 1,8e-7 |
 | IK FC3448 | solo `b__ROOT_bind__` (catena di un osso) | riprodotto, identico al bit |
@@ -158,6 +158,23 @@ collo +0xC0, testa +0xC4, `b__EyeArea__` +0xCC, occhi +0xD0 e +0xD4; senza `b__N
   miscelata con lo stesso peso.
 - **Aritmetica:** norme e prodotti scalari dei quaternioni a coppie, `(w² + y²) + (z² + x²)`; quelli dei vettori
   `(z² + y²) + x²`; rsqrt con uno o due passi di Newton secondo il punto; inversa con `rcp` e due passi.
+
+**Miscela di due figli** (`FUN_0054d380`; `engine/blend.py`, `python tools/blend.py <rec>`): 193 valutazioni,
+25.757 ossa scritte, differenza massima 0. Una posa porta una **maschera** facoltativa, un float per osso
+(RigPose +0x3C, il vettore sta a +0x70E0; nullo = tutte le ossa valgono). La mette il nodo clip dalla sua maschera
+di tracce: risorsa 0x033260E3 (`TkMk`) in `Game/Bin/Jazz/JazzData.package`, chiave a +0x3A8 del nodo; file RCOL
+con un blocco `TkMk`: `u32` versione, chiave del rig (16 byte), 36 byte, poi un float per osso nell'ordine del
+rig. Le clip di espressione (`a_expressions_*`) ne hanno una (0BAF26EFDF41AB63, 149 ossa a 1 su 257), le clip del
+corpo nessuna. 33E02B1D la mette a 0 ovunque, 06B264EA passa quella del figlio.
+
+Con i figli A e B (ordine della lista) di peso wA e wB (nodo +0x20):
+
+- maschera in uscita, se almeno un figlio ne ha una: `clamp01(wB * mB + wA * mA)`, quella che manca vale 1;
+- il nodo scrive solo le ossa con il bit 0x20 nel flag del rig (tutte tranne gli slot, che hanno 0x40) e con
+  maschera in uscita > 0: posizione e scala `A + (B - A) * wB`; rotazione uguale sulle quattro componenti
+  (`A - (B + A) * wB` se il prodotto scalare non è positivo), normalizzata con rsqrt e due passi di Newton;
+- le altre ossa non vengono toccate: la posa in uscita tiene quello che c'era nel buffer, che non è un dato
+  (23.844 ossa nella registrazione). Era questo il «da 82 a 167 ossa differiscono».
 
 **Corpo nel flusso** dei nodi IK e sguardo: IK = `u8` (+0x28), `u8` (+0x29), `f32` (+0x24, peso che il nodo
 insegue nel tempo con `dt`); sguardo = `vec3` (+0x30), `u64` (+0x40), `u32` (+0x48). Stanno tutti nei primi 0x400

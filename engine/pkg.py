@@ -18,6 +18,7 @@ BASE = 'The Sims 3'
 
 CLIP = 0x6B20C4F3
 RIG = 0x8EAF13DE
+TRACK_MASK = 0x033260E3
 
 
 @dataclass(frozen=True)
@@ -146,6 +147,17 @@ class Library:
 @functools.lru_cache(maxsize=1)
 def game() -> Library:
     return Library(game_packages())
+
+
+def jazz_packages(root: str = GAME_ROOT) -> list[str]:
+    """JazzData.package of the base game, then of every other installed product: where the track masks are."""
+    return [os.path.join(root, BASE, 'Game', 'Bin', 'Jazz', 'JazzData.package')] + sorted(
+        glob.glob(os.path.join(root, BASE + ' *', 'Game', 'Bin', 'Jazz', 'JazzData.package')))
+
+
+@functools.lru_cache(maxsize=1)
+def jazz() -> Library:
+    return Library(jazz_packages(), (TRACK_MASK,))
 
 
 def fnv64(name: str) -> int:
