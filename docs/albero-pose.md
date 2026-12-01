@@ -26,7 +26,22 @@ Oggetto flusso: `int[0]` = cursore negativo (0 a fine dati), `int[3]` = base di 
 
 Nodo: `u32 tipo` (letto da chi lo crea), `f32 peso`, corpo del tipo (`vt[8]`), `u32 nFigli`, poi i figli.
 
-Corpo del nodo clip (53DEEC77): `u8 flags` (bit 0 = chiave 1, bit 1 = chiave 2, bit 2 e 3 = due flag), le chiavi
+Lettore: `engine/tree.py` (`read`), provato su tutti i record delle registrazioni (finisce sempre esattamente a
+`size + 4`); `python tools/timeline.py <rec> [fotogramma] [quanti]` stampa l'albero di ogni fotogramma di
+simulazione con nomi delle clip, tempi e pesi. Nel `TREE` del registratore `cur` è il record del fotogramma
+`simFrame` e `prev` quello di `simFrame + 1` (i nomi sono al contrario).
+
+Corpi letti dal disassemblato (slot 8 della vtable), campi indicati con il loro posto nel nodo:
+- IK (F3F23A79, 7419E37C radice, 5419E34E interno; `FUN_0054f6a0`): `u8` +0x28, `u8` +0x29, `f32` +0x24 (peso voluto);
+- sguardo 87EB0331 (`FUN_00555660`): `3 f32` +0x30 (scostamento), `u64` +0x40 (oggetto), `i32` +0x48 (slot);
+- direzione 073BB514 (`FUN_0055df30`): `f32` +0x38, `f32` +0x3C, `u8` +0x54, `u32` +0x4C, `u32` +0x50 (modo), `u32` +0x58;
+- 06B264EA (`FUN_0055dc20`): `4 f32` +0x40, `3 f32` +0x30;
+- miscelatore 93DFFDC3 (`0x5552F0`): `u32 n` e per ogni strato `u32 priorità` (quella di Jazz: 10000 normale,
+  17500 espressioni del viso) e un nodo completo; poi `nFigli` = 0;
+- F40282A6, D3DFC020, 33E02B1D: niente.
+
+Corpo del nodo clip (53DEEC77): `u8 flags` (bit 0 = chiave 1, bit 1 = chiave della maschera, bit 2 = allo
+specchio), le chiavi
 presenti (`u32 tipo, u32 gruppo, u64 istanza`), `f32 tempo` in secondi, `f32 passo` (1/30), `u8 nCatene - 1`, e per
 ogni catena IK `u8 n - 1` e `n` record `{u64 idOggetto, u32, u32}`.
 
