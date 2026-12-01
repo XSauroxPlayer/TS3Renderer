@@ -117,19 +117,87 @@ def read(path: str) -> Recording:
     return rec
 
 
+@dataclass
+class ManifestObj:
+    """One "obj" mark of the probe mod (src/TS3RendererProbe/Recorder.cs): a script object at the recording start."""
+    object_id: int
+    position: np.ndarray    # game space (x, y up, z)
+    forward: np.ndarray
+    cls: str
+    name: str
+
+
+def manifest(rec: Recording) -> list[ManifestObj]:
+    out = []
+    for _, text in rec.marks:
+        if text.startswith('obj '):
+            f = text.split(' ', 9)
+            out.append(ManifestObj(int(f[1], 16), np.array(f[2:5], float), np.array(f[5:8], float), f[8],
+                                   f[9] if len(f) > 9 else ''))
+    return out
+
+
+def poses_by_object(rec: Recording) -> dict[int, list[Pose]]:
+    """Poses of each native object (key 0 = poses built outside an object update), in recording order."""
+    by_obj: dict[int, list[Pose]] = {}
+    for p in rec.poses:
+        by_obj.setdefault(p.obj, []).append(p)
+    return by_obj
+
+
+def identify(rec: Recording, max_distance: float = 0.3) -> dict[int, ManifestObj]:
+    """Ties native objects to manifest objects: the manifest object nearest to the first recorded world position
+    (translation in row 3), when within max_distance metres and not closer to another native object."""
+    objs = manifest(rec)
+    if not objs:
+        return {}
+    where = np.array([m.position for m in objs])
+    best: dict[int, tuple[float, int]] = {}
+    for obj, poses in poses_by_object(rec).items():
+        if not obj:
+            continue
+        d = np.linalg.norm(where - poses[0].world[3, :3], axis=1)
+        i = int(d.argmin())
+        if d[i] <= max_distance and (i not in best or d[i] < best[i][0]):
+            best[i] = (float(d[i]), obj)
+    return {obj: objs[i] for i, (_, obj) in best.items()}
+
+
+def id_offsets(rec: Recording, tied: dict[int, ManifestObj]) -> list[str]:
+    """Where each tied object's ObjectId appears in the raw object and component dumps ("obj+0x.." / "comp+0x..")."""
+    hits = []
+    for obj, m in tied.items():
+        raw = rec.objs.get(obj)
+        if raw is None:
+            continue
+        needle = struct.pack('<Q', m.object_id)
+        for where, blob in (('obj', raw.obj_head), ('comp', raw.comp_head)):
+            at = blob.find(needle)
+            while at >= 0:
+                hits.append(f'{where}+0x{at:X}')
+                at = blob.find(needle, at + 1)
+    return hits
+
+
 def main(argv: list[str]) -> int:
     rec = read(argv[1])
     print(f'stamp 0x{rec.exe_stamp:08X}, {len(rec.poses)} poses, {len(rec.rigs)} rigs, {len(rec.objs)} objects')
     for q, text in rec.marks:
-        print(f'  mark {(q - rec.marks[0][0]) / rec.qpc_frequency:8.3f} s  {text}')
-    by_obj: dict[int, list[Pose]] = {}
-    for p in rec.poses:
-        by_obj.setdefault(p.obj, []).append(p)
-    for obj, poses in sorted(by_obj.items(), key=lambda kv: -len(kv[1])):
+        if not text.startswith('obj '):
+            print(f'  mark {(q - rec.marks[0][0]) / rec.qpc_frequency:8.3f} s  {text}')
+    objs = manifest(rec)
+    tied = identify(rec)
+    if objs:
+        print(f'  manifest: {len(objs)} objects, {len(tied)} tied to recorded objects; ObjectId found at '
+              f'{sorted(set(id_offsets(rec, tied))) or "no offset"}')
+    for obj, poses in sorted(poses_by_object(rec).items(), key=lambda kv: -len(kv[1])):
         p = poses[0]
         frames = {x.sim_frame for x in poses}
-        print(f'  obj 0x{obj:08X} id 0x{p.obj_id:016X} comp id 0x{p.comp_id:016X}: {len(poses)} poses, '
-              f'{len(frames)} sim frames, {p.matrices.shape[0]} bones, rig 0x{p.rig:08X}')
+        rig = rec.rigs.get(p.rig)
+        rig_key = f'{rig.key[1]:016X}' if rig else '?'
+        who = f'{tied[obj].cls.rsplit(".", 1)[-1]} "{tied[obj].name}"' if obj in tied else ''
+        print(f'  obj 0x{obj:08X}: {len(poses)} poses, {len(frames)} sim frames, {p.matrices.shape[0]} bones, '
+              f'rig {rig_key} {who}')
     return 0
 
 

@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Script side of the recorder: console commands that start TS3Rec.asi recordings and stamp script facts into them.
+       Packed by tools\build-probe.ps1. -->
+  <PropertyGroup>
+    <TargetFramework>net20</TargetFramework>
+    <PlatformTarget>x86</PlatformTarget>
+    <LangVersion>11.0</LangVersion>
+    <NoStdLib>true</NoStdLib>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <AssemblyName>TS3RendererProbe</AssemblyName>
+    <RootNamespace>TS3RendererProbe</RootNamespace>
+    <!-- Publicized game DLLs generated in a sibling repo (TheSims3AspirationSystem tools\extract-game-dlls.ps1 + publicize.ps1). -->
+    <GameLib>E:\repos\TheSims3AspirationSystem\lib\public\</GameLib>
+    <BaseOutputPath>..\..\out\build\TS3RendererProbe\bin\</BaseOutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="mscorlib"><HintPath>$(GameLib)mscorlib.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="System"><HintPath>$(GameLib)System.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="ScriptCore"><HintPath>$(GameLib)ScriptCore.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="SimIFace"><HintPath>$(GameLib)SimIFace.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Sims3Metadata"><HintPath>$(GameLib)Sims3Metadata.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Sims3GameplaySystems"><HintPath>$(GameLib)Sims3GameplaySystems.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UI"><HintPath>$(GameLib)UI.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>

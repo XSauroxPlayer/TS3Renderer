@@ -7,8 +7,22 @@ interpolazione fra fotogrammi di simulazione.
 ## Uso
 1. `powershell -ExecutionPolicy Bypass -File tools\build-recorder.ps1`: compila e prova fuori dal gioco
    (`SELFTEST PASS`).
-2. `tools\install-recorder.ps1` copia `out\TS3Rec.asi` in `Game\Bin` (`-Remove` lo toglie). Rifiuta se il gioco gira.
-3. A gioco aperto, scrivere `<secondi> [etichetta]` in
+2. `powershell -ExecutionPolicy Bypass -File toolsuild-probe.ps1`: compila il mod sonda (`src\TS3RendererProbe`) in
+   `out\TS3RendererProbe.package`.
+3. `tools\install-recorder.ps1` copia `out\TS3Rec.asi` in `Game\Bin` e il pacchetto della sonda in
+   `Mods\Packages\TS3Renderer` (`-Remove` toglie entrambi). Rifiuta se il gioco gira.
+4. A gioco aperto, dalla console (Ctrl+Maiusc+C, non serve `testingcheatsenabled`):
+   - `ts3r_rec [secondi] [etichetta]` (predefinito 10 s): avvia la registrazione e vi scrive il **manifesto**, cioè una
+     `MARK` `obj <ObjectId> <x y z> <avanti x y z> <classe> <nome>` per ogni Sim e per ogni oggetto entro 20 m dal Sim
+     attivo, più `clock simticks=<n>`;
+   - `ts3r_mark <testo>` aggiunge una `MARK` (con l'ora di simulazione), ad esempio prima di avviare un'interazione;
+   - `ts3r_stop` ferma prima del tempo.
+   La sonda non scrive file da sé (gli script non possono): usa i file di esportazione del gioco
+   (`Simulator.CreateExportFile`), `Documents\Electronic Arts\The Sims 3\TS3RecCmd_*__Export_*.xml`, che il
+   registratore legge ogni 100 ms, cancella ed esegue in ordine di nome (`<Cmd>record|mark|stop …</Cmd>`). Le `MARK`
+   arrivano quindi con un ritardo fino a circa 100 ms.
+
+   In alternativa, senza sonda, scrivere `<secondi> [etichetta]` in
    `Documents\Electronic Arts\The Sims 3\TS3Rec\record.txt`. Il registratore lo cancella e registra in
    `TS3Rec\<data-ora>_<etichetta>.ts3rec`; `stop.txt` nella stessa cartella ferma prima. Registro: `TS3Rec\TS3Rec.log`
    (ogni 30 s il numero di chiamate dei due agganci).
@@ -42,9 +56,10 @@ Definito in `native/recorder/Recorder.h`, letto da `tools/ts3rec.py`: intestazio
 `{tag, dimensione, dati}`.
 - `POSE`: tempo (QPC), thread, `simFrame` e `interp` dell'aggiornamento che la contiene, oggetto, id, componente,
   matrice del mondo, render state, rig, numero di ossa, poi le matrici 4x4 di tutte le ossa.
-- `RIG `: una volta per rig, i primi 0x40 byte e tutte le voci delle ossa.
+- `RIG `: una volta per rig, i primi 0x40 byte, tutte le voci delle ossa e (versione 2) i nomi: per osso un byte di
+  lunghezza e i caratteri, letti dall'intervallo `[+0x40, +0x44)` della voce.
 - `OBJ `: una volta per oggetto, 0x100 byte dell'oggetto e 0x300 del componente.
-- `MARK`: inizio e fine della registrazione.
+- `MARK`: inizio e fine della registrazione, e i comandi `mark` della sonda (manifesto compreso).
 
 ## Prova in gioco F0 (2026-12-01, salvataggio `pkmn`, 5 s a velocità 2)
 Registrazione: 1205 pose, 2 rig, 4 oggetti, 15 MB. Gli agganci scattano circa 7400 volte ogni 30 s (circa 60 al
@@ -58,3 +73,9 @@ secondo per oggetto). Verificato con `tools/f0_check.py`:
   `osso_nel_mondo = matrice_osso @ mondo` (vettori riga).
 - **Identità: ancora aperta.** `+0x08/+0x0C` non è l'`ObjectGuid`: due Sim diversi hanno lo stesso valore
   `0xD43300F4_00000000` e uno ha 0. Serve il mod sonda (F1) per legare il puntatore dell'oggetto all'id dello script.
+
+## Identità degli oggetti (F1)
+`tools/ts3rec.py` lega ogni oggetto nativo all'oggetto del manifesto più vicino alla sua prima posizione registrata
+(traslazione della matrice del mondo), entro 30 cm, e cerca poi l'`ObjectId` di ciascun oggetto legato nei byte
+salvati di oggetto e componente: se compare sempre allo stesso scostamento, quello è il campo nativo dell'id e il
+registratore potrà scriverlo direttamente. Da verificare nella prossima prova in gioco.

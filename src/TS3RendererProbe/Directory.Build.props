@@ -1,0 +1,6 @@
+<Project>
+  <!-- Build output stays in out\. -->
+  <PropertyGroup>
+    <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)..\..\out\build\TS3RendererProbe\obj\</BaseIntermediateOutputPath>
+  </PropertyGroup>
+</Project>
