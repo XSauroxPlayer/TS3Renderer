@@ -85,7 +85,7 @@ Dal basso verso l'alto, confrontando l'uscita di ogni nodo con quella del figlio
 | 06B264EA | niente (uscita identica al figlio) | riprodotto |
 | D3DFC020 | miscela i due figli con i loro pesi (sfumatura tra clip) | parziale: nlerp pesato torna sulla maggior parte delle ossa (mediana 5e-9), ma da 82 a 167 ossa differiscono: da capire cosa succede dove uno dei due figli non ha la curva |
 | Miscelatore 93DFFDC3 | le ossa senza curva tornano alla posa di riposo del rig (84 slot); il resto cambia di 1e-7 | riprodotto |
-| F40282A6 | somma il buffer additivo del contesto (+0x4C): posizione, quaternione, scala | formula verificata |
+| F40282A6 | somma il buffer additivo del contesto (+0x4C): posizione, quaternione, scala | riprodotto: posizione e scala identiche al bit, quaternione 1,8e-7 |
 | IK FC3448 | solo `b__ROOT_bind__` (3e-4) | da fare |
 | 87EB0331 | quaternioni di collo, testa e occhi (sguardo) | da fare |
 | IK FC3488 | quaternioni di coscia, polpaccio, piede, braccio, avambraccio, mano | da fare |
@@ -96,8 +96,10 @@ Dal basso verso l'alto, confrontando l'uscita di ogni nodo con quella del figlio
 `quat = normalizza(quat + d.quat)` (somma componente per componente, rsqrt con un passo di Newton, saltata se la
 norma è zero); `scala += d.scala`. È la forma del corpo e del viso del Sim: sposta 124 ossa (tutti gli slot e i
 bersagli, le ossa del viso), cambia la scala di 15 ossa del viso e i quaternioni di 20. Il delta è costante nel
-tempo per un Sim. Ricavando il delta dalla registrazione, il modello torna a 1,1e-7. Il registratore non scarica
-ancora il buffer: va aggiunto, perché è un ingresso del motore.
+tempo per un Sim (un solo buffer in 25 s di registrazione, 125 ossa con un delta). Il registratore lo scarica
+(blocco `ADD `, formato 4); `engine/pose.py: add_deltas` lo applica e `python tools/additive.py <rec>` lo confronta
+con l'uscita del nodo: 2092 valutazioni, posizione e scala identiche al bit, quaternione entro 1,8e-7 (il gioco
+usa `rsqrtps` con un passo di Newton, il motore la radice esatta).
 
 **Corpo nel flusso** dei nodi ancora da fare: IK = `u8` (+0x28), `u8` (+0x29), `f32` (+0x24, peso che il nodo
 insegue nel tempo con `dt`); sguardo = `vec3` (+0x30), `u64` (+0x40), `u32` (+0x48). Stanno tutti nei primi 0x400
@@ -114,8 +116,11 @@ riempite dai nodi clip con i record delle catene IK) e le catene IK del rig (`ri
 RigPose (0x19B30 byte): +0x30 rig, +0x34 LOCAL, +0x38 MODEL, +0x52 numero di ossa (u16), +0x19B10 delta della
 radice. Ogni osso 0x30 byte: posizione (vec4), quaternione (x, y, z, w), scala.
 
-Contesto di valutazione: +0x00 matrice mondo dell'oggetto, +0x40 rig, +0x44 componente, +0x4C buffer additivo,
-+0x50 dt, +0x54 flag.
+Contesto di valutazione: +0x00 matrice mondo dell'oggetto, +0x40 rig, +0x44 componente, +0x48 ricerca degli
+oggetti per id (`vt[0](idLo, idHi)` rende il componente), +0x4C buffer additivo, +0x50 dt, +0x54 flag, +0x60 stato
+dei nodi dell'aggiornamento precedente, +0xE0 stato scritto da questo aggiornamento (stessa disposizione, 0x80
+byte dopo), +0x160 byte "stato scritto". L'IK legge il suo peso precedente a +0x90 e scrive il nuovo a +0x110; lo
+sguardo legge +0x60..+0x80 e scrive +0xE0..+0x100.
 
 ## Campionamento della clip (verificato)
 

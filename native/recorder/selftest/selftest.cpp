@@ -22,6 +22,7 @@ volatile NodeFn gNode = NULL;
 extern "C" __declspec(dllexport) __declspec(noinline) void __fastcall SelfTestNodeEvaluate(void* node, void*, void* ctx,
                                                                                           void* pose) {
     FakeNode* n = (FakeNode*)node;
+    ++((BYTE*)ctx)[kCtxBytes - 1];   // the recorder dumps the ctx before and after
     if (n->child) gNode(n->child, NULL, ctx, pose);
     float* local = *(float**)((BYTE*)pose + kPoseLocal);
     uint32_t count = *(uint16_t*)((BYTE*)pose + kPoseBones) * kLocalStride / 4;
@@ -162,6 +163,22 @@ int main(int argc, char** argv) {
     *(uint16_t*)(treePose + kPoseBones) = 2;
     treePose[kPoseTail] = 0x77;
     treeCtx[0] = 0x66;
+    // Additive buffer of the ctx and an IK target table with one group of one target on chain 2.
+    static float additive[2 * kLocalStride / 4];
+    for (int i = 0; i < 2 * (int)kLocalStride / 4; ++i) additive[i] = 0.5f * (float)i;
+    *(float**)(treeCtx + kCtxAdditive) = additive;
+    static BYTE table[kIkChains * kIkEntryBytes];
+    BYTE* entry = table + 2 * kIkEntryBytes;
+    BYTE* group = entry + 0x10;
+    BYTE* target = group + 0x10;
+    *(BYTE**)entry = group; *(BYTE**)(entry + 4) = group + kIkGroupBytes;
+    *(float*)(entry + kIkEntryTotal) = 0.75f;
+    *(BYTE**)group = target; *(BYTE**)(group + 4) = target + kIkTargetBytes;
+    *(float*)(group + 0x2F4) = 0.25f;
+    *(float*)target = 9.0f;
+    *(uint64_t*)(target + kIkTargetId) = 0x1122334455667788ull;
+    *(int32_t*)(target + kIkTargetSlot) = -1;
+    *(BYTE**)(treePose + kPoseIkTable) = table;
     static void* nodeVtable[4];
     static BYTE nodeMem[2][kNodeBytes];
     FakeNode* parent = (FakeNode*)nodeMem[0];

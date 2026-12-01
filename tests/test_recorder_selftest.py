@@ -85,4 +85,15 @@ def test_traced_object_has_its_trees_and_nodes():
     for node, value in ((child, 200.0), (parent, 100.0)):
         assert np.frombuffer(node.raw, '<f4', 1, 4)[0] == value      # node memory from before the call
         assert len(node.raw) == 0x400 and node.ctx[0] == 0x66 and node.pose_tail[0] == 0x77
+        assert len(node.ctx) == len(node.ctx_before) == 0x200 and node.ctx[-1] == 2
         np.testing.assert_array_equal(node.local.ravel(), np.float32(value) + np.arange(24, dtype=np.float32))
+    assert (child.ctx_before[-1], parent.ctx_before[-1]) == (1, 0)
+    # One additive buffer for both nodes; the IK table with its only group on chain 2.
+    (additive,) = rec.additives
+    assert child.additive == parent.additive == additive.index == 0 and additive.update == 0
+    np.testing.assert_array_equal(additive.local.ravel(), 0.5 * np.arange(24, dtype=np.float32))
+    assert [len(c.groups) for c in parent.ik] == [0, 0, 1, 0, 0, 0] and parent.ik[2].total == 0.75
+    (group,) = parent.ik[2].groups
+    assert group.weight == 0.25 and group.ids == [0x1122334455667788] and group.slots == [-1]
+    assert group.targets.shape == (1, 16) and group.targets[0, 0] == 9.0
+    assert rec.targets == [] and rec.globals == {}

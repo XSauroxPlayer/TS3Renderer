@@ -86,3 +86,15 @@ def model_matrices(rig: rigmod.Rig, pos: np.ndarray, rot: np.ndarray, scale: np.
         p = rig.parents[i]
         out[i] = local if p < 0 else local @ out[p]
     return out
+
+
+def add_deltas(local: np.ndarray, delta: np.ndarray) -> np.ndarray:
+    """The game's additive node on local poses (n, 12: position, quaternion xyzw, scale, each padded to 4): position
+    and scale get the delta added, the quaternion is the normalised component sum (left as is when the sum is zero).
+    Float32 like the game, except the reciprocal square root (the game: rsqrtps and one Newton step)."""
+    out = (local + delta).astype(np.float32)
+    q = out[:, 4:8]
+    norm2 = (q * q).sum(axis=1, dtype=np.float32)
+    ok = norm2 > 0
+    q[ok] = q[ok] / np.sqrt(norm2[ok])[:, None]
+    return out

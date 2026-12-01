@@ -48,6 +48,7 @@ DWORD gBufLen = 0;
 uint64_t gOutBytes = 0;
 uint32_t gPoseSeq = 0, gRigs = 0, gObjs = 0;
 volatile LONG gRecording = 0;
+bool gSelfTest = false;
 
 void FlushLocked() {
     if (gOut != INVALID_HANDLE_VALUE && gBufLen) { DWORD w; WriteFile(gOut, gBuf, gBufLen, &w, NULL); }
@@ -100,7 +101,7 @@ constexpr int kMaxTraced = 16;
 volatile uint64_t gTraced[kMaxTraced];
 volatile LONG gTracedCount = 0, gTraceAll = 0;
 volatile LONG gUpdateSeq = 0;
-uint32_t gTrees = 0, gNodes = 0;
+uint32_t gTrees = 0, gNodes = 0, gAdditives = 0, gTargets = 0;
 
 bool IsTraced(uint32_t obj) {
     if (gTraceAll) return true;
@@ -239,8 +240,96 @@ typedef uintptr_t(__fastcall* NodeFn)(void*, void*, void*, void*);
 NodeFn gOrigNode[kNodeEvaluates];
 volatile LONG gNodeCalls = 0;
 
-void RecordNode(const UpdateCtx* u, uint32_t enter, uint32_t depth, void* node, const BYTE* nodeBefore, void* ctx,
-                void* pose) {
+// The additive buffer the ctx points at (LOCAL-shaped deltas): dumped when its address, size or content is new.
+// Returns the index of the ADD chunk holding it.
+uint32_t AdditiveLocked(const UpdateCtx* u, const BYTE* ctx, uint32_t bones) {
+    static BYTE last[kMaxPoseBones * kLocalStride], now[kMaxPoseBones * kLocalStride];
+    static uint32_t lastBuffer = 0, lastBones = 0;
+    uint32_t buffer;
+    memcpy(&buffer, ctx + kCtxAdditive, 4);
+    if (!buffer || !bones || !SafeCopy(now, (void*)(uintptr_t)buffer, bones * kLocalStride)) return kNoFrame;
+    if (!gAdditives || buffer != lastBuffer || bones != lastBones || memcmp(now, last, bones * kLocalStride)) {
+        AdditiveHeader h = { gAdditives++, u->update, buffer, bones };
+        ChunkLocked(kTagAdditive, &h, sizeof(h), now, bones * kLocalStride);
+        memcpy(last, now, bones * kLocalStride);
+        lastBuffer = buffer; lastBones = bones;
+    }
+    return gAdditives - 1;
+}
+
+struct TargetRef { uint32_t id[2]; int32_t slot; };
+constexpr uint32_t kMaxTargetRefs = 16;
+
+void AddTargetRef(TargetRef* refs, uint32_t* count, const BYTE* idAndSlot) {
+    TargetRef r;
+    memcpy(r.id, idAndSlot, 8);
+    memcpy(&r.slot, idAndSlot + 8, 4);
+    if (!(r.id[0] | r.id[1])) return;
+    for (uint32_t i = 0; i < *count; ++i)
+        if (!memcmp(&refs[i], &r, sizeof(r))) return;
+    if (*count < kMaxTargetRefs) refs[(*count)++] = r;
+}
+
+// The pose's IK target table, serialized into out (Recorder.h, NODE chunk); the objects it names go to refs.
+uint32_t IkTable(uint32_t table, BYTE* out, TargetRef* refs, uint32_t* refCount) {
+    static BYTE entries[kIkChains * kIkEntryBytes];   // used under gOutLock only
+    if (!table || !SafeCopy(entries, (void*)(uintptr_t)table, sizeof(entries))) return 0;
+    uint32_t n = 0;
+    for (uint32_t c = 0; c < kIkChains; ++c) {
+        const BYTE* e = entries + c * kIkEntryBytes;
+        IkChainHeader ch = { table + c * kIkEntryBytes, 0, 0, 0, 0.0f };
+        memcpy(&ch.begin, e, 8);
+        memcpy(&ch.total, e + kIkEntryTotal, 4);
+        uint32_t want = ch.end > ch.begin ? (std::min)((ch.end - ch.begin) / kIkGroupBytes, kMaxIkGroups) : 0;
+        BYTE* chainAt = out + n;
+        n += sizeof(ch);
+        for (; ch.nGroups < want; ++ch.nGroups) {
+            IkGroupHeader gh = { ch.begin + ch.nGroups * kIkGroupBytes, 0, 0, 0 };
+            BYTE* raw = out + n + sizeof(gh);
+            if (!SafeCopy(raw, (void*)(uintptr_t)gh.group, kIkGroupBytes)) break;
+            memcpy(&gh.begin, raw, 8);
+            if (gh.end > gh.begin) gh.nTargets = (std::min)((gh.end - gh.begin) / kIkTargetBytes, kMaxIkTargets);
+            BYTE* targets = raw + kIkGroupBytes;
+            if (gh.nTargets && !SafeCopy(targets, (void*)(uintptr_t)gh.begin, gh.nTargets * kIkTargetBytes))
+                gh.nTargets = 0;
+            for (uint32_t t = 0; t < gh.nTargets; ++t)
+                AddTargetRef(refs, refCount, targets + t * kIkTargetBytes + kIkTargetId);
+            memcpy(out + n, &gh, sizeof(gh));
+            n += sizeof(gh) + kIkGroupBytes + gh.nTargets * kIkTargetBytes;
+        }
+        memcpy(chainAt, &ch, sizeof(ch));
+    }
+    return n;
+}
+constexpr uint32_t kMaxIkTableBytes = kIkChains * (sizeof(IkChainHeader) + kMaxIkGroups *
+    (sizeof(IkGroupHeader) + kIkGroupBytes + kMaxIkTargets * kIkTargetBytes));
+
+// Asks the game what it asked itself: the component of an object id (ctx's lookup, vt[0]) and, for another object,
+// the matrix of one of its slots.
+void ResolveTarget(const BYTE* ctx, TargetHeader* t) {
+    memcpy(&t->self, ctx + kCtxComp, 4);
+    uint32_t lookup;
+    memcpy(&lookup, ctx + kCtxLookup, 4);
+    if (!lookup) return;
+    __declspec(align(16)) float slot[16] = {};
+    __try {
+        typedef void*(__fastcall* LookupFn)(void*, void*, uint32_t, uint32_t);
+        typedef bool(__fastcall* SlotFn)(void*, void*, int32_t, float*);
+        void* comp = (**(LookupFn**)(uintptr_t)lookup)((void*)(uintptr_t)lookup, NULL, t->id[0], t->id[1]);
+        t->comp = (uint32_t)(uintptr_t)comp;
+        if (comp) {
+            memcpy(t->world, (BYTE*)comp + kCompWorld, sizeof(t->world));
+            if (t->comp != t->self && t->slot != -1) {
+                SlotFn slotMatrix = *(SlotFn*)(*(BYTE**)comp + kCompVtSlotMatrix);
+                t->hasSlot = slotMatrix(comp, NULL, t->slot, slot) ? 1 : 0;
+                memcpy(t->slotMatrix, slot, sizeof(slot));
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+
+void RecordNode(const UpdateCtx* u, int which, uint32_t enter, uint32_t depth, void* node, const BYTE* nodeBefore,
+                const BYTE* ctxBefore, void* ctx, void* pose) {
     NodeHeader h = {};
     h.qpc = Qpc();
     h.thread = GetCurrentThreadId();
@@ -252,31 +341,63 @@ void RecordNode(const UpdateCtx* u, uint32_t enter, uint32_t depth, void* node, 
     memcpy(&h.vtable, nodeBefore, 4);
     h.ctx = (uint32_t)(uintptr_t)ctx;
     h.pose = (uint32_t)(uintptr_t)pose;
+    h.additive = kNoFrame;
     BYTE fixed[kCtxBytes + kPoseHeadBytes + kPoseTailBytes] = {};
-    if (ctx) SafeCopy(fixed, ctx, kCtxBytes);
+    if (ctx)
+        for (uint32_t at = 0; at < kCtxBytes; at += 0x80) SafeCopy(fixed + at, (BYTE*)ctx + at, 0x80);
     BYTE* head = fixed + kCtxBytes;
     uint16_t bones = 0;
+    uint32_t table = 0;
     if (pose && SafeCopy(head, pose, kPoseHeadBytes)) {
         memcpy(&h.local, head + kPoseLocal, 4);
         memcpy(&bones, head + kPoseBones, 2);
+        memcpy(&table, head + kPoseIkTable, 4);
         SafeCopy(head + kPoseHeadBytes, (BYTE*)pose + kPoseTail, kPoseTailBytes);
     }
+    TargetRef refs[kMaxTargetRefs];
+    uint32_t refCount = 0;
+    if (which == (int)kNodeLookAt) {
+        BYTE idAndSlot[12];
+        if (SafeCopy(idAndSlot, (BYTE*)node + kLookAtId, sizeof(idAndSlot))) AddTargetRef(refs, &refCount, idAndSlot);
+    }
     static BYTE local[kMaxPoseBones * kLocalStride];   // used under gOutLock only
+    static BYTE tableBuf[kMaxIkTableBytes];
+    bool written = false;
     EnterCriticalSection(&gOutLock);
     if (gOut != INVALID_HANDLE_VALUE && gRecording) {
         if (h.local && bones && bones <= kMaxPoseBones &&
             SafeCopy(local, (void*)(uintptr_t)h.local, bones * kLocalStride))
             h.nBones = bones;
-        uint32_t chunk[2] = { kTagNode, (uint32_t)(sizeof(h) + kCtxBytes + kNodeBytes + kPoseHeadBytes +
-                                                   kPoseTailBytes + h.nBones * kLocalStride) };
+        if (ctx && h.nBones) h.additive = AdditiveLocked(u, fixed, h.nBones);
+        TargetRef tableRefs[kMaxTargetRefs];
+        uint32_t tableRefCount = 0;
+        h.tableBytes = IkTable(table, tableBuf, tableRefs, &tableRefCount);
+        if (which == (int)kNodeIk) { memcpy(refs, tableRefs, sizeof(refs)); refCount = tableRefCount; }
+        uint32_t chunk[2] = { kTagNode, (uint32_t)(sizeof(h) + 2 * kCtxBytes + kNodeBytes + kPoseHeadBytes +
+                                                   kPoseTailBytes + h.nBones * kLocalStride + h.tableBytes) };
         AppendLocked(chunk, sizeof(chunk));
         AppendLocked(&h, sizeof(h));
+        AppendLocked(ctxBefore, kCtxBytes);
         AppendLocked(fixed, kCtxBytes);
         AppendLocked(nodeBefore, kNodeBytes);
         AppendLocked(head, kPoseHeadBytes + kPoseTailBytes);
         if (h.nBones) AppendLocked(local, h.nBones * kLocalStride);
+        if (h.tableBytes) AppendLocked(tableBuf, h.tableBytes);
         ++gNodes;
+        written = true;
     }
+    LeaveCriticalSection(&gOutLock);
+    if (!written || !ctx || !refCount) return;
+    TargetHeader targets[kMaxTargetRefs] = {};
+    for (uint32_t i = 0; i < refCount; ++i) {   // game calls: outside the lock
+        targets[i].update = u->update; targets[i].enter = enter;
+        memcpy(targets[i].id, refs[i].id, 8);
+        targets[i].slot = refs[i].slot;
+        ResolveTarget(fixed, &targets[i]);
+    }
+    EnterCriticalSection(&gOutLock);
+    if (gOut != INVALID_HANDLE_VALUE && gRecording)
+        for (uint32_t i = 0; i < refCount; ++i, ++gTargets) ChunkLocked(kTagTarget, &targets[i], sizeof(targets[i]));
     LeaveCriticalSection(&gOutLock);
 }
 
@@ -284,12 +405,14 @@ uintptr_t NodeEvaluate(int which, void* node, void* edx, void* ctx, void* pose) 
     InterlockedIncrement(&gNodeCalls);
     UpdateCtx* u = gRecording ? (UpdateCtx*)TlsGetValue(gTls) : NULL;
     if (!u || !u->traced || !node) return gOrigNode[which](node, edx, ctx, pose);
-    BYTE before[kNodeBytes];
+    BYTE before[kNodeBytes], ctxBefore[kCtxBytes] = {};
     for (uint32_t at = 0; at < kNodeBytes; at += 0x100) SafeCopy(before + at, (BYTE*)node + at, 0x100);
+    if (ctx)
+        for (uint32_t at = 0; at < kCtxBytes; at += 0x80) SafeCopy(ctxBefore + at, (BYTE*)ctx + at, 0x80);
     uint32_t enter = u->nextEnter++, depth = u->depth++;
     uintptr_t r = gOrigNode[which](node, edx, ctx, pose);
     --u->depth;
-    RecordNode(u, enter, depth, node, before, ctx, pose);
+    RecordNode(u, which, enter, depth, node, before, ctxBefore, ctx, pose);
     return r;
 }
 
@@ -323,7 +446,7 @@ void StartRecording(double seconds, const char* label) {
     fh.qpcFrequency = (uint64_t)f.QuadPart;
     EnterCriticalSection(&gOutLock);
     gOut = h; gBufLen = 0; gOutBytes = 0; gPoseSeq = gRigs = gObjs = 0;
-    gTrees = gNodes = 0;
+    gTrees = gNodes = gAdditives = gTargets = 0;
     InterlockedExchange(&gUpdateSeq, 0);
     InterlockedExchange(&gTracedCount, 0); InterlockedExchange(&gTraceAll, 0);
     memset(gSeenRig, 0, sizeof(gSeenRig)); memset(gSeenObj, 0, sizeof(gSeenObj));
@@ -332,6 +455,17 @@ void StartRecording(double seconds, const char* label) {
     char text[160];
     int n = _snprintf_s(text, sizeof(text), _TRUNCATE, "start %.3f s %s", seconds, label);
     ChunkLocked(kTagMark, &q, 8, text, (DWORD)n);
+    if (!gSelfTest) {   // the regions are TS3W.exe's
+        BYTE* exe = (BYTE*)GetModuleHandleA(NULL);
+        DWORD total = 0;
+        for (const auto& g : kGlobals) total += 8 + g[1];
+        uint32_t chunk[2] = { kTagGlobals, total };
+        AppendLocked(chunk, sizeof(chunk));
+        for (const auto& g : kGlobals) {
+            AppendLocked(g, 8);
+            AppendLocked(exe + (g[0] - 0x400000), g[1]);
+        }
+    }
     LeaveCriticalSection(&gOutLock);
     InterlockedExchange(&gRecording, 1);
     InterlockedExchange(&gState, 2);
@@ -346,8 +480,8 @@ void StopRecording(const char* why) {
     FlushLocked();
     CloseHandle(gOut);
     gOut = INVALID_HANDLE_VALUE;
-    Log("[rec] stopped (%s): %u poses, %u rigs, %u objects, %u trees, %u nodes, %llu bytes", why, gPoseSeq, gRigs,
-        gObjs, gTrees, gNodes, (unsigned long long)gOutBytes);
+    Log("[rec] stopped (%s): %u poses, %u rigs, %u objects, %u trees, %u nodes, %u additives, %u targets, %llu bytes",
+        why, gPoseSeq, gRigs, gObjs, gTrees, gNodes, gAdditives, gTargets, (unsigned long long)gOutBytes);
     LeaveCriticalSection(&gOutLock);
     InterlockedExchange(&gState, 1);
 }
@@ -507,7 +641,7 @@ DWORD WINAPI Control(LPVOID) {
     HMODULE exe = GetModuleHandleA(NULL);
     IMAGE_NT_HEADERS* nt = (IMAGE_NT_HEADERS*)((BYTE*)exe + ((IMAGE_DOS_HEADER*)exe)->e_lfanew);
     DWORD stamp = nt->FileHeader.TimeDateStamp;
-    bool selftest = getenv("TS3REC_SELFTEST") != NULL;
+    bool selftest = gSelfTest = getenv("TS3REC_SELFTEST") != NULL;
     Log("[rec] TS3Rec.asi base=0x%08X stamp=0x%08X pid=%lu%s", (unsigned)(UINT_PTR)exe, (unsigned)stamp,
         GetCurrentProcessId(), selftest ? " selftest" : "");
     void* updateTarget; void* buildTarget;

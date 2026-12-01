@@ -66,10 +66,21 @@ Definito in `native/recorder/Recorder.h`, letto da `tools/ts3rec.py`: intestazio
   ritorno: ordine di ingresso e profondità, vtable, contesto (0x60 byte), memoria del nodo prima della chiamata
   (0x400 byte), testa e coda della posa, e LOCAL di tutte le ossa dopo la chiamata.
 - Nella versione 3 `POSE` porta anche l'indice dell'aggiornamento tracciato che l'ha prodotta.
+- Versione 4, `NODE`: il contesto è di 0x200 byte ed è scritto due volte (prima e dopo la chiamata: i nodi IK e
+  sguardo vi leggono lo stato dell'aggiornamento precedente e vi scrivono il nuovo); in coda la tabella dei
+  bersagli IK della posa dopo la chiamata, compatta (per catena: indirizzo, peso totale, gruppi; per gruppo i
+  0x300 byte grezzi e i bersagli da 0x40 byte). L'intestazione porta l'indice del buffer additivo in uso.
+- `ADD ` (versione 4): il buffer additivo del contesto (`+0x4C`, 0x30 byte per osso), scritto quando indirizzo,
+  dimensione o contenuto sono nuovi.
+- `TGT ` (versione 4): per ogni oggetto a cui punta un bersaglio IK o lo sguardo, quello che rispondono le stesse
+  chiamate del gioco subito dopo il nodo: componente dell'oggetto (`ctx+0x48`, `vt[0](id)`), la sua matrice mondo
+  e, per un altro oggetto con slot, la matrice dello slot (`comp->vt[0x2C](slot, out)`).
+- `GLOB` (versione 4): una volta per registrazione, le regioni dell'eseguibile con i parametri dei nodi
+  (`0x1150280..0x1150640`, `0x11CE7F0..0x11CE810`).
 
 Tracciamento: il comando `trace <ObjectId esadecimale>` (o `trace *`) vale fino alla fine della registrazione. La
 sonda lo manda da sola per il Sim attivo a ogni `ts3r_rec` / `ts3r_clips`. Il registratore aggancia la valutazione
-di tutte le 19 classi di nodo (`kRvaNodeEvaluate`); un Sim tracciato costa circa 10 MB al secondo.
+di tutte le 19 classi di nodo (`kRvaNodeEvaluate`); un Sim tracciato costa circa 15 MB al secondo.
 `python tools/trees.py <rec> [primo] [quanti]` stampa gli alberi; struttura e campi in `docs/albero-pose.md`.
 
 ## Prova in gioco F0 (2026-12-01, salvataggio `pkmn`, 5 s a velocità 2)

@@ -116,3 +116,20 @@ def test_rig_reader_and_hashes():
     assert r.names == ['b__ROOT__', 'b__Pelvis__'] and r.parents == [-1, 0]
     assert r.index('b__Pelvis__') == 1 and r.hashes[1] == pkg.fnv32('b__Pelvis__')
     np.testing.assert_allclose(r.rot[0], [0, 0, 0, 1])
+
+
+def test_add_deltas_sums_and_normalises_the_quaternion():
+    local = np.zeros((3, 12), np.float32)
+    local[:, 7] = 1                                   # identity quaternions
+    local[:, 8:11] = 1
+    delta = np.zeros((3, 12), np.float32)
+    delta[0, 0:3] = (1, 2, 3)
+    delta[0, 8:11] = (0.5, 0, 0)
+    delta[1, 4:8] = (1, 0, 0, 0)                      # sum (1, 0, 0, 1): normalised
+    delta[2, 7] = -1                                  # sum zero: left as is
+    out = pose.add_deltas(local, delta)
+    np.testing.assert_array_equal(out[0, 0:3], (1, 2, 3))
+    np.testing.assert_array_equal(out[0, 8:11], (1.5, 1, 1))
+    np.testing.assert_allclose(out[1, 4:8], np.array([1, 0, 0, 1]) / np.sqrt(2), rtol=1e-6)
+    np.testing.assert_array_equal(out[2, 4:8], (0, 0, 0, 0))
+    np.testing.assert_array_equal(local[0, 0:3], (0, 0, 0))   # input untouched

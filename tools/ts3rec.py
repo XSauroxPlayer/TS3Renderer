@@ -11,8 +11,9 @@ from dataclasses import dataclass, field
 import numpy as np
 
 MAGIC = b'TS3REC\0\0'
-TAG_POSE, TAG_RIG, TAG_OBJ, TAG_MARK, TAG_TREE, TAG_NODE = (
-    int.from_bytes(t, 'little') for t in (b'POSE', b'RIG ', b'OBJ ', b'MARK', b'TREE', b'NODE'))
+TAG_POSE, TAG_RIG, TAG_OBJ, TAG_MARK, TAG_TREE, TAG_NODE, TAG_ADDITIVE, TAG_TARGET, TAG_GLOBALS = (
+    int.from_bytes(t, 'little')
+    for t in (b'POSE', b'RIG ', b'OBJ ', b'MARK', b'TREE', b'NODE', b'ADD ', b'TGT ', b'GLOB'))
 FILE_HEADER = struct.Struct('<8sIIQ')
 # qpc, seq, thread, simFrame, interp, obj, objId[2], comp, compId[2], world[16], renderState, rig, nBones
 POSE_HEADER = struct.Struct('<QIIIfIIIIII16fIII')
@@ -21,7 +22,13 @@ POSE_UPDATE = struct.Struct('<I')            # version 3: traced update index af
 TREE_HEADER = struct.Struct('<QIIfIIII')
 # qpc, thread, obj, update, enter, depth, node, vtable, ctx, pose, local, nBones
 NODE_HEADER = struct.Struct('<QIIIIIIIIIII')
-CTX_BYTES, NODE_BYTES, POSE_HEAD_BYTES, POSE_TAIL_BYTES = 0x60, 0x400, 0x60, 0x20
+NODE_EXTRA = struct.Struct('<II')            # version 4: ADD chunk index, IK table bytes
+CTX_BYTES_V3, CTX_BYTES, NODE_BYTES, POSE_HEAD_BYTES, POSE_TAIL_BYTES = 0x60, 0x200, 0x400, 0x60, 0x20
+IK_CHAIN_HEADER = struct.Struct('<IIIIf')    # entry, begin, end, nGroups, total weight
+IK_GROUP_HEADER = struct.Struct('<IIII')     # group, begin, end, nTargets
+IK_GROUP_BYTES, IK_TARGET_BYTES = 0x300, 0x40
+ADDITIVE_HEADER = struct.Struct('<IIII')     # index, update, buffer, nBones
+TARGET_HEADER = struct.Struct('<IIQiIII16f16f')  # update, enter, id, slot, comp, self, hasSlot, world, slot matrix
 RIG_HEAD_BYTES, BONE_ENTRY = 0x40, 0x70
 RIG_KEY, BONE_PARENT, BONE_HASH = 0x08, 0x58, 0x5C
 OBJ_HEAD_BYTES, COMP_HEAD_BYTES = 0x100, 0x300
@@ -72,11 +79,63 @@ class Node:
     vtable: int
     ctx_ptr: int
     pose_ptr: int
-    ctx: bytes              # evaluation context (0x60 bytes)
+    ctx: bytes              # evaluation context after the evaluation (0x200 bytes; 0x60 in version 3)
     raw: bytes              # node memory before the evaluation (0x400 bytes)
     pose_head: bytes        # RigPose +0..0x60 after the evaluation
     pose_tail: bytes        # RigPose +0x19B10..+0x19B30 after the evaluation
     local: np.ndarray       # (nBones, 12) float32 after the evaluation: position, quaternion xyzw, scale
+    ctx_before: bytes = b''         # version 4: evaluation context before the evaluation
+    additive: int | None = None     # version 4: index in Recording.additives of the buffer the ctx pointed at
+    ik: list[IkChain] = field(default_factory=list)   # version 4: the pose's IK target table after the evaluation
+
+
+@dataclass
+class IkGroup:
+    """Targets one clip (or blend of clips) set for one IK chain."""
+    raw: bytes              # the game's 0x300-byte group
+    targets: np.ndarray     # (n, 16) float32 view of the 0x40-byte targets: quat xyzw, position, ...
+    ids: list[int]          # per target: object id, 0 = none
+    slots: list[int]        # per target: slot bone, -1 = none
+
+    @property
+    def weight_sum(self) -> float:
+        return struct.unpack_from('<f', self.raw, 0x2F0)[0]
+
+    @property
+    def weight(self) -> float:
+        return struct.unpack_from('<f', self.raw, 0x2F4)[0]
+
+    @property
+    def mask(self) -> int:
+        return struct.unpack_from('<I', self.raw, 0x2F8)[0]
+
+
+@dataclass
+class IkChain:
+    total: float            # total weight of the groups
+    groups: list[IkGroup]
+
+
+@dataclass
+class Additive:
+    index: int
+    update: int             # traced update that first showed this content
+    buffer: int
+    local: np.ndarray       # (nBones, 12) float32 deltas, same layout as a local pose
+
+
+@dataclass
+class Target:
+    """What the game's lookups returned for an object an IK or look-at node aimed at."""
+    update: int
+    enter: int
+    object_id: int
+    slot: int
+    comp: int               # 0: object not found
+    self_comp: int
+    has_slot: bool
+    world: np.ndarray       # (4, 4) float32 world matrix of the object
+    slot_matrix: np.ndarray # (4, 4) float32, zeros unless has_slot
 
 
 @dataclass
@@ -119,13 +178,44 @@ class Recording:
     marks: list[tuple[int, str]] = field(default_factory=list)
     trees: list[Tree] = field(default_factory=list)
     nodes: list[Node] = field(default_factory=list)
+    additives: list[Additive] = field(default_factory=list)
+    targets: list[Target] = field(default_factory=list)
+    globals: dict[int, bytes] = field(default_factory=dict)   # VA of a dumped TS3W.exe region -> bytes
+
+    def global_bytes(self, va: int, size: int) -> bytes:
+        for base, data in self.globals.items():
+            if base <= va and va + size <= base + len(data):
+                return data[va - base:va - base + size]
+        raise KeyError(f'0x{va:X} not in the dumped globals')
+
+    def global_float(self, va: int) -> float:
+        return struct.unpack('<f', self.global_bytes(va, 4))[0]
+
+
+def _ik_table(body: bytes, at: int, end: int) -> list[IkChain]:
+    chains = []
+    while at < end:
+        _, _, _, n_groups, total = IK_CHAIN_HEADER.unpack_from(body, at)
+        at += IK_CHAIN_HEADER.size
+        groups = []
+        for _ in range(n_groups):
+            n = IK_GROUP_HEADER.unpack_from(body, at)[3]
+            at += IK_GROUP_HEADER.size
+            raw, at = body[at:at + IK_GROUP_BYTES], at + IK_GROUP_BYTES
+            blob, at = body[at:at + n * IK_TARGET_BYTES], at + n * IK_TARGET_BYTES
+            groups.append(IkGroup(
+                raw, np.frombuffer(blob, '<f4').reshape(n, 16),
+                [struct.unpack_from('<Q', blob, i * IK_TARGET_BYTES + 0x20)[0] for i in range(n)],
+                [struct.unpack_from('<i', blob, i * IK_TARGET_BYTES + 0x28)[0] for i in range(n)]))
+        chains.append(IkChain(total, groups))
+    return chains
 
 
 def read(path: str) -> Recording:
     data = open(path, 'rb').read()
     magic, version, stamp, freq = FILE_HEADER.unpack_from(data, 0)
-    if magic != MAGIC or version not in (1, 2, 3):
-        raise ValueError(f'{path}: not a version 1-3 .ts3rec file')
+    if magic != MAGIC or version not in (1, 2, 3, 4):
+        raise ValueError(f'{path}: not a version 1-4 .ts3rec file')
     pose_data = POSE_HEADER.size + (POSE_UPDATE.size if version >= 3 else 0)
     rec = Recording(stamp, freq)
     pos = FILE_HEADER.size
@@ -152,12 +242,35 @@ def read(path: str) -> Recording:
         elif tag == TAG_NODE:
             h = NODE_HEADER.unpack_from(body, 0)
             at = NODE_HEADER.size
-            ctx, at = body[at:at + CTX_BYTES], at + CTX_BYTES
+            additive, table_bytes, ctx_before = NO_FRAME, 0, b''
+            if version >= 4:
+                additive, table_bytes = NODE_EXTRA.unpack_from(body, at)
+                at += NODE_EXTRA.size
+                ctx_before, at = body[at:at + CTX_BYTES], at + CTX_BYTES
+            ctx_bytes = CTX_BYTES if version >= 4 else CTX_BYTES_V3
+            ctx, at = body[at:at + ctx_bytes], at + ctx_bytes
             raw, at = body[at:at + NODE_BYTES], at + NODE_BYTES
             head, at = body[at:at + POSE_HEAD_BYTES], at + POSE_HEAD_BYTES
             tail, at = body[at:at + POSE_TAIL_BYTES], at + POSE_TAIL_BYTES
-            rec.nodes.append(Node(*h[:10], ctx=ctx, raw=raw, pose_head=head, pose_tail=tail,
-                                  local=np.frombuffer(body, '<f4', h[11] * 12, at).reshape(h[11], 12)))
+            local = np.frombuffer(body, '<f4', h[11] * 12, at).reshape(h[11], 12)
+            at += h[11] * 48
+            rec.nodes.append(Node(*h[:10], ctx=ctx, raw=raw, pose_head=head, pose_tail=tail, local=local,
+                                  ctx_before=ctx_before, additive=None if additive == NO_FRAME else additive,
+                                  ik=_ik_table(body, at, at + table_bytes)))
+        elif tag == TAG_ADDITIVE:
+            index, update, buffer, n = ADDITIVE_HEADER.unpack_from(body, 0)
+            rec.additives.append(Additive(
+                index, update, buffer, np.frombuffer(body, '<f4', n * 12, ADDITIVE_HEADER.size).reshape(n, 12)))
+        elif tag == TAG_TARGET:
+            h = TARGET_HEADER.unpack_from(body, 0)
+            rec.targets.append(Target(*h[:6], has_slot=bool(h[6]), world=np.array(h[7:23], np.float32).reshape(4, 4),
+                                      slot_matrix=np.array(h[23:39], np.float32).reshape(4, 4)))
+        elif tag == TAG_GLOBALS:
+            at = 0
+            while at + 8 <= len(body):
+                va, n = struct.unpack_from('<II', body, at)
+                rec.globals[va] = body[at + 8:at + 8 + n]
+                at += 8 + n
         elif tag == TAG_RIG:
             rig, n = struct.unpack_from('<II', body, 0)
             head = body[8:8 + RIG_HEAD_BYTES]
@@ -258,7 +371,8 @@ def id_offsets(rec: Recording, tied: dict[int, ManifestObj]) -> list[str]:
 def main(argv: list[str]) -> int:
     rec = read(argv[1])
     print(f'stamp 0x{rec.exe_stamp:08X}, {len(rec.poses)} poses, {len(rec.rigs)} rigs, {len(rec.objs)} objects, '
-          f'{len(rec.trees)} trees, {len(rec.nodes)} nodes')
+          f'{len(rec.trees)} trees, {len(rec.nodes)} nodes, {len(rec.additives)} additive buffers, '
+          f'{len(rec.targets)} targets')
     for q, text in rec.marks:
         if not text.startswith('obj '):
             print(f'  mark {(q - rec.marks[0][0]) / rec.qpc_frequency:8.3f} s  {text}')

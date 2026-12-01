@@ -41,7 +41,22 @@ constexpr uint32_t kRvaNodeEvaluate[] = {
     0x15BE00, 0x15CC70, 0x15D2E0, 0x15D4B0, 0x15DCB0, 0x15E8A0, 0x162970, 0x1655E0, 0x165980 };
 constexpr uint32_t kNodeEvaluates = sizeof(kRvaNodeEvaluate) / sizeof(kRvaNodeEvaluate[0]);
 constexpr uint32_t kNodeBytes = 0x400;             // raw node memory dumped per evaluation (clip node: 0x3CC used)
-constexpr uint32_t kCtxBytes = 0x60;               // evaluation context: world 4x4, rig, comp, ..., +0x50 dt, +0x54 flags
+// Evaluation context: world 4x4, +0x40 rig, +0x44 comp, +0x48 object lookup, +0x4C additive buffer, +0x50 dt,
+// +0x54 flags, +0x60 node state of the previous update, +0xE0 node state written by this update, +0x160 dirty byte.
+constexpr uint32_t kCtxBytes = 0x200;              // dumped before and after each evaluation (v4; 0x60 after only in v3)
+constexpr uint32_t kCtxComp = 0x44, kCtxLookup = 0x48, kCtxAdditive = 0x4C;
+// IK target table at *(pose + 0x44): one entry of 0x3020 bytes per chain type (2 arms, 2 legs, root, spare). Entry:
+// +0 groups begin, +4 groups end, +0x3010 float total weight. Group (0x300 bytes): +0 targets begin, +4 targets end,
+// +0x2F0 weight sum, +0x2F4 weight, +0x2F8 mask. Target (0x40 bytes): +0 quat, +0x10 position, +0x20 uint64 object
+// id, +0x28 int32 slot bone.
+constexpr uint32_t kPoseIkTable = 0x44, kIkChains = 6, kIkEntryBytes = 0x3020, kIkEntryTotal = 0x3010,
+                   kIkGroupBytes = 0x300, kIkTargetBytes = 0x40, kIkTargetId = 0x20, kIkTargetSlot = 0x28,
+                   kMaxIkGroups = 32, kMaxIkTargets = 32;
+constexpr uint32_t kNodeIk = 7, kNodeLookAt = 9;   // indices in kRvaNodeEvaluate
+constexpr uint32_t kLookAtId = 0x40, kLookAtSlot = 0x48;   // look-at node: uint64 target object id, int32 slot bone
+constexpr uint32_t kCompVtSlotMatrix = 0x2C;       // bool __thiscall comp->vt[11](int slotBone, float out[16])
+// Tunables and debug switches of the pose nodes, dumped once per recording (GLOB chunk).
+constexpr uint32_t kGlobals[][2] = { { 0x1150280, 0x3C0 }, { 0x11CE7F0, 0x20 } };   // {VA, bytes}
 // RigPose (0x19B30 bytes): +0x30 rig, +0x34 LOCAL (0x30 per bone: pos, quat, scale), +0x52 uint16 bone count,
 // +0x19B10 root delta (two vec4).
 constexpr uint32_t kPoseLocal = 0x34, kPoseBones = 0x52, kPoseHeadBytes = 0x60, kPoseTail = 0x19B10,
@@ -49,7 +64,7 @@ constexpr uint32_t kPoseLocal = 0x34, kPoseBones = 0x52, kPoseHeadBytes = 0x60, 
 
 // File: FileHeader, then chunks {uint32 tag, uint32 size, payload[size]}. Little-endian, packed.
 constexpr char kMagic[8] = {'T', 'S', '3', 'R', 'E', 'C', 0, 0};
-constexpr uint32_t kVersion = 3;
+constexpr uint32_t kVersion = 4;
 constexpr uint32_t kTagPose = 0x45534F50;  // "POSE": PoseHeader + float[nBones][16]
 constexpr uint32_t kTagRig = 0x20474952;   // "RIG ": RigHeader + raw rig head + raw bone entries + names
                                            // (per bone: uint8 length + chars, v2)
@@ -57,7 +72,15 @@ constexpr uint32_t kTagObj = 0x204A424F;   // "OBJ ": ObjHeader + raw object hea
 constexpr uint32_t kTagMark = 0x4B52414D;  // "MARK": uint64 qpc + text
 constexpr uint32_t kTagTree = 0x45455254;  // "TREE" (v3): TreeHeader + cur record bytes + prev record bytes
 constexpr uint32_t kTagNode = 0x45444F4E;  // "NODE" (v3): NodeHeader + ctx + node (before) + pose head + pose tail
-                                           // + LOCAL[nBones] (after the evaluation)
+                                           // + LOCAL[nBones] (after the evaluation). v4: NodeHeader + ctx before +
+                                           // ctx after + node (before) + pose head + pose tail + LOCAL + IK table
+                                           // (after): per chain IkChainHeader, per group IkGroupHeader + raw group
+                                           // + targets
+constexpr uint32_t kTagAdditive = 0x20444441;  // "ADD " (v4): AdditiveHeader + LOCAL-shaped deltas; written when a
+                                               // traced node's ctx shows a buffer not dumped yet
+constexpr uint32_t kTagTarget = 0x20544754;    // "TGT " (v4): TargetHeader, one per object an IK or look-at node
+                                               // aimed at
+constexpr uint32_t kTagGlobals = 0x424F4C47;   // "GLOB" (v4): per region uint32 VA, uint32 bytes, data
 constexpr uint32_t kRigHeadBytes = 0x40;
 constexpr uint32_t kObjHeadBytes = 0x100;
 constexpr uint32_t kCompHeadBytes = 0x300;
@@ -111,6 +134,21 @@ struct NodeHeader {       // written when a node's Evaluate returns, inside a tr
     uint32_t pose;
     uint32_t local;        // pose's LOCAL pointer
     uint32_t nBones;       // 0 when the pose could not be read
+    uint32_t additive;     // v4: index of the ADD chunk the ctx pointed at, kNoFrame without buffer
+    uint32_t tableBytes;   // v4: bytes of IK table after LOCAL, 0 when the pose has none
+};
+struct IkChainHeader { uint32_t entry, begin, end, nGroups; float total; };
+struct IkGroupHeader { uint32_t group, begin, end, nTargets; };
+struct AdditiveHeader { uint32_t index, update, buffer, nBones; };
+struct TargetHeader {     // what the game's own lookups returned right after the node's evaluation
+    uint32_t update, enter;
+    uint32_t id[2];
+    int32_t slot;
+    uint32_t comp;         // lookup(id), 0 when the object is not there
+    uint32_t self;         // ctx + kCtxComp
+    uint32_t hasSlot;      // comp->SlotMatrix(slot) returned true (asked only for other objects, slot != -1)
+    float world[16];       // comp + kCompWorld
+    float slotMatrix[16];
 };
 struct RigHeader {
     uint32_t rig;
