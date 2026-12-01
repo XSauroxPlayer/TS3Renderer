@@ -76,3 +76,13 @@ def test_read_mask_and_clip_mask():
     assert mask.tolist() == [1, 0, 1]
     assert blend.clip_mask(mask, 5).tolist() == [1, 0, 1, 1, 1]
     assert blend.clip_mask(mask, 2).tolist() == [1, 0]
+
+
+def test_frame_blend_is_a_short_arc_nlerp_on_every_bone():
+    b = pose(1, 1.0)
+    b[2, 4:8] *= -1
+    out = blend.frame_blend(pose(0, 0.0), b, 0.5)
+    assert np.allclose(out[:, 0], 0.5) and np.allclose(out[:, 8:11], 1)
+    assert np.allclose(np.linalg.norm(out[:, 4:8], axis=1), 1, atol=1e-6)
+    assert np.allclose(2 * np.arctan2(np.abs(out[:, 4]), np.abs(out[:, 7])), 0.5, atol=1e-6)
+    assert (blend.frame_blend(pose(0, 0.3), b, 0.0)[:, :3] == 0).all()

@@ -85,12 +85,28 @@ Dal basso verso l'alto, confrontando l'uscita di ogni nodo con quella del figlio
 | 06B264EA | niente (uscita identica al figlio) | riprodotto |
 | D3DFC020 | miscela i due figli con il peso del secondo, solo sulle ossa che la maschera lascia passare | riprodotto, identico al bit (vedi sotto) |
 | Miscelatore 93DFFDC3 | le ossa senza curva tornano alla posa di riposo del rig (84 slot); il resto cambia di 1e-7 | riprodotto |
-| F40282A6 | somma il buffer additivo del contesto (+0x4C): posizione, quaternione, scala | riprodotto: posizione e scala identiche al bit, quaternione 1,8e-7 |
+| F40282A6 | somma il buffer additivo del contesto (+0x4C): posizione, quaternione, scala | riprodotto, identico al bit |
 | IK FC3448 | solo `b__ROOT_bind__` (catena di un osso) | riprodotto, identico al bit |
 | 87EB0331 | quaternioni di collo, testa e occhi (sguardo) | riprodotto, identico al bit |
 | IK FC3488 | quaternioni di coscia, polpaccio, piede, braccio, avambraccio, mano | riprodotto, identico al bit |
-| D4E4CCF8 | miscela i due fotogrammi | riprodotto, 1,5e-7 |
-| matrici | `M[i] = L[i] @ M[genitore]`, scala sulle righe della rotazione | riprodotto, 6,6e-7 |
+| D4E4CCF8 | miscela i due fotogrammi | riprodotto, identico al bit |
+| matrici | `M[i] = L[i] @ M[genitore]`, scala sulle righe della rotazione | riprodotto, identico al bit |
+
+**Ordine delle operazioni in float32** (letto dal disassemblato, è ciò che dà l'uguaglianza al bit):
+
+- additivo (`FUN_0054d090`): `n = (x² + z²) + (y² + w²)`, `r = rsqrt(n)`, `q * ((1 - r*r*n) * (0.5*r) + r)`, un
+  solo passo di Newton, saltato se `n` non è positivo;
+- miscela dei fotogrammi (`FUN_0054daf0`, `engine/blend.py: frame_blend`): tutte le ossa, senza maschera, peso
+  del secondo figlio (+0x20); `A + (B - A) * w` su posizione e scala; quaternione uguale, oppure `A - (B + A) * w`
+  se il prodotto scalare `(xx' + zz') + (yy' + ww')` non è positivo; due passi di Newton nella forma
+  `(1 - r*r*n) * (0.5*r) + r`. Coppie delle somme e forma del passo diverse da quelle di D3DFC020;
+- matrici (`FUN_00574560`, `engine/pose.py: matrices`): `FUN_005775a0` moltiplica il quaternione per √2
+  (0x3FB504F3), così i prodotti sono già doppi: diagonale `(0.5 - a²) + (0.5 - b²)`, il resto `wz + xy`,
+  `xy - wz`...; ogni riga per la sua scala; `FUN_00574330` moltiplica per la matrice del genitore sommando i
+  quattro termini della riga da sinistra a destra.
+
+Un aggiornamento può valutare lo stesso oggetto più volte (più alberi nei record di un aggiornamento): le matrici
+registrate sono quelle dell'ultima valutazione.
 
 **Buffer additivo** (`FUN_0054d090`): per ogni osso 0x30 byte come la posa. `pos += d.pos`;
 `quat = normalizza(quat + d.quat)` (somma componente per componente, rsqrt con un passo di Newton, saltata se la

@@ -88,3 +88,30 @@ def evaluate(rig: Rig, a: np.ndarray, b: np.ndarray, weight_b, mask: np.ndarray 
     blend[:, 4:8] = q * r[:, None]
     res[rows] = blend
     return res, rows
+
+
+def frame_blend(a: np.ndarray, b: np.ndarray, weight_b) -> np.ndarray:
+    """The node that blends two frames (D4E4CCF8, vtable FC21F8, FUN_0054daf0), bit for bit: every bone, no mask.
+
+    Position and scale A + (B - A) * wB; rotation the same, or A - (B + A) * wB when the dot
+    (x*x' + z*z') + (y*y' + w*w') is not positive, times two Newton steps r = (1 - r*r*n) * (0.5*r) + r from
+    rsqrt(n), n = (x*x + z*z) + (y*y + w*w). The pairing of the sums and of the Newton products differs from the
+    two-children blend's.
+    """
+    w = F(weight_b)
+    a = np.asarray(a, np.float32)
+    b = np.asarray(b, np.float32)
+    out = np.empty_like(a)
+    out[:, 0:4] = (b[:, 0:4] - a[:, 0:4]) * w + a[:, 0:4]
+    out[:, 8:12] = (b[:, 8:12] - a[:, 8:12]) * w + a[:, 8:12]
+    qa, qb = a[:, 4:8], b[:, 4:8]
+    m = qb * qa
+    dot = (m[:, 0] + m[:, 2]) + (m[:, 1] + m[:, 3])
+    q = np.where((ZERO < dot)[:, None], (qb - qa) * w + qa, qa - (qb + qa) * w).astype(np.float32)
+    s = q * q
+    n = (s[:, 0] + s[:, 2]) + (s[:, 1] + s[:, 3])
+    r = np.array([f32.rsqrt(v) for v in n], np.float32)
+    r = (ONE - r * r * n) * (HALF * r) + r
+    r = (ONE - r * r * n) * (HALF * r) + r
+    out[:, 4:8] = q * r[:, None]
+    return out

@@ -134,3 +134,19 @@ def test_add_deltas_sums_and_normalises_the_quaternion():
     np.testing.assert_allclose(out[1, 4:8], np.array([1, 0, 0, 1]) / np.sqrt(2), rtol=1e-6)
     np.testing.assert_array_equal(out[2, 4:8], (0, 0, 0, 0))
     np.testing.assert_array_equal(local[0, 0:3], (0, 0, 0))   # input untouched
+
+
+def test_float32_matrices_agree_with_the_float64_ones():
+    rng = np.random.default_rng(3)
+    n = 5
+    local = np.zeros((n, 12), np.float32)
+    local[:, 0:3] = rng.normal(size=(n, 3))
+    q = rng.normal(size=(n, 4))
+    local[:, 4:8] = q / np.linalg.norm(q, axis=1)[:, None]
+    local[:, 8:11] = rng.uniform(0.5, 2, size=(n, 3))
+    rig = rigmod.Rig([str(i) for i in range(n)], [-1, 0, 1, 1, 3], [0] * n, np.zeros((n, 3)), np.zeros((n, 4)),
+                     np.ones((n, 3)), [])
+    exact = pose.matrices(rig, local)
+    assert exact.dtype == np.float32
+    loose = pose.model_matrices(rig, local[:, 0:3].astype(float), local[:, 4:8].astype(float), local[:, 8:11])
+    assert np.abs(exact - loose).max() < 1e-5
