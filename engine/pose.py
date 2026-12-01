@@ -1,49 +1,93 @@
-"""A clip sampled at a time on a rig: local transforms, then model-space bone matrices in the game's layout
-(row vectors, translation in row 3, as the recorder dumps them: p_model = p_local @ M).
+"""A clip sampled at a time on a rig, the additive node and the model-space bone matrices, each bit for bit as the
+game computes them (float32, the game's operation order), in the game's layouts: local poses (n, 12: position,
+rotation x y z w, scale, each on four floats, the fourth of position and scale not being data) and matrices with
+row vectors and the translation in row 3, as the recorder dumps them (p_model = p_local @ M).
 
-Bones without a curve keep the rig's rest pose. Between keys, mode 'hold' is the game's rule, checked against the
-clip node's output at the game's own clip times (tools/clipnodes.py): a frame without a key repeats the key before
-it, only the last frame before a key blends (lerp positions, normalized lerp of quaternions on the short arc), and
-every sampled quaternion is normalised. 'linear' (blend across the whole gap) and 'step' are older guesses, kept for
-comparison.
+Sampling (FUN_00586760): frame = trunc(t / frame duration), alpha = the rest in frames, clamped to 0..1; every
+curve gives its value at the frame and at the next one (clip.Curve.pair) and the node writes A + (B - A) * alpha.
+A frame without a key repeats the key before it, so only the last frame before a key blends. Rotations go the
+short way (A - (B + A) * alpha when the dot is not positive) and are normalised, keys included. Bones without a
+curve keep the rig's rest pose.
 """
 from __future__ import annotations
 
 import numpy as np
 
 from engine import clip as clipmod
-from engine import rig as rigmod
 from engine import f32
+from engine import rig as rigmod
 from engine.f32 import F
 
-
-def sample_curve(curve: clipmod.Curve, frame: float, mode: str = 'hold') -> np.ndarray:
-    out = _sample(curve, frame, mode)
-    if curve.kind == clipmod.ORIENTATION and mode == 'hold':
-        return out / np.linalg.norm(out)    # the game normalises every sampled quaternion, keys included
-    return out
+ZERO, ONE, HALF = F(0), F(1), F(0.5)
+TINY = F(2.0 ** -16)        # a quaternion pair with every component within this is replaced by the identity
 
 
-def _sample(curve: clipmod.Curve, frame: float, mode: str) -> np.ndarray:
-    f, v = curve.frames, curve.values
-    if frame <= f[0]:
-        return v[0]
-    if frame >= f[-1]:
-        return v[-1]
-    i = int(np.searchsorted(f, frame, side='right')) - 1
-    if mode == 'step' or f[i + 1] == f[i]:
-        return v[i]
-    if mode == 'hold':   # a missing frame repeats the key before it; only the last frame before a key blends
-        if frame <= f[i + 1] - 1:
-            return v[i]
-        a = frame - (f[i + 1] - 1)
-    else:
-        a = (frame - f[i]) / (f[i + 1] - f[i])
-    lo, hi = v[i], v[i + 1]
-    if curve.kind == clipmod.ORIENTATION and np.dot(lo, hi) < 0:
-        hi = -hi
-    out = lo + (hi - lo) * a
-    return out / np.linalg.norm(out) if curve.kind == clipmod.ORIENTATION else out
+def frame_and_alpha(t, frame_duration) -> tuple[int, np.float32]:
+    """The whole frame and the blend toward the next one. The game does this part on the x87 stack, which Direct3D
+    keeps at single precision: every step rounds to float32."""
+    t, step = F(t), F(frame_duration)
+    inv = ONE / step
+    frame = int(inv * t)
+    alpha = inv * (t - F(frame) * step)
+    return frame, min(max(alpha, ZERO), ONE)
+
+
+def unit(q: np.ndarray) -> np.ndarray:
+    """q times 1/sqrt(n), n = (x*x + z*z) + (y*y + w*w), from rsqrt and two Newton steps (1 - r*r*n) * (0.5*r) + r:
+    the normalisation of the clip sampler and of the frame blend."""
+    s = q * q
+    n = (s[0] + s[2]) + (s[1] + s[3])
+    r = f32.rsqrt(n)
+    r = (ONE - r * r * n) * (HALF * r) + r
+    r = (ONE - r * r * n) * (HALF * r) + r
+    return (q * r).astype(np.float32)
+
+
+def blend_rotation(a: np.ndarray, b: np.ndarray, alpha: np.float32) -> np.ndarray:
+    m = b * a
+    dot = (m[0] + m[2]) + (m[1] + m[3])
+    return unit((b - a) * alpha + a if ZERO < dot else a - (b + a) * alpha)
+
+
+def sample_curve(curve: clipmod.Curve, frame: int, alpha: np.float32) -> np.ndarray:
+    """Four float32 of a curve at frame + alpha."""
+    a, b = curve.pair(frame)
+    if curve.kind != clipmod.ORIENTATION:
+        return (b - a) * alpha + a
+    if (np.abs(a) <= TINY).all() and (np.abs(b) <= TINY).all():
+        a, b = a.copy(), b.copy()
+        a[3] = b[3] = ONE
+    return blend_rotation(a, b, alpha)
+
+
+def rest(rig: rigmod.Rig) -> np.ndarray:
+    """The rig's rest pose as a local pose."""
+    local = np.zeros((len(rig.names), 12), np.float32)
+    local[:, 0:3], local[:, 4:8], local[:, 8:11] = rig.pos, rig.rot, rig.scale
+    return local
+
+
+AT = {clipmod.POSITION: 0, clipmod.ORIENTATION: 4, clipmod.SCALE: 8}
+
+
+def sample(rig: rigmod.Rig, clip: clipmod.Clip, t, hashes: list[int] | None = None) -> np.ndarray:
+    """The local pose (n, 12) the clip node gives at time t seconds. `hashes` = the bone hashes the clip tracks are
+    keyed by (FNV32 of the lower-case bone name), default the rig's own."""
+    frame, alpha = frame_and_alpha(t, clip.frame_duration)
+    local = rest(rig)
+    for i, h in enumerate(hashes if hashes is not None else rig.hashes):
+        if h == clipmod.SKIPPED_TRACK:
+            continue
+        for kind, curve in clip.tracks.get(h, {}).items():
+            if kind in AT:
+                local[i, AT[kind]:AT[kind] + 4] = sample_curve(curve, frame, alpha)
+    return local
+
+
+def locals_at(rig: rigmod.Rig, clip: clipmod.Clip, t, hashes: list[int] | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """(positions (n, 3), quaternions (n, 4)) of sample()."""
+    local = sample(rig, clip, t, hashes)
+    return local[:, 0:3], local[:, 4:8]
 
 
 def quat_rows(q: np.ndarray) -> np.ndarray:
@@ -52,23 +96,6 @@ def quat_rows(q: np.ndarray) -> np.ndarray:
     return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)],
                      [2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)],
                      [2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)]])
-
-
-def locals_at(rig: rigmod.Rig, clip: clipmod.Clip, t: float, mode: str = 'hold',
-              hashes: list[int] | None = None) -> tuple[np.ndarray, np.ndarray]:
-    """(positions (n, 3), quaternions (n, 4)) of every rig bone at time t seconds. `hashes` = the bone hashes the
-    clip tracks are keyed by (FNV32 of the lower-case bone name), default the rig's own."""
-    frame = t / clip.frame_duration
-    pos, rot = rig.pos.copy(), rig.rot.copy()
-    for i, h in enumerate(hashes if hashes is not None else rig.hashes):
-        track = clip.tracks.get(h)
-        if not track:
-            continue
-        if clipmod.POSITION in track:
-            pos[i] = sample_curve(track[clipmod.POSITION], frame, mode)
-        if clipmod.ORIENTATION in track:
-            rot[i] = sample_curve(track[clipmod.ORIENTATION], frame, mode)
-    return pos, rot
 
 
 def model_matrices(rig: rigmod.Rig, pos: np.ndarray, rot: np.ndarray, scale: np.ndarray | None = None) -> np.ndarray:

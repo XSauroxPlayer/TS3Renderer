@@ -1,7 +1,7 @@
 """Engine against the game's clip nodes: every traced clip node evaluation of a version 3 recording, compared with
 the same clip sampled offline at the node's own clip time (read from the node, not fitted).
 
-    python tools/clipnodes.py <file.ts3rec> [--mode hold|linear|step]
+    python tools/clipnodes.py <file.ts3rec>
 
 Compared in local space (position and quaternion per bone, as the node leaves them in the pose), on the bones the
 clip has tracks for. One line per clip: number of evaluations, worst and median absolute difference.
@@ -24,20 +24,17 @@ import trees  # noqa: E402
 import ts3rec  # noqa: E402
 
 
-def differences(rig: rigmod.Rig, clip: clipmod.Clip, node: ts3rec.Node, mode: str = 'hold'):
+def differences(rig: rigmod.Rig, clip: clipmod.Clip, node: ts3rec.Node):
     """(tracked bone indices, position difference per bone, quaternion difference per bone) of one clip node."""
-    pos, rot = pose.locals_at(rig, clip, trees.clip_time(node), mode)
-    game_pos, game_rot = node.local[:, 0:3].astype(float), node.local[:, 4:8].astype(float)
+    local = pose.sample(rig, clip, trees.clip_time(node))
     tracked = [i for i, h in enumerate(rig.hashes) if h in clip.tracks]
-    dp = np.abs(pos - game_pos).max(axis=1)
-    dq = np.minimum(np.abs(rot - game_rot).max(axis=1), np.abs(rot + game_rot).max(axis=1))
-    return tracked, dp, dq
+    d = np.abs(np.nan_to_num(local.astype(float) - node.local.astype(float)))
+    return tracked, d[:, 0:3].max(axis=1), d[:, 4:8].max(axis=1)
 
 
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument('file')
-    ap.add_argument('--mode', default='hold', choices=['hold', 'linear', 'step'])
     args = ap.parse_args(argv[1:])
     rec = ts3rec.read(args.file)
     lib = pkg.game()
@@ -59,7 +56,7 @@ def main(argv: list[str]) -> int:
         if rig_instance not in rigs:
             rigs[rig_instance] = rigmod.read(lib.get(pkg.RIG, rig_instance))
         rig = rigs[rig_instance]
-        tracked, dp, dq = differences(rig, clip, node, args.mode)
+        tracked, dp, dq = differences(rig, clip, node)
         if not tracked:
             continue
         ip, iq = max(tracked, key=lambda i: dp[i]), max(tracked, key=lambda i: dq[i])

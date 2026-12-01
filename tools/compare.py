@@ -109,7 +109,7 @@ def main(argv: list[str]) -> int:
         g = cmp.game[k]
 
         def at(f: float) -> np.ndarray:
-            p, q = pose.locals_at(cmp.rig, cmp.clip, f * cmp.clip.frame_duration, a.mode)
+            p, q = pose.locals_at(cmp.rig, cmp.clip, f * cmp.clip.frame_duration)
             return pose.model_matrices(cmp.rig, p, q)
 
         def err(f: float) -> float:

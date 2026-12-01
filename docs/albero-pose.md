@@ -81,7 +81,7 @@ Dal basso verso l'alto, confrontando l'uscita di ogni nodo con quella del figlio
 
 | nodo | cosa cambia | stato |
 |---|---|---|
-| Clip | le ossa con una curva; le altre restano come erano nel buffer | riprodotto (vedi sotto) |
+| Clip | le ossa con una curva; nella registrazione di riferimento le altre hanno la posa di riposo del rig | riprodotto, identico al bit (vedi sotto) |
 | 06B264EA | niente (uscita identica al figlio) | riprodotto |
 | D3DFC020 | miscela i due figli con il peso del secondo, solo sulle ossa che la maschera lascia passare | riprodotto, identico al bit (vedi sotto) |
 | Miscelatore 93DFFDC3 | le ossa senza curva tornano alla posa di riposo del rig (84 slot); il resto cambia di 1e-7 | riprodotto |
@@ -219,15 +219,26 @@ dei nodi dell'aggiornamento precedente, +0xE0 stato scritto da questo aggiorname
 byte dopo), +0x160 byte "stato scritto". L'IK legge il suo peso precedente a +0x90 e scrive il nuovo a +0x110; lo
 sguardo legge +0x60..+0x80 e scrive +0xE0..+0x100.
 
-## Campionamento della clip (verificato)
+## Campionamento della clip (identico al bit)
 
-Con il tempo letto dal nodo, l'uscita del nodo clip è riprodotta da `engine/pose.py` (modo `hold`) su tutte le ossa
-con una curva, dita, slot e `footInfo` compresi: differenza peggiore 3e-6 in posizione e 1,5e-6 sui quaternioni,
-mediana 4e-8 (`python tools/clipnodes.py <rec>`). Regole:
+Con il tempo letto dal nodo, l'uscita del nodo clip è riprodotta da `engine/pose.py` (`sample`) su tutte le ossa e
+tutte le componenti (posizione, quaternione, scala): differenza 0 su 2.710 valutazioni di 12 clip
+(`python tools/clipnodes.py <rec>`). Il campionatore del gioco è `FUN_00586760`, le chiavi le decodifica
+`FUN_00585df0`. Regole:
 
-- un fotogramma senza chiave ripete la chiave precedente; si interpola solo nell'ultimo fotogramma prima di una
-  chiave (lerp per le posizioni, nlerp sull'arco corto per i quaternioni);
-- ogni quaternione campionato viene normalizzato, anche quando cade esattamente su una chiave.
+- `inv = 1 / durata del fotogramma`; fotogramma = `trunc(inv * t)`; alfa = `inv * (t - fotogramma * durata)`,
+  limitata a 0..1. Questa parte gira sulla pila x87, che Direct3D tiene a precisione singola: ogni passo è
+  arrotondato a float32 (in doppia precisione restano scarti fino a 3e-6);
+- ogni curva dà due valori, al fotogramma (A) e al successivo (B): A è l'ultima chiave non oltre il fotogramma; B è
+  la chiave dopo se cade entro il fotogramma successivo e non ha il bit 0x80 (nessuna sfumatura), altrimenti B = A.
+  Quindi un fotogramma senza chiave ripete la chiave precedente e si interpola solo nell'ultimo fotogramma prima
+  di una chiave;
+- valore di una chiave: `float(grezzo) * segno * k` con `k` = 1/1023 o 1/4095 come costante float32, poi
+  `scala * v + offset`; i bit 0x10, 0x20, 0x40 dei flag danno zero, i soli segni, (0, 0, 0, ±1). I formati
+  0x09-0x11 non hanno chiavi (costanti 0, 1 o identità, poi scala e offset);
+- posizione e scala: `(B - A) * alfa + A`;
+- quaternione: se tutte le componenti di A e di B sono entro 2^-16, A e B diventano l'identità; poi la stessa
+  formula del nodo che sfuma due fotogrammi (arco corto, due passi di Newton), anche quando si cade su una chiave.
 
-Ancora fuori: le clip di espressione (`a_expressions_*`), dove l'uscita del nodo differisce fino a 0,3 sui
-quaternioni delle ossa del viso.
+Non letti: i decodificatori dei formati 1-8 (`engine/clip.py` elenca quelle curve in `Clip.skipped`; nessuna nella
+registrazione di riferimento) e le curve di morph (tipo 7).

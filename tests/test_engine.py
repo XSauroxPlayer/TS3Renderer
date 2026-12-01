@@ -35,48 +35,79 @@ def make_clip(curves, frame_duration=1 / 30, frames=11, floats=()):
     return bytes(data)
 
 
-def test_clip_decodes_every_layout():
-    q = struct.pack('<4H', 0, 0, 0, 4095)                         # vec4 12-bit: (0, 0, 0, 1)
-    packed = struct.pack('<I', 1023 | (511 << 10) | (0 << 20))    # vec3 10-bit
+def test_clip_decodes_the_game_formats():
+    q = struct.pack('<4H', 0, 0, 0, 4095)                         # four 12-bit values: (0, 0, 0, 1)
+    packed = struct.pack('<I', 1023 | (511 << 10) | (0 << 20))    # three 10-bit values
     data = make_clip([
-        (0xAA, clipmod.ORIENTATION, 4, 0.0, 1.0, [(0, 0, q), (10, 0b0001, struct.pack('<4H', 4095, 0, 0, 0))]),
-        (0xBB, clipmod.POSITION, 2, 0.5, 2.0, [(3, 0b0010, packed)]),
-        (0xCC, clipmod.POSITION, 3, 0.0, 1.0, [(0, 0b0100, struct.pack('<3H', 2, 1, 0))]),
-        (0xDD, clipmod.POSITION, 4, 0.0, 1.0, []),                # no keys: skipped
+        (0xAA, clipmod.ORIENTATION, 0x14, 0.0, 1.0, [(0, 0, q), (10, 0x81, struct.pack('<4H', 4095, 0, 0, 0))]),
+        (0xBB, clipmod.POSITION, 0x12, 0.5, 2.0, [(3, 0b0010, packed)]),
+        (0xCC, clipmod.POSITION, 0x0B, 0.25, 1.0, []),            # constant 0: the offset alone
+        (0xDD, clipmod.SCALE, 0x0D, 0.0, 3.0, []),                # constant 1: the scale alone
+        (0xEE, clipmod.ORIENTATION, 0x11, 0.0, 1.0, []),          # constant identity
+        (0xFF, clipmod.ORIENTATION, 0x14, 0.0, 1.0, [(0, 0x24, q), (1, 0x48, q), (2, 0x10, q)]),
+        (0x99, clipmod.POSITION, 0x03, 0.0, 1.0, [(0, 0, bytes(6))]),       # a format not decoded
     ], floats=(1.5, -2.0, 0.25))
     c = clipmod.read(data)
     assert (c.name, c.source, c.actor, c.frame_count) == ('clip_name', 'source.blend', 'x', 11)
     assert abs(c.duration - 10 / 30) < 1e-6
-    assert set(c.tracks) == {0xAA, 0xBB, 0xCC}
+    assert set(c.tracks) == {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF}
+    assert c.skipped == [(0x99, clipmod.POSITION, 0x03)]
     rot = c.tracks[0xAA][clipmod.ORIENTATION]
-    assert list(rot.frames) == [0, 10]
-    np.testing.assert_allclose(rot.values, [[0, 0, 0, 1], [-1, 0, 0, 0]])
-    np.testing.assert_allclose(c.tracks[0xBB][clipmod.POSITION].values[0],
+    assert rot.values.dtype == np.float32
+    assert list(rot.frames) == [0, 10] and list(rot.no_blend) == [False, True]
+    np.testing.assert_allclose(rot.values, [[0, 0, 0, 1], [-1, 0, 0, 0]], atol=1e-7)
+    np.testing.assert_allclose(c.tracks[0xBB][clipmod.POSITION].values[0, :3],
                                [2.5, -511 / 1023 * 2 + 0.5, 0.5], rtol=1e-6)
-    np.testing.assert_allclose(c.tracks[0xCC][clipmod.POSITION].values[0], [0.25, -2.0, -1.5])
+    assert c.tracks[0xCC][clipmod.POSITION].values.tolist() == [[0.25] * 4]
+    assert c.tracks[0xDD][clipmod.SCALE].values.tolist() == [[3.0] * 4]
+    assert c.tracks[0xEE][clipmod.ORIENTATION].values.tolist() == [[0, 0, 0, 1]]
+    assert c.tracks[0xFF][clipmod.ORIENTATION].values.tolist() == [[1, 1, -1, 1], [0, 0, 0, -1], [0, 0, 0, 0]]
+
+
+def test_frame_and_alpha_round_every_step_to_float32():
+    step = np.float32(1 / 30)
+    assert pose.frame_and_alpha(0.0, step) == (0, 0)
+    frame, alpha = pose.frame_and_alpha(np.float32(0.25), step)
+    assert frame == 7 and isinstance(alpha, np.float32) and abs(alpha - 0.5) < 1e-5
+    assert pose.frame_and_alpha(np.float32(-0.001), step)[1] == 0
 
 
 def test_sample_curve_holds_missing_frames_and_blends_the_last_one():
-    # The game (clip node output, recorded at exact clip times): a frame without a key repeats the key before it.
-    c = clipmod.Curve(clipmod.POSITION, np.array([0, 10]), np.array([[0.0, 0, 0], [10.0, 0, 0]]))
-    np.testing.assert_allclose(pose.sample_curve(c, 2.5), [0, 0, 0])
-    np.testing.assert_allclose(pose.sample_curve(c, 9), [0, 0, 0])
-    np.testing.assert_allclose(pose.sample_curve(c, 9.25), [2.5, 0, 0])
-    np.testing.assert_allclose(pose.sample_curve(c, 2.5, 'linear'), [2.5, 0, 0])
-    np.testing.assert_allclose(pose.sample_curve(c, 2.5, 'step'), [0, 0, 0])
-    np.testing.assert_allclose(pose.sample_curve(c, -1), [0, 0, 0])
-    np.testing.assert_allclose(pose.sample_curve(c, 20), [10, 0, 0])
+    # The game: a frame without a key repeats the key before it; only the frame before a key blends into it.
+    f = np.float32
+    c = clipmod.Curve(clipmod.POSITION, np.array([0, 10]), np.array([[0.0, 0, 0, 0], [10.0, 0, 0, 0]], f))
+    assert pose.sample_curve(c, 2, f(0.5)).tolist() == [0, 0, 0, 0]
+    assert pose.sample_curve(c, 9, f(0)).tolist() == [0, 0, 0, 0]
+    assert pose.sample_curve(c, 9, f(0.25)).tolist() == [2.5, 0, 0, 0]
+    assert pose.sample_curve(c, 20, f(0.5)).tolist() == [10, 0, 0, 0]
+    c.no_blend = np.array([False, True])                           # a key that takes no blend: a step
+    assert pose.sample_curve(c, 9, f(0.25)).tolist() == [0, 0, 0, 0]
+    assert pose.sample_curve(c, 10, f(0)).tolist() == [10, 0, 0, 0]
 
 
 def test_sample_curve_quaternions_short_arc_and_unit_length():
     s = np.sqrt(0.5)
-    q = clipmod.Curve(clipmod.ORIENTATION, np.array([0, 1, 5]),
-                      np.array([[0, 0, 0, 1.0], [0, -s, 0, -s], [0, 0, 0, 0.5]]))
-    mid = pose.sample_curve(q, 0.5)                               # -q2 is q2: interpolate on the short arc
-    np.testing.assert_allclose(np.linalg.norm(mid), 1)
-    np.testing.assert_allclose(abs(mid), [0, np.sin(np.pi / 8), 0, np.cos(np.pi / 8)], atol=1e-9)
-    np.testing.assert_allclose(pose.sample_curve(q, 3), [0, -s, 0, -s])     # held
-    np.testing.assert_allclose(pose.sample_curve(q, 5), [0, 0, 0, 1])       # keys are normalised too
+    q = clipmod.Curve(clipmod.ORIENTATION, np.array([0, 1, 5, 6]),
+                      np.array([[0, 0, 0, 1.0], [0, -s, 0, -s], [0, 0, 0, 0.5], [0, 0, 0, 0]], np.float32))
+    mid = pose.sample_curve(q, 0, np.float32(0.5))                # -q2 is q2: interpolate on the short arc
+    assert mid.dtype == np.float32
+    np.testing.assert_allclose(np.linalg.norm(mid), 1, atol=1e-6)
+    np.testing.assert_allclose(abs(mid), [0, np.sin(np.pi / 8), 0, np.cos(np.pi / 8)], atol=1e-6)
+    np.testing.assert_allclose(pose.sample_curve(q, 3, np.float32(0.5)), [0, -s, 0, -s], atol=1e-7)    # held
+    np.testing.assert_allclose(pose.sample_curve(q, 5, np.float32(0)), [0, 0, 0, 1])    # keys are normalised too
+    assert pose.sample_curve(q, 6, np.float32(0)).tolist() == [0, 0, 0, 1]              # a null key: identity
+
+
+def test_sample_keeps_the_rest_pose_where_the_clip_has_no_curve():
+    rig = rigmod.Rig(['a', 'b'], [-1, 0], [0xAA, 0xBB], np.ones((2, 3)), np.tile([0.0, 0, 0, 1], (2, 1)),
+                     np.ones((2, 3)), [], [0x22, 0x22])
+    clip = clipmod.Clip('c', '', '', 1 / 30, 2)
+    clip.tracks[0xBB] = {clipmod.POSITION: clipmod.Curve(clipmod.POSITION, np.array([0, 1]),
+                                                         np.array([[0, 0, 0, 0], [4, 0, 0, 0]], np.float32))}
+    local = pose.sample(rig, clip, np.float32(0.5 / 30))
+    assert local.dtype == np.float32 and local.shape == (2, 12)
+    assert local[0].tolist() == [1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 0]
+    assert abs(local[1, 0] - 2) < 1e-5 and local[1, 4:8].tolist() == [0, 0, 0, 1]
 
 
 def test_quat_rows_is_a_row_vector_rotation():
