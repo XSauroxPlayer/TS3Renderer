@@ -51,6 +51,13 @@ static bool WriteText(const char* dir, const char* name, const char* text) {
     return true;
 }
 
+static bool WaitGone(const char* dir, const char* name) {
+    char path[MAX_PATH]; _snprintf_s(path, sizeof(path), _TRUNCATE, "%s\\%s", dir, name);
+    for (DWORD t = GetTickCount(); GetTickCount() - t < 5000; Sleep(20))
+        if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) return true;
+    return false;
+}
+
 int main(int argc, char** argv) {
     if (argc < 3) { fprintf(stderr, "usage: TS3RecSelfTest <TS3Rec.asi> <folder>\n"); return 2; }
     CreateDirectoryA(argv[2], NULL);
@@ -76,6 +83,12 @@ int main(int argc, char** argv) {
     world[12] = 1; world[13] = 2; world[14] = 3;
     static BYTE bones[3 * kBoneEntry];
     for (int i = 0; i < (int)sizeof(bones); ++i) bones[i] = (BYTE)(i / kBoneEntry + 1);
+    static const char kNames[] = "b__ROOT__bone_one";   // bone 3 has an empty name
+    const char* nameAt[4] = { kNames, kNames + 9, kNames + 17, kNames + 17 };
+    for (int b = 0; b < 3; ++b) {
+        *(const char**)(bones + b * kBoneEntry + kBoneNameBegin) = nameAt[b];
+        *(const char**)(bones + b * kBoneEntry + kBoneNameEnd) = nameAt[b + 1];
+    }
     static BYTE rig[kRigHeadBytes];
     *(BYTE**)(rig + kRigBonesBegin) = bones;
     *(BYTE**)(rig + kRigBonesEnd) = bones + sizeof(bones);
@@ -92,8 +105,21 @@ int main(int argc, char** argv) {
     update(8, NULL, NULL, 0.5f, (int*)obj);
     gPose.seed = -1.0f;
     gBuild(gRs, NULL, &gPose);                // outside any ObjectUpdate
+    // Probe commands are export files in the folder above the output folder.
+    char cmdDir[MAX_PATH];
+    _snprintf_s(cmdDir, sizeof(cmdDir), _TRUNCATE, "%s\\..", argv[2]);
+    if (!WriteText(cmdDir, "TS3RecCmd_1__Export_00000001.xml",
+                   "<?xml version=\"1.0\"?><TS3RecCmd><Cmd>mark obj 1 &lt;x&gt; &amp;</Cmd></TS3RecCmd>") ||
+        !WaitGone(cmdDir, "TS3RecCmd_1__Export_00000001.xml")) { fprintf(stderr, "FAIL: probe mark\n"); return 1; }
     if (!WriteText(argv[2], "stop.txt", "")) { fprintf(stderr, "FAIL: stop.txt\n"); return 1; }
     if (!WaitState(state, 1, 5000)) { fprintf(stderr, "FAIL: recording did not stop\n"); return 1; }
+    // A whole recording from one probe file: record, mark, stop in the same pass.
+    if (!WriteText(cmdDir, "TS3RecCmd_2__Export_00000002.xml",
+                   "<TS3RecCmd><Cmd>record 30 probe</Cmd><Cmd>mark hello</Cmd><Cmd>stop</Cmd></TS3RecCmd>") ||
+        !WaitGone(cmdDir, "TS3RecCmd_2__Export_00000002.xml") || state() != 1) {
+        fprintf(stderr, "FAIL: probe recording\n");
+        return 1;
+    }
     printf("SELFTEST DRIVEN\n");
     return 0;
 }

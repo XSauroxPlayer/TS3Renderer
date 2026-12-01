@@ -1,12 +1,16 @@
 // dllmain.cpp - TS3Rec.asi: records the final bone matrices of every animated object the game draws, frame by frame.
 // DllMain only starts the control thread. The control thread checks the TS3W.exe build, hooks ObjectUpdate and
 // BuildWorldMatrices with MinHook, then polls the output folder: record.txt ("<seconds> [label]") starts a recording
-// into <folder>\<time>[_label].ts3rec, stop.txt or the time limit ends it. Format: Recorder.h, reader: tools/ts3rec.py.
+// into <folder>\<time>[_label].ts3rec, stop.txt or the time limit ends it. Script mods drive it with export files
+// (TakeProbeCommands). Format: Recorder.h, reader: tools/ts3rec.py.
 #include <windows.h>
 #include <shlobj.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <algorithm>
+#include <string>
+#include <vector>
 #include "MinHook.h"
 #include "Recorder.h"
 
@@ -143,7 +147,17 @@ void RecordPose(void* rs, const UpdateCtx* ctx) {
             RigHeader rh = { h.rig, h.nBones };
             SafeCopy(rigBuf, (void*)(uintptr_t)h.rig, kRigHeadBytes);
             SafeCopy(rigBuf + kRigHeadBytes, (void*)(uintptr_t)begin, h.nBones * kBoneEntry);
-            ChunkLocked(kTagRig, &rh, sizeof(rh), rigBuf, kRigHeadBytes + h.nBones * kBoneEntry);
+            static BYTE nameBuf[kMaxBones * (kMaxBoneName + 1)];
+            DWORD nameLen = 0;
+            for (uint32_t i = 0; i < h.nBones; ++i) {
+                const BYTE* e = rigBuf + kRigHeadBytes + i * kBoneEntry;
+                uint32_t nb = *(const uint32_t*)(e + kBoneNameBegin), ne = *(const uint32_t*)(e + kBoneNameEnd);
+                uint32_t len = ne > nb && ne - nb <= kMaxBoneName ? ne - nb : 0;
+                if (len && !SafeCopy(nameBuf + nameLen + 1, (void*)(uintptr_t)nb, len)) len = 0;
+                nameBuf[nameLen] = (BYTE)len;
+                nameLen += 1 + len;
+            }
+            ChunkLocked(kTagRig, &rh, sizeof(rh), rigBuf, kRigHeadBytes + h.nBones * kBoneEntry, nameBuf, nameLen);
             ++gRigs;
         }
         if (h.obj && FirstSeenLocked(gSeenObj, h.obj)) {
@@ -216,25 +230,113 @@ void StopRecording(const char* why) {
     InterlockedExchange(&gState, 1);
 }
 
-// record.txt: "<seconds> [label]"; label keeps [A-Za-z0-9_-] only.
-bool TakeRequest(double* seconds, char* label, size_t labelSize) {
-    char path[MAX_PATH]; PathIn(path, "record.txt");
-    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    char text[256] = {}; DWORD n = 0;
-    ReadFile(h, text, sizeof(text) - 1, &n, NULL);
-    CloseHandle(h);
-    DeleteFileA(path);
-    char raw[128] = {};
+void AddMark(const char* text) {
+    EnterCriticalSection(&gOutLock);
+    if (gOut != INVALID_HANDLE_VALUE && gRecording) {
+        uint64_t q = Qpc();
+        ChunkLocked(kTagMark, &q, 8, text, (DWORD)strnlen(text, kMaxMark));
+    }
+    LeaveCriticalSection(&gOutLock);
+}
+
+DWORD gRecEnd = 0;
+
+// "<seconds> [label]" (record.txt, or the probe's "record" command); label keeps [A-Za-z0-9_-] only.
+void StartFromRequest(const char* text) {
+    char raw[128] = {}, label[64];
     double s = 0;
     int got = sscanf_s(text, "%lf %127s", &s, raw, (unsigned)sizeof(raw));
-    *seconds = got >= 1 && s > 0 ? s : 10.0;
+    double seconds = got >= 1 && s > 0 ? s : 10.0;
     size_t k = 0;
-    for (const char* p = raw; *p && k + 1 < labelSize; ++p)
+    for (const char* p = raw; *p && k + 1 < sizeof(label); ++p)
         if ((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '_' || *p == '-')
             label[k++] = *p;
     label[k] = 0;
+    StartRecording(seconds, label);
+    gRecEnd = GetTickCount() + (DWORD)(seconds * 1000.0);
+}
+
+bool ReadSmallFile(const char* path, char* text, DWORD size) {
+    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD n = 0;
+    BOOL ok = ReadFile(h, text, size - 1, &n, NULL);
+    CloseHandle(h);
+    text[ok ? n : 0] = 0;
+    return ok != 0;
+}
+
+bool TakeRequest(char* text, DWORD size) {
+    char path[MAX_PATH]; PathIn(path, "record.txt");
+    if (!ReadSmallFile(path, text, size)) return false;
+    DeleteFileA(path);
     return true;
+}
+
+// Commands from script mods. TS3 scripts write files only as export files (Simulator.CreateExportFile), named
+// "<name>__Export_<hash>.xml" in the folder above gDir. Each TS3RecCmd_*.xml holds <Cmd>...</Cmd> elements, run in
+// file name order, then the file is deleted. A file without its closing </TS3RecCmd> is still being written: left for
+// the next pass.
+//   record <seconds> [label]   starts a recording (ignored while recording)
+//   stop                       stops the recording
+//   mark <text>                MARK chunk stamped when the command is read (up to 100 ms after the script wrote it)
+char gCmdDir[MAX_PATH];
+
+void Unescape(char* s) {
+    static const struct { const char* from; char to; } kEnt[] = {
+        { "&lt;", '<' }, { "&gt;", '>' }, { "&quot;", '"' }, { "&apos;", '\'' }, { "&amp;", '&' } };
+    char* w = s;
+    for (const char* r = s; *r;) {
+        bool hit = false;
+        for (const auto& e : kEnt) {
+            size_t n = strlen(e.from);
+            if (!strncmp(r, e.from, n)) { *w++ = e.to; r += n; hit = true; break; }
+        }
+        if (!hit) *w++ = *r++;
+    }
+    *w = 0;
+}
+
+void RunCommand(char* cmd) {
+    Unescape(cmd);
+    if (!strncmp(cmd, "record ", 7)) {
+        if (gState == 1) StartFromRequest(cmd + 7);
+        else Log("[rec] probe: already recording, ignored: %s", cmd);
+    } else if (!strcmp(cmd, "stop")) {
+        if (gState == 2) StopRecording("probe stop");
+    } else if (!strncmp(cmd, "mark ", 5)) {
+        AddMark(cmd + 5);
+    } else {
+        Log("[rec] probe: unknown command: %.80s", cmd);
+    }
+}
+
+void TakeProbeCommands() {
+    char pattern[MAX_PATH];
+    _snprintf_s(pattern, sizeof(pattern), _TRUNCATE, "%s\\TS3RecCmd_*.xml", gCmdDir);
+    std::vector<std::string> names;
+    WIN32_FIND_DATAA fd;
+    HANDLE f = FindFirstFileA(pattern, &fd);
+    if (f == INVALID_HANDLE_VALUE) return;
+    do names.push_back(fd.cFileName); while (FindNextFileA(f, &fd));
+    FindClose(f);
+    std::sort(names.begin(), names.end());
+    static char text[256 * 1024];
+    for (const std::string& name : names) {
+        char path[MAX_PATH];
+        _snprintf_s(path, sizeof(path), _TRUNCATE, "%s\\%s", gCmdDir, name.c_str());
+        if (!ReadSmallFile(path, text, sizeof(text)) || !strstr(text, "</TS3RecCmd>")) continue;
+        DeleteFileA(path);
+        for (char* p = strstr(text, "<Cmd>"); p; p = strstr(p, "<Cmd>")) {
+            p += 5;
+            char* end = strstr(p, "</Cmd>");
+            if (!end) break;
+            *end = 0;
+            RunCommand(p);
+            p = end + 6;
+        }
+    }
 }
 
 bool TakeStop() {
@@ -258,6 +360,8 @@ DWORD WINAPI Control(LPVOID) {
         _snprintf_s(gDir, sizeof(gDir), _TRUNCATE, "%s\\Electronic Arts\\The Sims 3\\TS3Rec", docs);
     }
     SHCreateDirectoryExA(NULL, gDir, NULL);
+    _snprintf_s(gCmdDir, sizeof(gCmdDir), _TRUNCATE, "%s", gDir);   // export files land in the folder above gDir
+    if (char* slash = strrchr(gCmdDir, '\\')) *slash = 0;
     char logPath[MAX_PATH]; PathIn(logPath, "TS3Rec.log");
     gLog = CreateFileA(logPath, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS,
                        FILE_ATTRIBUTE_NORMAL, NULL);
@@ -285,19 +389,19 @@ DWORD WINAPI Control(LPVOID) {
         return 0;
     Log("[rec] hooks ok; folder %s", gDir);
     InterlockedExchange(&gState, 1);
-    DWORD lastReport = GetTickCount(), recEnd = 0;
+    DWORD lastReport = GetTickCount();
     for (;;) {
         Sleep(100);
+        TakeProbeCommands();
         if (gState == 1) {
-            double seconds; char label[64];
-            if (TakeRequest(&seconds, label, sizeof(label))) {
+            char text[256];
+            if (TakeRequest(text, sizeof(text))) {
                 TakeStop();   // a stale stop.txt must not end the new recording
-                StartRecording(seconds, label);
-                recEnd = GetTickCount() + (DWORD)(seconds * 1000.0);
+                StartFromRequest(text);
             }
         } else if (gState == 2) {
             if (TakeStop()) StopRecording("stop.txt");
-            else if ((int)(GetTickCount() - recEnd) >= 0) StopRecording("time limit");
+            else if ((int)(GetTickCount() - gRecEnd) >= 0) StopRecording("time limit");
             else { EnterCriticalSection(&gOutLock); FlushLocked(); LeaveCriticalSection(&gOutLock); }
         }
         if (GetTickCount() - lastReport >= 30000) {

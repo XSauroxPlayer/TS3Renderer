@@ -13,18 +13,22 @@ import ts3rec  # noqa: E402
 SELFTEST_DIR = os.path.join(ROOT, 'out', 'native', 'selftest')
 
 
-@pytest.fixture(scope='module')
-def rec():
-    files = sorted(glob.glob(os.path.join(SELFTEST_DIR, '*_selftest.ts3rec')), key=os.path.getmtime)
+def newest(label):
+    files = sorted(glob.glob(os.path.join(SELFTEST_DIR, f'*_{label}.ts3rec')), key=os.path.getmtime)
     if not files:
         pytest.skip('no selftest recording: run tools/build-recorder.ps1')
     return ts3rec.read(files[-1])
 
 
+@pytest.fixture(scope='module')
+def rec():
+    return newest('selftest')
+
+
 def test_header_and_marks(rec):
     assert rec.exe_stamp == 0x52D872DA
     assert rec.qpc_frequency > 0
-    assert [t for _, t in rec.marks] == ['start 30.000 s selftest', 'stop.txt']
+    assert [t for _, t in rec.marks] == ['start 30.000 s selftest', 'obj 1 <x> &', 'stop.txt']
 
 
 def test_poses_follow_the_calls(rec):
@@ -52,6 +56,13 @@ def test_rig_and_object_dumped_once(rec):
     assert len(rec.rigs) == 1 and len(rec.objs) == 1
     rig = rec.rigs[rec.poses[0].rig]
     assert [e[0] for e in rig.entries] == [1, 2, 3] and all(len(e) == 0x70 for e in rig.entries)
+    assert rig.names == ['b__ROOT__', 'bone_one', '']
     obj = rec.objs[rec.poses[0].obj]
     assert obj.comp == rec.poses[0].comp
     assert obj.comp_head[0x80:0x84] == np.float32(1).tobytes()
+
+
+def test_probe_file_drives_a_whole_recording():
+    probe = newest('probe')
+    assert [t for _, t in probe.marks] == ['start 30.000 s probe', 'hello', 'probe stop']
+    assert probe.poses == []

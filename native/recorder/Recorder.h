@@ -23,19 +23,25 @@ constexpr uint32_t kRsMatrices = 0x28;             // RenderState -> float[nBone
 constexpr uint32_t kRigBonesBegin = 0x2C;          // RigResource bone vector (begin, end), entries of 0x70 bytes
 constexpr uint32_t kRigBonesEnd = 0x30;
 constexpr uint32_t kBoneEntry = 0x70;
+constexpr uint32_t kBoneNameBegin = 0x40, kBoneNameEnd = 0x44; // bone name chars [begin, end), not terminated
+constexpr uint32_t kBoneHash = 0x5C;               // FNV-1 32 of the lower-case name (seen in game, F0)
+constexpr uint32_t kRigKey = 0x08;                 // rig head: uint64 instance, uint32 type 0x8EAF13DE (_RIG)
 constexpr uint32_t kMaxBones = 1024;
 
 // File: FileHeader, then chunks {uint32 tag, uint32 size, payload[size]}. Little-endian, packed.
 constexpr char kMagic[8] = {'T', 'S', '3', 'R', 'E', 'C', 0, 0};
-constexpr uint32_t kVersion = 1;
+constexpr uint32_t kVersion = 2;
 constexpr uint32_t kTagPose = 0x45534F50;  // "POSE": PoseHeader + float[nBones][16]
-constexpr uint32_t kTagRig = 0x20474952;   // "RIG ": RigHeader + raw rig head + raw bone entries
+constexpr uint32_t kTagRig = 0x20474952;   // "RIG ": RigHeader + raw rig head + raw bone entries + names
+                                           // (per bone: uint8 length + chars, v2)
 constexpr uint32_t kTagObj = 0x204A424F;   // "OBJ ": ObjHeader + raw object head + raw component head
 constexpr uint32_t kTagMark = 0x4B52414D;  // "MARK": uint64 qpc + text
 constexpr uint32_t kRigHeadBytes = 0x40;
 constexpr uint32_t kObjHeadBytes = 0x100;
 constexpr uint32_t kCompHeadBytes = 0x300;
 constexpr uint32_t kNoFrame = 0xFFFFFFFFu;
+constexpr uint32_t kMaxBoneName = 127;
+constexpr uint32_t kMaxMark = 4096;
 
 #pragma pack(push, 1)
 struct FileHeader {

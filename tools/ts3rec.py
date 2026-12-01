@@ -16,6 +16,7 @@ FILE_HEADER = struct.Struct('<8sIIQ')
 # qpc, seq, thread, simFrame, interp, obj, objId[2], comp, compId[2], world[16], renderState, rig, nBones
 POSE_HEADER = struct.Struct('<QIIIfIIIIII16fIII')
 RIG_HEAD_BYTES, BONE_ENTRY = 0x40, 0x70
+RIG_KEY, BONE_PARENT, BONE_HASH = 0x08, 0x58, 0x5C
 OBJ_HEAD_BYTES, COMP_HEAD_BYTES = 0x100, 0x300
 NO_FRAME = 0xFFFFFFFF
 
@@ -42,6 +43,21 @@ class Rig:
     rig: int
     head: bytes
     entries: list[bytes]    # raw 0x70-byte bone entries
+    names: list[str]        # bone names (version 2 files; empty strings in version 1)
+
+    @property
+    def key(self) -> tuple[int, int]:
+        """(resource type, instance) of the _RIG the game loaded."""
+        instance, rtype = struct.unpack_from('<QI', self.head, RIG_KEY)
+        return rtype, instance
+
+    @property
+    def parents(self) -> list[int]:
+        return [struct.unpack_from('<i', e, BONE_PARENT)[0] for e in self.entries]
+
+    @property
+    def hashes(self) -> list[int]:
+        return [struct.unpack_from('<I', e, BONE_HASH)[0] for e in self.entries]
 
 
 @dataclass
@@ -65,8 +81,8 @@ class Recording:
 def read(path: str) -> Recording:
     data = open(path, 'rb').read()
     magic, version, stamp, freq = FILE_HEADER.unpack_from(data, 0)
-    if magic != MAGIC or version != 1:
-        raise ValueError(f'{path}: not a version 1 .ts3rec file')
+    if magic != MAGIC or version not in (1, 2):
+        raise ValueError(f'{path}: not a version 1-2 .ts3rec file')
     rec = Recording(stamp, freq)
     pos = FILE_HEADER.size
     while pos + 8 <= len(data):
@@ -86,8 +102,13 @@ def read(path: str) -> Recording:
         elif tag == TAG_RIG:
             rig, n = struct.unpack_from('<II', body, 0)
             head = body[8:8 + RIG_HEAD_BYTES]
-            ent = body[8 + RIG_HEAD_BYTES:]
-            rec.rigs[rig] = Rig(rig, head, [ent[i * BONE_ENTRY:(i + 1) * BONE_ENTRY] for i in range(n)])
+            at = 8 + RIG_HEAD_BYTES
+            entries = [body[at + i * BONE_ENTRY:at + (i + 1) * BONE_ENTRY] for i in range(n)]
+            names, at = [], at + n * BONE_ENTRY
+            for _ in range(n if version >= 2 else 0):
+                names.append(body[at + 1:at + 1 + body[at]].decode('ascii', 'replace'))
+                at += 1 + body[at]
+            rec.rigs[rig] = Rig(rig, head, entries, names or [''] * n)
         elif tag == TAG_OBJ:
             obj, comp = struct.unpack_from('<II', body, 0)
             rec.objs[obj] = Obj(obj, comp, body[8:8 + OBJ_HEAD_BYTES], body[8 + OBJ_HEAD_BYTES:])
