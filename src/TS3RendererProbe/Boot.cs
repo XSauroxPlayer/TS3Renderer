@@ -14,6 +14,8 @@ namespace TS3RendererProbe
     //   ts3r_rec [seconds] [label]   starts a TS3Rec.asi recording (default 10 s) and stamps the scene manifest into it
     //   ts3r_mark <text>             stamps a MARK into the running recording
     //   ts3r_stop                    stops the running recording
+    //   ts3r_clips <seconds> <clip>… records the active Sim playing clips (PlayClips)
+    //   ts3r_scene <name> [seconds]  records a golden scene (Scenes)
     public static class Boot
     {
 #pragma warning disable CS0414   // read by the game's tuning loader, not by code
@@ -32,6 +34,7 @@ namespace TS3RendererProbe
             Register("ts3r_mark", "TS3Renderer: ts3r_mark <text> marks the running recording.", OnMark);
             Register("ts3r_stop", "TS3Renderer: ts3r_stop stops the running recording.", OnStop);
             Register("ts3r_clips", "TS3Renderer: ts3r_clips <seconds> <clip> [+clip ...] records the active Sim playing clips (+ = with blend).", OnClips);
+            Register("ts3r_scene", "TS3Renderer: ts3r_scene sit|computer|carry [seconds] records a golden scene.", OnScene);
             Recorder.Info("commands registered");
         }
 
@@ -90,6 +93,22 @@ namespace TS3RendererProbe
             catch (Exception ex)
             {
                 Fail("ts3r_clips", ex);
+            }
+            return 1;
+        }
+
+        private static int OnScene(object[] parameters)
+        {
+            try
+            {
+                float seconds = 25f;
+                if (parameters.Length > 1) float.TryParse(parameters[1].ToString(), out seconds);
+                Notify("TS3Renderer: " + (parameters.Length > 0 ? Scenes.Start(parameters[0].ToString(), seconds)
+                    : "ts3r_scene sit|computer|carry [seconds]"));
+            }
+            catch (Exception ex)
+            {
+                Fail("ts3r_scene", ex);
             }
             return 1;
         }

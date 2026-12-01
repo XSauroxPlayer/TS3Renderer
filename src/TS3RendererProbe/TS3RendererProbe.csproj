@@ -21,6 +21,7 @@
     <Reference Include="SimIFace"><HintPath>$(GameLib)SimIFace.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Sims3Metadata"><HintPath>$(GameLib)Sims3Metadata.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Sims3GameplaySystems"><HintPath>$(GameLib)Sims3GameplaySystems.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Sims3GameplayObjects"><HintPath>$(GameLib)Sims3GameplayObjects.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UI"><HintPath>$(GameLib)UI.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
 </Project>
