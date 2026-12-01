@@ -82,3 +82,14 @@ def test_dist_and_slide(capsys):
     assert len(out) == 3   # header + two contacts
     # First contact: 0.0-0.5 s, the body moves 0.25 m and the foot 0.02 m more: the bone drifts 27 cm in world.
     assert 'drift   27.0 cm' in out[1]
+
+
+def test_inside_chunk(tmp_path):
+    """A version 8 file with one call inside the Jazz driver."""
+    body = ts3rec.INSIDE_HEADER.pack(5, 1, 9, 4, 0x10, 0x20, 2, 7, 1, 2, 3, 4, 0x2DA, 0x47000001, 0x2DA, 1, 0, 0)
+    path = tmp_path / 'a.ts3rec'
+    path.write_bytes(ts3rec.FILE_HEADER.pack(ts3rec.MAGIC, 8, 0, 1) + struct.pack('<II', ts3rec.TAG_INSIDE, len(body))
+                     + body)
+    i, = ts3rec.read(str(path)).inside
+    assert (i.kind, i.frame, i.actor, i.wait, i.states, i.values[:2]) == \
+        ('progress', 9, 0x20, (2, 7), (1, 2, 3, 4), (0x2DA, 0x47000001))

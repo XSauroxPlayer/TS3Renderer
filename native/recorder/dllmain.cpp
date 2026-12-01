@@ -103,7 +103,7 @@ volatile LONG gTracedCount = 0, gTraceAll = 0;
 volatile LONG gUpdateSeq = 0;
 uint32_t gTrees = 0, gNodes = 0, gAdditives = 0, gTargets = 0;
 volatile LONG gSimFrame = (LONG)kNoFrame;
-uint32_t gFrames = 0, gJazz = 0, gAnims = 0, gSteps = 0;
+uint32_t gFrames = 0, gJazz = 0, gAnims = 0, gSteps = 0, gInside = 0;
 
 bool IsTraced(uint32_t obj) {
     if (gTraceAll) return true;
@@ -449,7 +449,7 @@ void StartRecording(double seconds, const char* label) {
     fh.qpcFrequency = (uint64_t)f.QuadPart;
     EnterCriticalSection(&gOutLock);
     gOut = h; gBufLen = 0; gOutBytes = 0; gPoseSeq = gRigs = gObjs = 0;
-    gTrees = gNodes = gAdditives = gTargets = gFrames = gJazz = gAnims = gSteps = 0;
+    gTrees = gNodes = gAdditives = gTargets = gFrames = gJazz = gAnims = gSteps = gInside = 0;
     InterlockedExchange(&gUpdateSeq, 0);
     InterlockedExchange(&gSimFrame, (LONG)kNoFrame);
     InterlockedExchange(&gTracedCount, 0); InterlockedExchange(&gTraceAll, 0);
@@ -485,8 +485,8 @@ void StopRecording(const char* why) {
     CloseHandle(gOut);
     gOut = INVALID_HANDLE_VALUE;
     Log("[rec] stopped (%s): %u poses, %u rigs, %u objects, %u trees, %u nodes, %u additives, %u targets, "
-        "%u frames, %u Jazz calls, %u animation requests, %u steps, %llu bytes",
-        why, gPoseSeq, gRigs, gObjs, gTrees, gNodes, gAdditives, gTargets, gFrames, gJazz, gAnims, gSteps,
+        "%u frames, %u Jazz calls, %u animation requests, %u steps, %u driver calls, %llu bytes",
+        why, gPoseSeq, gRigs, gObjs, gTrees, gNodes, gAdditives, gTargets, gFrames, gJazz, gAnims, gSteps, gInside,
         (unsigned long long)gOutBytes);
     LeaveCriticalSection(&gOutLock);
     InterlockedExchange(&gState, 1);
@@ -772,6 +772,84 @@ uint32_t __fastcall HookSeqStop(void* self, void* edx) {
     if (gRecording) RecordAnim(kAnimSeqStop, self, NULL, 0, 0);
     return gOrigSeqStop(self, edx);
 }
+// ---- inside the Jazz driver ----
+uint32_t Dword(const void* base, uint32_t at) {
+    uint32_t v = 0;
+    if (base) SafeCopy(&v, (const BYTE*)base + at, 4);
+    return v;
+}
+
+InsideHeader InsideEnter(uint32_t kind, void* self, void* actor) {
+    InsideHeader h = { Qpc(), GetCurrentThreadId(), (uint32_t)gSimFrame, kind, (uint32_t)(uintptr_t)self,
+                       (uint32_t)(uintptr_t)actor };
+    if (actor) {
+        h.waitBefore = (int32_t)Dword(actor, kActorWait);
+        const uint32_t at[4] = { kActorState, kActorLoop, kActorNext, kActorTarget };
+        for (int i = 0; i < 4; ++i) {
+            uint32_t state = Dword(actor, at[i]);
+            h.state[i] = state ? Dword((void*)(uintptr_t)state, kStateName) : 0;
+        }
+    }
+    return h;
+}
+
+void InsideLeave(InsideHeader& h) {
+    if (h.actor) h.waitAfter = (int32_t)Dword((void*)(uintptr_t)h.actor, kActorWait);
+    EnterCriticalSection(&gOutLock);
+    if (gOut != INVALID_HANDLE_VALUE && gRecording) { ChunkLocked(kTagInside, &h, sizeof(h)); ++gInside; }
+    LeaveCriticalSection(&gOutLock);
+}
+
+typedef uint32_t(__fastcall* SetStateFn)(void*, void*, int);
+typedef void(__fastcall* DriverFn)(void*, void*);
+typedef void(__fastcall* ActorFn)(void*, void*, void*);
+typedef void(__fastcall* WatchFn)(void*, void*, void**, uint32_t);
+SetStateFn gOrigSetState = NULL;
+DriverFn gOrigDriver = NULL;
+ActorFn gOrigActor = NULL;
+WatchFn gOrigWatch[3];
+
+uint32_t __fastcall HookSetState(void* actor, void* edx, int state) {
+    if (!gRecording) return gOrigSetState(actor, edx, state);
+    InsideHeader h = InsideEnter(kInSetState, actor, actor);
+    uint32_t result = gOrigSetState(actor, edx, state);
+    h.value[0] = (uint32_t)state; h.value[1] = result & 0xFF;
+    InsideLeave(h);
+    return result;
+}
+
+void __fastcall HookDriver(void* driver, void* edx) {
+    if (!gRecording) { gOrigDriver(driver, edx); return; }
+    InsideHeader h = InsideEnter(kInDriver, driver, NULL);
+    h.value[0] = Dword(driver, kDriverPending + 4) - Dword(driver, kDriverPending);
+    h.value[1] = Dword(driver, kDriverFlags);
+    gOrigDriver(driver, edx);
+    InsideLeave(h);
+}
+
+void __fastcall HookActor(void* driver, void* edx, void* actor) {
+    if (!gRecording) { gOrigActor(driver, edx, actor); return; }
+    InsideHeader h = InsideEnter(kInActor, driver, actor);
+    gOrigActor(driver, edx, actor);
+    InsideLeave(h);
+}
+
+template <int N> void __fastcall HookWatch(void* watcher, void* edx, void** notification, uint32_t x) {
+    if (!gRecording) { gOrigWatch[N](watcher, edx, notification, x); return; }
+    InsideHeader h = InsideEnter(kInStarted + N, watcher, (void*)(uintptr_t)Dword(watcher, kWatcherActor));
+    void* controller = (void*)(uintptr_t)Dword(notification, 0);
+    h.value[0] = Dword(controller, kControllerId);
+    h.value[1] = Dword(notification, kNotifyFlags);
+    h.value[2] = Dword(watcher, kWatcherClip);
+    h.value[3] = Dword(watcher, kWatcherTarget) & 0xFF;
+    if (Dword(controller, 0) == (uint32_t)(uintptr_t)(gExe + kRvaClipControllerVt)) {
+        h.value[4] = Dword(controller, kClipLocal);
+        h.value[5] = Dword(controller, kClipDuration);
+    }
+    gOrigWatch[N](watcher, edx, notification, x);
+    InsideLeave(h);
+}
+
 void __fastcall HookCompStep(void* self, void* edx, float dt) {
     if (gRecording) {
         StepHeader h = { Qpc(), GetCurrentThreadId(), (uint32_t)gSimFrame, (uint32_t)(uintptr_t)self, 0, dt };
@@ -845,7 +923,13 @@ DWORD WINAPI Control(LPVOID) {
                          (void**)&gOrigSeqNext) ||
             !InstallHook("SeqNow", gExe + kRvaSeqNow, (void*)HookSeqNow, (void**)&gOrigSeqNow) ||
             !InstallHook("SeqStop", gExe + kRvaSeqStop, (void*)HookSeqStop, (void**)&gOrigSeqStop) ||
-            !InstallHook("CompStep", gExe + kRvaCompStep, (void*)HookCompStep, (void**)&gOrigCompStep))
+            !InstallHook("CompStep", gExe + kRvaCompStep, (void*)HookCompStep, (void**)&gOrigCompStep) ||
+            !InstallHook("ActorSetState", gExe + kRvaActorSetState, (void*)HookSetState, (void**)&gOrigSetState) ||
+            !InstallHook("DriverUpdate", gExe + kRvaDriverUpdate, (void*)HookDriver, (void**)&gOrigDriver) ||
+            !InstallHook("ActorUpdate", gExe + kRvaActorUpdate, (void*)HookActor, (void**)&gOrigActor) ||
+            !InstallHook("WatchStarted", gExe + kRvaWatchStarted, (void*)HookWatch<0>, (void**)&gOrigWatch[0]) ||
+            !InstallHook("WatchProgress", gExe + kRvaWatchProgress, (void*)HookWatch<1>, (void**)&gOrigWatch[1]) ||
+            !InstallHook("WatchEnded", gExe + kRvaWatchEnded, (void*)HookWatch<2>, (void**)&gOrigWatch[2]))
             return 0;
     }
     Log("[rec] hooks ok; folder %s", gDir);

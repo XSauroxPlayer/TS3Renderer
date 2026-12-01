@@ -98,6 +98,21 @@ Definito in `native/recorder/Recorder.h`, letto da `tools/ts3rec.py`: intestazio
   gestore delle tracce; per la sequenza i suoi 0x70 byte (priorità a `+0x68`).
 - `STEP` (versione 7): ogni passo d'animazione di una componente (`FUN_0093ee60`): componente, proprietario, `dt`.
   Quasi sempre 1/30 s; un fotogramma può averne più d'uno.
+- `JINT` (versione 8): le chiamate dentro il driver Jazz, scritte al ritorno. L'attore (la vista che il driver ha di
+  un oggetto) aspetta in uno stato a `+0x6C`: 0 libero, 1 clip in coda, 2 iniziato, 3 iniziato e interrompibile,
+  7 quasi finito. Tipi: `set_state` (`FUN_008019d0`: stato chiesto, esito), `driver` (`FUN_008040d0`, il suo
+  aggiornamento: voci in attesa, flag a `+0x144`), `actor` (`FUN_00803500`, il turno di un attore), e ciò che un
+  clip dice all'osservatore dell'attore: `started` (`0x805120`, primo aggiornamento), `progress` (`0x805250`, a ogni
+  aggiornamento negli ultimi 35 fotogrammi) ed `ended` (`0x805D70`). Ogni voce porta lo stato d'attesa prima e
+  dopo, gli hash dei nomi degli stati corrente, di ciclo, prossimo e di arrivo dell'attore e, per l'osservatore,
+  l'id del controllore, i byte della notifica, l'id del clip atteso, il tempo e la durata del clip.
+  `python tools/jazzinside.py <file> <ObjectId>` le elenca in ordine di tempo con i play dell'oggetto.
+
+  Che cosa se ne ricava (scena `sit`): il clip avvisa, l'attore passa a 7 e poi a 0 e il driver è messo in
+  agenda; al tick dopo l'attore fa il suo turno e avanza di stato. Uno stato senza clip da aspettare costa lo
+  stesso un turno, e più turni possono stare nello stesso tick. Quando il grafo di uno stato chiede un clip non
+  ancora caricato, la voce resta in attesa (`pending 1`, «SACS/DecisionGraph/pending») e il play esce al tick in
+  cui il caricamento è finito: di solito il successivo. Lo stesso clip, la seconda volta, non aspetta.
 
 Tracciamento: il comando `trace <ObjectId esadecimale>` (o `trace *`) vale fino alla fine della registrazione. La
 sonda lo manda da sola per il Sim attivo a ogni `ts3r_rec` / `ts3r_clips`. Il registratore aggancia la valutazione

@@ -12,9 +12,10 @@ import numpy as np
 
 MAGIC = b'TS3REC\0\0'
 TAG_POSE, TAG_RIG, TAG_OBJ, TAG_MARK, TAG_TREE, TAG_NODE, TAG_ADDITIVE, TAG_TARGET, TAG_GLOBALS, TAG_FRAME, \
-    TAG_JAZZ, TAG_ANIM, TAG_STEP = (
+    TAG_JAZZ, TAG_ANIM, TAG_STEP, TAG_INSIDE = (
     int.from_bytes(t, 'little')
-    for t in (b'POSE', b'RIG ', b'OBJ ', b'MARK', b'TREE', b'NODE', b'ADD ', b'TGT ', b'GLOB', b'FRAM', b'JAZZ', b'ANIM', b'STEP'))
+    for t in (b'POSE', b'RIG ', b'OBJ ', b'MARK', b'TREE', b'NODE', b'ADD ', b'TGT ', b'GLOB', b'FRAM', b'JAZZ', b'ANIM', b'STEP',
+              b'JINT'))
 FILE_HEADER = struct.Struct('<8sIIQ')
 # qpc, seq, thread, simFrame, interp, obj, objId[2], comp, compId[2], world[16], renderState, rig, nBones
 POSE_HEADER = struct.Struct('<QIIIfIIIIII16fIII')
@@ -36,6 +37,8 @@ JAZZ_HEADER = struct.Struct('<QQIIIIII')     # version 6: qpc at entry and retur
 # version 7: qpc, thread, frame, kind, self, nArgs, args[9], controller, its vtable, clip, clip key (instance, type,
 # group), 0x30 bytes of clip state, 0x80 raw bytes
 ANIM_HEADER = struct.Struct('<QIIIII9IIIIQII48s128s')
+INSIDE_HEADER = struct.Struct('<QIIIIIii4I6I')   # version 8, see Inside
+INSIDE_KINDS = ('set_state', 'driver', 'actor', 'started', 'progress', 'ended')
 STEP_HEADER = struct.Struct('<QIIIIf')       # version 7: qpc, thread, frame, component, owner, dt
 ANIM_KINDS = ('play', 'stop_track', 'stop_all', 'seq_queue', 'seq_next', 'seq_now', 'seq_stop')
 TARGET_BOX = struct.Struct('<8f')            # version 5: the object's bounding box, min and max
@@ -243,6 +246,24 @@ class Step:
 
 
 @dataclass
+class Inside:
+    """A call inside the Jazz driver (version 8), written when it returned. `wait` is the actor's wait state before
+    and after: 0 free, 1 its clip is queued, 2 started, 3 started and interruptible, 7 almost over."""
+    qpc: int                # at entry
+    thread: int
+    frame: int | None
+    kind: str               # set_state, driver (its update), actor (its turn in it), started / progress / ended (what
+                            # a clip tells the actor's watcher)
+    self: int               # actor, driver, driver, watcher
+    actor: int              # 0 for driver
+    wait: tuple[int, int]
+    states: tuple[int, ...]  # name hashes of the actor's current, loop, next and target states at entry, 0 = none
+    values: tuple[int, ...]  # set_state: state asked, result. driver: pending bytes, flags. Watcher: controller id,
+                            # notification bytes (the last needed event has fired, ?, ?), the watcher's clip id, its
+                            # target byte, the clip's time and duration as float bits
+
+
+@dataclass
 class Recording:
     exe_stamp: int
     qpc_frequency: int
@@ -259,6 +280,7 @@ class Recording:
     jazz: list[JazzCall] = field(default_factory=list)
     anims: list[Anim] = field(default_factory=list)
     steps: list[Step] = field(default_factory=list)
+    inside: list[Inside] = field(default_factory=list)
 
     def global_bytes(self, va: int, size: int) -> bytes:
         for base, data in self.globals.items():
@@ -292,8 +314,8 @@ def _ik_table(body: bytes, at: int, end: int) -> list[IkChain]:
 def read(path: str) -> Recording:
     data = open(path, 'rb').read()
     magic, version, stamp, freq = FILE_HEADER.unpack_from(data, 0)
-    if magic != MAGIC or version not in (1, 2, 3, 4, 5, 6, 7):
-        raise ValueError(f'{path}: not a version 1-7 .ts3rec file')
+    if magic != MAGIC or version not in (1, 2, 3, 4, 5, 6, 7, 8):
+        raise ValueError(f'{path}: not a version 1-8 .ts3rec file')
     pose_data = POSE_HEADER.size + (POSE_UPDATE.size if version >= 3 else 0)
     rec = Recording(stamp, freq)
     pos = FILE_HEADER.size
@@ -367,6 +389,10 @@ def read(path: str) -> Recording:
         elif tag == TAG_STEP:
             h = STEP_HEADER.unpack_from(body, 0)
             rec.steps.append(Step(h[0], h[1], None if h[2] == NO_FRAME else h[2], *h[3:]))
+        elif tag == TAG_INSIDE:
+            h = INSIDE_HEADER.unpack_from(body, 0)
+            rec.inside.append(Inside(h[0], h[1], None if h[2] == NO_FRAME else h[2], INSIDE_KINDS[h[3]], h[4], h[5],
+                                     (h[6], h[7]), h[8:12], h[12:18]))
         elif tag == TAG_GLOBALS:
             at = 0
             while at + 8 <= len(body):

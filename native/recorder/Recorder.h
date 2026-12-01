@@ -109,9 +109,27 @@ constexpr uint32_t kRvaClipControllerVt = 0xBC2BB0, kClipControllerClip = 0x5D0,
 enum AnimKind : uint32_t { kAnimPlay, kAnimStopTrack, kAnimStopAll, kAnimSeqQueue, kAnimSeqNext, kAnimSeqNow,
                            kAnimSeqStop };
 
+// Inside the Jazz driver (version 8). An actor (the driver's view of one object) waits in a state at +0x6C: 0 free,
+// 1 its clip is queued, 2 started, 3 started and interruptible, 7 almost over. A watcher (vtable 0x1021380) listens
+// to the clips the actor plays and moves that state; the driver's update then walks the machine.
+//   SetState  bool __thiscall(actor, int state)           FUN_008019d0
+//   Driver    void __thiscall(driver)                     FUN_008040d0, the driver's update
+//   Actor     void __thiscall(driver, actor)              FUN_00803500, one actor's turn in it
+//   Started / Progress / Ended  void __thiscall(watcher, notification*, x): a clip's first update, an update in its
+//   last 35 frames, the one that ends it. notification = {controller, ..., bytes at +0x14: the clip's last needed
+//   event has fired, +0x15, +0x16}.
+constexpr uint32_t kRvaActorSetState = 0x4019D0, kRvaDriverUpdate = 0x4040D0, kRvaActorUpdate = 0x403500;
+constexpr uint32_t kRvaWatchStarted = 0x405120, kRvaWatchProgress = 0x405250, kRvaWatchEnded = 0x405D70;
+constexpr uint32_t kActorDriver = 4, kActorState = 0x10, kActorLoop = 0x18, kActorNext = 0x1C, kActorTarget = 0x24,
+                   kActorWait = 0x6C, kStateName = 0x28;
+constexpr uint32_t kDriverPending = 0x11C, kDriverFlags = 0x144;
+constexpr uint32_t kWatcherClip = 0x14, kWatcherActor = 0x18, kWatcherTarget = 0x1C;
+constexpr uint32_t kControllerId = 0x20, kClipLocal = 0x5DC, kClipDuration = 0x5E8, kNotifyFlags = 0x14;
+enum InsideKind : uint32_t { kInSetState, kInDriver, kInActor, kInStarted, kInProgress, kInEnded };
+
 // File: FileHeader, then chunks {uint32 tag, uint32 size, payload[size]}. Little-endian, packed.
 constexpr char kMagic[8] = {'T', 'S', '3', 'R', 'E', 'C', 0, 0};
-constexpr uint32_t kVersion = 7;
+constexpr uint32_t kVersion = 8;
 constexpr uint32_t kTagPose = 0x45534F50;  // "POSE": PoseHeader + float[nBones][16]
 constexpr uint32_t kTagRig = 0x20474952;   // "RIG ": RigHeader + raw rig head + raw bone entries + names
                                            // (per bone: uint8 length + chars, v2)
@@ -133,6 +151,8 @@ constexpr uint32_t kTagJazz = 0x5A5A414A;      // "JAZZ" (v6): JazzHeader + name
                                                // uint32 chars + UTF-16; written when the call returns
 constexpr uint32_t kTagAnim = 0x4D494E41;      // "ANIM" (v7): AnimHeader, at the entry of an animation request
 constexpr uint32_t kTagStep = 0x50455453;      // "STEP" (v7): StepHeader, at the entry of a component's step
+constexpr uint32_t kTagInside = 0x544E494A;    // "JINT" (v8): InsideHeader, when a call inside the Jazz driver
+                                               // returns
 constexpr uint32_t kRigHeadBytes = 0x40;
 constexpr uint32_t kObjHeadBytes = 0x100;
 constexpr uint32_t kCompHeadBytes = 0x300;
@@ -241,6 +261,19 @@ struct StepHeader {
     uint32_t comp;
     uint32_t owner;
     float dt;
+};
+struct InsideHeader {
+    uint64_t qpc;          // at entry
+    uint32_t thread;
+    uint32_t frame;
+    uint32_t kind;         // InsideKind
+    uint32_t self;         // actor (SetState, Actor: the second argument), driver, watcher
+    uint32_t actor;        // the actor it is about, 0 for Driver
+    int32_t waitBefore, waitAfter;   // the actor's wait state
+    uint32_t state[4];     // name hashes of the actor's current, loop, next and target states at entry, 0 = none
+    uint32_t value[6];     // SetState: state asked, result. Driver: pending bytes, flags dword at +0x144.
+                           // Watcher: controller id, notification bytes, the watcher's clip id, its target byte,
+                           // the clip's time and duration (float bits; a ClipController's)
 };
 struct RigHeader {
     uint32_t rig;
