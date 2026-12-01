@@ -46,9 +46,15 @@ Definito in `native/recorder/Recorder.h`, letto da `tools/ts3rec.py`: intestazio
 - `OBJ `: una volta per oggetto, 0x100 byte dell'oggetto e 0x300 del componente.
 - `MARK`: inizio e fine della registrazione.
 
-## Ancora da verificare in gioco (F0)
-- che gli agganci scattino (righe "calls in the last 30 s" nel registro);
-- dove sta l'hash del nome nelle voci delle ossa, e che i nomi di un Sim tornino;
-- che le matrici siano plausibili (altezza della testa di un adulto, ossa delle mani alla fine delle braccia);
-- se `+0x08/+0x0C` dell'oggetto o del componente è l'`ObjectGuid` dello script;
-- la convenzione delle matrici (righe o colonne) e quindi come comporre `world * model`.
+## Prova in gioco F0 (2026-12-01, salvataggio `pkmn`, 5 s a velocità 2)
+Registrazione: 1205 pose, 2 rig, 4 oggetti, 15 MB. Gli agganci scattano circa 7400 volte ogni 30 s (circa 60 al
+secondo per oggetto). Verificato con `tools/f0_check.py`:
+- **Nomi delle ossa:** l'hash FNV-1 32 del nome in minuscolo sta a **`+0x5C`** della voce da 0x70 (23 nomi su 23
+  trovati). Il rig dei Sim adulti ha 257 ossa ed è condiviso da tutti e tre i Sim (stesso puntatore); un secondo
+  oggetto ha un rig da 15 ossa.
+- **Convenzione:** matrici a righe alla DirectX, traslazione nella riga 3, asse Y in alto, metri. Posa a metà
+  registrazione di un Sim in piedi: bacino a 1,12 m, testa a 1,67 m, mani a 0,90 m ai fianchi, piedi a 0,11 m.
+  La matrice del mondo ha la traslazione in riga 3 (coordinate del lotto, circa 833, 16, 1715), quindi
+  `osso_nel_mondo = matrice_osso @ mondo` (vettori riga).
+- **Identità: ancora aperta.** `+0x08/+0x0C` non è l'`ObjectGuid`: due Sim diversi hanno lo stesso valore
+  `0xD43300F4_00000000` e uno ha 0. Serve il mod sonda (F1) per legare il puntatore dell'oggetto all'id dello script.
