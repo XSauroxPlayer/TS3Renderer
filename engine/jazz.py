@@ -1,0 +1,188 @@
+"""Jazz state machines (S_SM 0x02D5DF13): the resource read into states and decision graphs.
+
+A machine is a set of chunks that point at each other: the machine, its actors and parameters, its states, and for
+each state a decision graph whose nodes choose and play clips. Every chunk is read to its exact end, so a layout that
+does not hold fails instead of giving wrong data. Names are stored as FNV-1 32 hashes of the lower-case name
+(pkg.fnv32). The layouts are the public ones (Sims 3 wiki, s3pi), checked here on every machine of the game."""
+from __future__ import annotations
+
+import struct
+from types import SimpleNamespace
+
+STATE_MACHINE = 0x02D5DF13
+KINDS = {0x02D5DF13: 'S_SM', 0x02EEDAFE: 'S_St', 0x02EEDB18: 'S_DG', 0x02EEDB2F: 'S_AD', 0x02EEDB46: 'S_PD',
+         0x02EEDB5F: 'Play', 0x02EEDB70: 'Rand', 0x02EEDB92: 'SoPn', 0x02EEDBA5: 'SoDn', 0x02EEEBDC: 'SNSN',
+         0x02EEEBDD: 'Prop', 0x02EEEBDE: 'AcOp', 0x0344D438: 'Stop'}
+# State flags.
+PUBLIC, ENTRY, EXIT, LOOP, ONE_SHOT, ONE_SHOT_HOLD, SYNCHRONIZED, JOIN, EXPLICIT = (1 << i for i in range(9))
+END = 0xDEADBEEF        # closes the lists of a chunk
+
+
+class _Stream:
+    def __init__(self, data: bytes):
+        self.data, self.at = data, 0
+
+    def take(self, fmt: str):
+        values = struct.unpack_from('<' + fmt, self.data, self.at)
+        self.at += struct.calcsize('<' + fmt)
+        return values[0] if len(values) == 1 else values
+
+    def u32(self) -> int:
+        return self.take('I')
+
+    def f32(self) -> float:
+        return self.take('f')
+
+    def key(self) -> tuple[int, int, int]:
+        """(type, group, instance); stored as instance, type, group."""
+        instance, kind, group = self.take('QII')
+        return kind, group, instance
+
+    def expect(self, *values: int) -> None:
+        for value in values:
+            got = self.u32()
+            if got != value:
+                raise ValueError(f'{got:#x} at {self.at - 4:#x}, not {value:#x}')
+
+    def tag(self, text: bytes) -> None:
+        if self.data[self.at:self.at + len(text)] != text:
+            raise ValueError(f'{self.data[self.at:self.at + len(text)]!r} at {self.at:#x}, not {text!r}')
+        self.at += len(text)
+
+    def refs(self) -> list[int]:
+        return [self.u32() for _ in range(self.u32())]
+
+    def text(self) -> str:
+        """Count of UTF-16 units, the units, a zero unit when there are any, padding to four bytes."""
+        n = self.u32()
+        s = self.data[self.at:self.at + 2 * n].decode('utf-16-le')
+        self.at = (self.at + 2 * n + (2 if n else 0) + 3) & ~3
+        return s
+
+
+def _next(s: _Stream, c: SimpleNamespace) -> None:
+    c.next = s.refs()
+    s.tag(b'/DGN')
+
+
+def _animation(s: _Stream, c: SimpleNamespace) -> None:
+    """What Play and Stop share: how the clip enters the actor's tree."""
+    c.flags, c.priority = s.u32(), s.u32()
+    s.expect(0)
+    c.blend_in, c.blend_out = s.f32(), s.f32()
+    s.expect(0)
+    c.speed, c.actor, c.timing_priority = s.f32(), s.u32(), s.u32()
+    s.expect(0x10, 0, 0, 0, 0, 0, END)
+    _next(s, c)
+
+
+def _chunk(kind: str, data: bytes) -> SimpleNamespace:
+    s = _Stream(data)
+    c = SimpleNamespace(kind=kind)
+    s.tag(kind.encode())
+    c.version = s.u32()
+    if kind == 'S_SM':
+        c.name, c.actors, c.parameters, c.states = s.u32(), s.refs(), s.refs(), s.refs()
+        c.namespaces = [s.take('III') for _ in range(s.u32())]
+        s.expect(END)
+        c.flags, c.priority, c.awareness = s.u32(), s.take('i'), s.take('i')
+        s.expect(0, 0, 0, 0)
+    elif kind == 'S_St':
+        c.name, c.flags, c.graph, c.transitions, c.awareness = s.u32(), s.u32(), s.u32(), s.refs(), s.u32()
+    elif kind == 'S_DG':
+        s.expect(0)
+        c.children, c.parents = s.refs(), s.refs()
+        s.expect(END)
+    elif kind == 'S_AD':
+        c.name = s.u32()
+        s.expect(0)
+    elif kind == 'S_PD':
+        c.name, c.default = s.u32(), s.u32()
+    elif kind == 'Play':
+        c.clip, c.mask = s.key(), s.key()
+        n = s.u32()
+        s.expect(0, 0, 0)
+        c.slots = [s.take('IIII') for _ in range(n)]           # chain, slot, actor hash, slot hash
+        c.suffixes = [s.take('II') for _ in range(s.u32())]    # actor hash, parameter hash
+        s.expect(END)
+        c.additive = s.key()
+        c.pattern, c.additive_pattern = s.text(), s.text()
+        s.expect(END)
+        _animation(s, c)
+    elif kind == 'Stop':
+        _animation(s, c)
+    elif kind == 'Rand':
+        c.outcomes = [(s.f32(), s.refs()) for _ in range(s.u32())]
+        s.expect(END)
+        c.flags = s.u32()
+        s.tag(b'/DGN')
+    elif kind in ('SoPn', 'SoDn'):
+        if kind == 'SoPn':
+            c.parameter = s.u32()
+        c.cases = [(s.u32(), s.refs()) for _ in range(s.u32())]   # value hash (SoDn: state), where to go
+        s.expect(END)
+        s.tag(b'/DGN')
+    elif kind == 'SNSN':
+        c.state = s.u32()
+        s.tag(b'/DGN')
+    elif kind == 'Prop':
+        c.actor, c.parameter, c.prop = s.u32(), s.u32(), s.key()
+        s.expect(0, 0, 0, 0)
+        _next(s, c)
+    elif kind == 'AcOp':
+        c.target, c.operation, c.operand = s.u32(), s.u32(), s.u32()
+        s.expect(0, 0, 0)
+        _next(s, c)
+    if s.at != len(data):
+        raise ValueError(f'{kind}: {s.at} of {len(data)} bytes read')
+    return c
+
+
+# Fields that hold references to other chunks, and how they are nested.
+_ONE = {'S_St': ('graph',), 'SNSN': ('state',), 'SoPn': ('parameter',), 'Prop': ('actor', 'parameter'),
+        'Play': ('actor',), 'Stop': ('actor',), 'AcOp': ('target',)}
+_MANY = {'S_SM': ('actors', 'parameters', 'states'), 'S_St': ('transitions',), 'S_DG': ('children', 'parents')}
+
+
+def read(data: bytes) -> SimpleNamespace:
+    """The machine chunk, with every reference replaced by the chunk it points at (None for the null one, a
+    (type, group, instance) key for a resource outside the file). `chunks` holds all of them in file order."""
+    s = _Stream(data)
+    _version, n_public, n_external, n_delayed, n_chunks = s.take('IIIII')
+    if n_external:
+        raise ValueError('references to other resources in the header')
+    kinds = [s.key()[0] for _ in range(n_chunks)]
+    outside = [s.key() for _ in range(n_delayed)]
+    chunks = []
+    for kind in kinds:
+        at, size = s.take('II')
+        if kind not in KINDS:
+            raise ValueError(f'chunk type {kind:08X}')
+        chunks.append(_chunk(KINDS[kind], data[at:at + size]))
+
+    def resolve(ref: int):
+        where, i = ref >> 28, (ref & 0x0FFFFFFF) - 1
+        if i < 0:
+            return None
+        if where == 3:
+            return outside[i]
+        if where in (0, 1):
+            return chunks[i + (n_public if where else 0)]
+        raise ValueError(f'reference {ref:08X}')
+
+    for c in chunks:
+        for name in _ONE.get(c.kind, ()):
+            setattr(c, name, resolve(getattr(c, name)))
+        for name in _MANY.get(c.kind, ()):
+            setattr(c, name, [resolve(r) for r in getattr(c, name)])
+        if hasattr(c, 'next'):
+            c.next = [resolve(r) for r in c.next]
+        if c.kind == 'Rand':
+            c.outcomes = [(weight, [resolve(r) for r in refs]) for weight, refs in c.outcomes]
+        if c.kind in ('SoPn', 'SoDn'):
+            c.cases = [(value, [resolve(r) for r in refs]) for value, refs in c.cases]
+    machines = [c for c in chunks if c.kind == 'S_SM']
+    if len(machines) != 1:
+        raise ValueError(f'{len(machines)} machines in one resource')
+    machines[0].chunks = chunks
+    return machines[0]

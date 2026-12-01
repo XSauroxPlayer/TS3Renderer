@@ -80,6 +80,14 @@ Definito in `native/recorder/Recorder.h`, letto da `tools/ts3rec.py`: intestazio
   e, per un altro oggetto con slot, la matrice dello slot (`comp->vt[0x2C](slot, out)`).
 - `GLOB` (versione 4): una volta per registrazione, le regioni dell'eseguibile con i parametri dei nodi
   (`0x1150280..0x1150640`, `0x11CE7F0..0x11CE810`).
+- `FRAM` (versione 6): ogni volta che la simulazione chiude un fotogramma (`FUN_0076c960`, lo scrittore del
+  messaggio FrameDB): tempo, thread, numero del fotogramma (lo stesso `simFrame` degli alberi) e tempo di
+  simulazione.
+- `JAZZ` (versione 6): ogni richiesta Jazz degli script, cioè i 17 capi nativi di `ScriptCore.SACS` elencati in
+  `kJazzCalls` (acquisizione e rilascio del driver, attori, parametri, `EnterState`, `RequestState`, pausa, rig):
+  nome, argomenti così come sono sullo stack, stringhe, risultato, tempo e ultimo fotogramma chiuso all'ingresso e
+  al ritorno (una chiamata può aspettare la simulazione). `AcquireDriver` cede il controllo e non rende l'handle in
+  `eax`: l'handle si riconosce dal primo `SetActor` che segue.
 
 Tracciamento: il comando `trace <ObjectId esadecimale>` (o `trace *`) vale fino alla fine della registrazione. La
 sonda lo manda da sola per il Sim attivo a ogni `ts3r_rec` / `ts3r_clips`. Il registratore aggancia la valutazione

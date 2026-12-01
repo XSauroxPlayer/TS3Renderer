@@ -11,9 +11,10 @@ from dataclasses import dataclass, field
 import numpy as np
 
 MAGIC = b'TS3REC\0\0'
-TAG_POSE, TAG_RIG, TAG_OBJ, TAG_MARK, TAG_TREE, TAG_NODE, TAG_ADDITIVE, TAG_TARGET, TAG_GLOBALS = (
+TAG_POSE, TAG_RIG, TAG_OBJ, TAG_MARK, TAG_TREE, TAG_NODE, TAG_ADDITIVE, TAG_TARGET, TAG_GLOBALS, TAG_FRAME, \
+    TAG_JAZZ = (
     int.from_bytes(t, 'little')
-    for t in (b'POSE', b'RIG ', b'OBJ ', b'MARK', b'TREE', b'NODE', b'ADD ', b'TGT ', b'GLOB'))
+    for t in (b'POSE', b'RIG ', b'OBJ ', b'MARK', b'TREE', b'NODE', b'ADD ', b'TGT ', b'GLOB', b'FRAM', b'JAZZ'))
 FILE_HEADER = struct.Struct('<8sIIQ')
 # qpc, seq, thread, simFrame, interp, obj, objId[2], comp, compId[2], world[16], renderState, rig, nBones
 POSE_HEADER = struct.Struct('<QIIIfIIIIII16fIII')
@@ -29,6 +30,9 @@ IK_GROUP_HEADER = struct.Struct('<IIII')     # group, begin, end, nTargets
 IK_GROUP_BYTES, IK_TARGET_BYTES = 0x300, 0x40
 ADDITIVE_HEADER = struct.Struct('<IIII')     # index, update, buffer, nBones
 TARGET_HEADER = struct.Struct('<IIQiIII16f16f')  # update, enter, id, slot, comp, self, hasSlot, world, slot matrix
+FRAME_HEADER = struct.Struct('<QIIfI')       # version 6: qpc, thread, frame, time, pending
+JAZZ_HEADER = struct.Struct('<QQIIIIII')     # version 6: qpc at entry and return, thread, frame at entry and return,
+                                             # result, name bytes, argument dwords
 TARGET_BOX = struct.Struct('<8f')            # version 5: the object's bounding box, min and max
 RIG_HEAD_BYTES, BONE_ENTRY = 0x40, 0x70
 RIG_KEY, BONE_PARENT, BONE_HASH = 0x08, 0x58, 0x5C
@@ -172,6 +176,30 @@ class Obj:
 
 
 @dataclass
+class Frame:
+    """The simulation closed a frame (version 6): what it has built since the previous one is this frame's."""
+    qpc: int
+    thread: int
+    frame: int
+    time: float
+    pending: int
+
+
+@dataclass
+class JazzCall:
+    """A script's Jazz request (version 6), written when the native call returned."""
+    qpc: int                # at entry
+    qpc_exit: int
+    thread: int
+    frame: int | None       # the last frame the simulation had closed at entry, None before the first one
+    frame_exit: int | None
+    result: int
+    name: str               # ScriptCore.SACS method without SACS_ and Impl
+    args: tuple[int, ...]   # stack dwords
+    strings: list[str]      # the string arguments, in order
+
+
+@dataclass
 class Recording:
     exe_stamp: int
     qpc_frequency: int
@@ -184,6 +212,8 @@ class Recording:
     additives: list[Additive] = field(default_factory=list)
     targets: list[Target] = field(default_factory=list)
     globals: dict[int, bytes] = field(default_factory=dict)   # VA of a dumped TS3W.exe region -> bytes
+    frames: list[Frame] = field(default_factory=list)
+    jazz: list[JazzCall] = field(default_factory=list)
 
     def global_bytes(self, va: int, size: int) -> bytes:
         for base, data in self.globals.items():
@@ -217,8 +247,8 @@ def _ik_table(body: bytes, at: int, end: int) -> list[IkChain]:
 def read(path: str) -> Recording:
     data = open(path, 'rb').read()
     magic, version, stamp, freq = FILE_HEADER.unpack_from(data, 0)
-    if magic != MAGIC or version not in (1, 2, 3, 4, 5):
-        raise ValueError(f'{path}: not a version 1-5 .ts3rec file')
+    if magic != MAGIC or version not in (1, 2, 3, 4, 5, 6):
+        raise ValueError(f'{path}: not a version 1-6 .ts3rec file')
     pose_data = POSE_HEADER.size + (POSE_UPDATE.size if version >= 3 else 0)
     rec = Recording(stamp, freq)
     pos = FILE_HEADER.size
@@ -270,6 +300,20 @@ def read(path: str) -> Recording:
                                       slot_matrix=np.array(h[23:39], np.float32).reshape(4, 4),
                                       box=np.array(TARGET_BOX.unpack_from(body, TARGET_HEADER.size),
                                                    np.float32).reshape(2, 4) if version >= 5 else None))
+        elif tag == TAG_FRAME:
+            rec.frames.append(Frame(*FRAME_HEADER.unpack_from(body, 0)))
+        elif tag == TAG_JAZZ:
+            h = JAZZ_HEADER.unpack_from(body, 0)
+            at = JAZZ_HEADER.size
+            name, at = body[at:at + h[6]].decode('ascii'), at + h[6]
+            args, at = struct.unpack_from(f'<{h[7]}I', body, at), at + h[7] * 4
+            strings = []
+            while at + 4 <= len(body):
+                n, = struct.unpack_from('<I', body, at)
+                strings.append(body[at + 4:at + 4 + n * 2].decode('utf-16-le', 'replace'))
+                at += 4 + n * 2
+            rec.jazz.append(JazzCall(h[0], h[1], h[2], None if h[3] == NO_FRAME else h[3],
+                                     None if h[4] == NO_FRAME else h[4], h[5], name, args, strings))
         elif tag == TAG_GLOBALS:
             at = 0
             while at + 8 <= len(body):

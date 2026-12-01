@@ -20,6 +20,7 @@ USER_ROOT = os.environ.get('TS3_USER', os.path.join(os.path.expanduser('~'), 'Do
 CLIP = 0x6B20C4F3
 RIG = 0x8EAF13DE
 TRACK_MASK = 0x033260E3
+STATE_MACHINE = 0x02D5DF13
 
 
 @dataclass(frozen=True)
@@ -167,7 +168,7 @@ def jazz_packages(root: str = GAME_ROOT) -> list[str]:
 
 @functools.lru_cache(maxsize=1)
 def jazz() -> Library:
-    return Library(jazz_packages(), (TRACK_MASK,))
+    return Library(jazz_packages(), (TRACK_MASK, STATE_MACHINE))
 
 
 def fnv64(name: str) -> int:

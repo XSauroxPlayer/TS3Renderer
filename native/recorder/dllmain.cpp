@@ -102,6 +102,8 @@ volatile uint64_t gTraced[kMaxTraced];
 volatile LONG gTracedCount = 0, gTraceAll = 0;
 volatile LONG gUpdateSeq = 0;
 uint32_t gTrees = 0, gNodes = 0, gAdditives = 0, gTargets = 0;
+volatile LONG gSimFrame = (LONG)kNoFrame;
+uint32_t gFrames = 0, gJazz = 0;
 
 bool IsTraced(uint32_t obj) {
     if (gTraceAll) return true;
@@ -447,8 +449,9 @@ void StartRecording(double seconds, const char* label) {
     fh.qpcFrequency = (uint64_t)f.QuadPart;
     EnterCriticalSection(&gOutLock);
     gOut = h; gBufLen = 0; gOutBytes = 0; gPoseSeq = gRigs = gObjs = 0;
-    gTrees = gNodes = gAdditives = gTargets = 0;
+    gTrees = gNodes = gAdditives = gTargets = gFrames = gJazz = 0;
     InterlockedExchange(&gUpdateSeq, 0);
+    InterlockedExchange(&gSimFrame, (LONG)kNoFrame);
     InterlockedExchange(&gTracedCount, 0); InterlockedExchange(&gTraceAll, 0);
     memset(gSeenRig, 0, sizeof(gSeenRig)); memset(gSeenObj, 0, sizeof(gSeenObj));
     AppendLocked(&fh, sizeof(fh));
@@ -481,8 +484,10 @@ void StopRecording(const char* why) {
     FlushLocked();
     CloseHandle(gOut);
     gOut = INVALID_HANDLE_VALUE;
-    Log("[rec] stopped (%s): %u poses, %u rigs, %u objects, %u trees, %u nodes, %u additives, %u targets, %llu bytes",
-        why, gPoseSeq, gRigs, gObjs, gTrees, gNodes, gAdditives, gTargets, (unsigned long long)gOutBytes);
+    Log("[rec] stopped (%s): %u poses, %u rigs, %u objects, %u trees, %u nodes, %u additives, %u targets, "
+        "%u frames, %u Jazz calls, %llu bytes",
+        why, gPoseSeq, gRigs, gObjs, gTrees, gNodes, gAdditives, gTargets, gFrames, gJazz,
+        (unsigned long long)gOutBytes);
     LeaveCriticalSection(&gOutLock);
     InterlockedExchange(&gState, 1);
 }
@@ -625,6 +630,70 @@ bool InstallHook(const char* name, void* target, void* detour, void** original) 
     return true;
 }
 
+// ---- simulation side: frames and Jazz requests ----
+typedef void(__fastcall* FrameFn)(uint32_t*, void*, float);
+FrameFn gOrigFrame = NULL;
+
+void __fastcall HookFrameWrite(uint32_t* writer, void* edx, float time) {
+    if (gRecording) {
+        FrameHeader h = { Qpc(), GetCurrentThreadId(), 0, time, 0 };
+        uint32_t head[2] = {};
+        SafeCopy(head, writer, sizeof(head));
+        h.frame = head[0]; h.pending = head[1] & 0xFF;
+        InterlockedExchange(&gSimFrame, (LONG)h.frame);
+        EnterCriticalSection(&gOutLock);
+        if (gOut != INVALID_HANDLE_VALUE && gRecording) { ChunkLocked(kTagFrame, &h, sizeof(h)); ++gFrames; }
+        LeaveCriticalSection(&gOutLock);
+    }
+    gOrigFrame(writer, edx, time);
+}
+
+// One detour per call, all of the widest shape: the calls are __cdecl, so the extra arguments are stack the callee
+// never reads.
+typedef uint32_t(__cdecl* JazzFn)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
+JazzFn gOrigJazz[kJazzCallCount];
+
+void RecordJazz(int call, const uint32_t* args, uint64_t qpcEnter, uint32_t frameEnter, uint32_t result) {
+    const JazzCall& c = kJazzCalls[call];
+    static BYTE buf[kJazzArgs * (8 + kMaxJazzString * 2)];   // used under gOutLock only
+    EnterCriticalSection(&gOutLock);
+    if (gOut != INVALID_HANDLE_VALUE && gRecording) {
+        JazzHeader h = { qpcEnter, Qpc(), GetCurrentThreadId(), frameEnter, (uint32_t)gSimFrame, result,
+                         (uint32_t)strlen(c.name), c.args };
+        DWORD n = c.args * 4;
+        memcpy(buf, args, n);
+        for (uint32_t i = 0; i < c.args; ++i) {
+            if (!(c.strings >> i & 1)) continue;
+            uint32_t chars = 0;
+            const BYTE* s = (const BYTE*)(uintptr_t)args[i];
+            if (!s || !SafeCopy(&chars, s + kMonoStringLength, 4) || chars > kMaxJazzString ||
+                !SafeCopy(buf + n + 4, s + kMonoStringChars, chars * 2))
+                chars = 0;
+            memcpy(buf + n, &chars, 4);
+            n += 4 + chars * 2;
+        }
+        ChunkLocked(kTagJazz, &h, sizeof(h), c.name, h.nameBytes, buf, n);
+        ++gJazz;
+    }
+    LeaveCriticalSection(&gOutLock);
+}
+
+template <int N> uint32_t __cdecl HookJazz(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3, uint32_t a4,
+                                           uint32_t a5, uint32_t a6, uint32_t a7) {
+    if (!gRecording) return gOrigJazz[N](a0, a1, a2, a3, a4, a5, a6, a7);
+    const uint32_t args[kJazzArgs] = { a0, a1, a2, a3, a4, a5, a6, a7 };
+    uint64_t qpc = Qpc();
+    uint32_t frame = (uint32_t)gSimFrame;
+    uint32_t result = gOrigJazz[N](a0, a1, a2, a3, a4, a5, a6, a7);
+    RecordJazz(N, args, qpc, frame, result);
+    return result;
+}
+const JazzFn kJazzHooks[] = {
+    HookJazz<0>, HookJazz<1>, HookJazz<2>, HookJazz<3>, HookJazz<4>, HookJazz<5>, HookJazz<6>, HookJazz<7>,
+    HookJazz<8>, HookJazz<9>, HookJazz<10>, HookJazz<11>, HookJazz<12>, HookJazz<13>, HookJazz<14>, HookJazz<15>,
+    HookJazz<16> };
+static_assert(sizeof(kJazzHooks) / sizeof(JazzFn) == kJazzCallCount, "one detour per Jazz call");
+
 DWORD WINAPI Control(LPVOID) {
     const char* envDir = getenv("TS3REC_DIR");
     if (envDir && *envDir) _snprintf_s(gDir, sizeof(gDir), _TRUNCATE, "%s", envDir);
@@ -668,6 +737,14 @@ DWORD WINAPI Control(LPVOID) {
         char name[32]; _snprintf_s(name, sizeof(name), _TRUNCATE, "NodeEvaluate[%u]", i);
         if (nodeTarget[i] && !InstallHook(name, nodeTarget[i], (void*)kNodeHooks[i], (void**)&gOrigNode[i]))
             return 0;
+    }
+    if (!selftest) {   // the simulation side is TS3W.exe's only
+        if (!InstallHook("FrameWrite", (BYTE*)exe + kRvaFrameWrite, (void*)HookFrameWrite, (void**)&gOrigFrame))
+            return 0;
+        for (uint32_t i = 0; i < kJazzCallCount; ++i)
+            if (!InstallHook(kJazzCalls[i].name, (BYTE*)exe + kJazzCalls[i].rva, (void*)kJazzHooks[i],
+                             (void**)&gOrigJazz[i]))
+                return 0;
     }
     Log("[rec] hooks ok; folder %s", gDir);
     InterlockedExchange(&gState, 1);

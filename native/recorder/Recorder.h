@@ -63,9 +63,38 @@ constexpr uint32_t kGlobals[][2] = { { 0x1150280, 0x3C0 }, { 0x11CE7F0, 0x20 } }
 constexpr uint32_t kPoseLocal = 0x34, kPoseBones = 0x52, kPoseHeadBytes = 0x60, kPoseTail = 0x19B10,
                    kPoseTailBytes = 0x20, kLocalStride = 0x30, kMaxPoseBones = 300;
 
+// Simulation side. FUN_0076c960, void __thiscall(FrameWriter* w, float time): closes the FrameDB message of one
+// simulation frame; w[0] = frame number (the simFrame ObjectUpdate later gets), byte w[1] = something to write.
+constexpr uint32_t kRvaFrameWrite = 0x36C960;
+// Jazz requests of the scripts: the native ends of ScriptCore.SACS (icall_ScriptCore_SACS__SACS_*Impl), __cdecl.
+// args = stack dwords (a ulong or an ObjectGuid takes two, a ResourceKey four: instance, type, group); strings = bit
+// per dword that holds a MonoString* (int32 length at +8, UTF-16 chars at +0xC).
+struct JazzCall { const char* name; uint32_t rva; uint8_t args; uint8_t strings; };
+constexpr JazzCall kJazzCalls[] = {
+    { "AcquireDriver", 0x3684C0, 7, 0 },         // host id, machine instance, group, type, priority, callback
+    { "AcquireDriverNoYield", 0x367830, 6, 0 },
+    { "ReleaseDriver", 0x367410, 1, 0 },
+    { "SetEventQueue", 0x366F90, 2, 0 },
+    { "SetActor", 0x367940, 4, 0 },              // driver, actor hash, object id
+    { "SetParam", 0x366FD0, 3, 0 },              // driver, parameter hash, value hash
+    { "SetParamString", 0x367000, 3, 4 },
+    { "SetParamComposite", 0x366DC0, 4, 6 },     // driver, prefix, name, value hash
+    { "SetParamCompositeVal", 0x366E90, 4, 14 },
+    { "EnterState", 0x3670A0, 3, 0 },            // driver, actor hash, state hash
+    { "RequestState", 0x3674D0, 7, 0 },          // driver, actor, state, flags, timeout, bridge driver, bridge actor
+    { "Pause", 0x367100, 2, 0 },
+    { "Continue", 0x367130, 2, 0 },
+    { "UpdateEventFilter", 0x367160, 5, 0 },
+    { "StopAllAnimation", 0x367BB0, 2, 0 },
+    { "SetClipInterruptible", 0x367C70, 4, 0 },
+    { "SetRig", 0x368E90, 6, 0 } };
+constexpr uint32_t kJazzCallCount = sizeof(kJazzCalls) / sizeof(kJazzCalls[0]);
+constexpr uint32_t kJazzArgs = 8, kMaxJazzString = 256;
+constexpr uint32_t kMonoStringLength = 8, kMonoStringChars = 0xC;
+
 // File: FileHeader, then chunks {uint32 tag, uint32 size, payload[size]}. Little-endian, packed.
 constexpr char kMagic[8] = {'T', 'S', '3', 'R', 'E', 'C', 0, 0};
-constexpr uint32_t kVersion = 5;
+constexpr uint32_t kVersion = 6;
 constexpr uint32_t kTagPose = 0x45534F50;  // "POSE": PoseHeader + float[nBones][16]
 constexpr uint32_t kTagRig = 0x20474952;   // "RIG ": RigHeader + raw rig head + raw bone entries + names
                                            // (per bone: uint8 length + chars, v2)
@@ -82,6 +111,9 @@ constexpr uint32_t kTagAdditive = 0x20444441;  // "ADD " (v4): AdditiveHeader + 
 constexpr uint32_t kTagTarget = 0x20544754;    // "TGT " (v4): TargetHeader, one per object an IK or look-at node
                                                // aimed at (v5: with the bounding box)
 constexpr uint32_t kTagGlobals = 0x424F4C47;   // "GLOB" (v4): per region uint32 VA, uint32 bytes, data
+constexpr uint32_t kTagFrame = 0x4D415246;     // "FRAM" (v6): FrameHeader, when the simulation closes a frame
+constexpr uint32_t kTagJazz = 0x5A5A414A;      // "JAZZ" (v6): JazzHeader + name + args[nArgs] + per string argument
+                                               // uint32 chars + UTF-16; written when the call returns
 constexpr uint32_t kRigHeadBytes = 0x40;
 constexpr uint32_t kObjHeadBytes = 0x100;
 constexpr uint32_t kCompHeadBytes = 0x300;
@@ -151,6 +183,21 @@ struct TargetHeader {     // what the game's own lookups returned right after th
     float world[16];       // comp + kCompWorld
     float slotMatrix[16];
     float box[8];          // v5: comp + kCompBox
+};
+struct FrameHeader {
+    uint64_t qpc;
+    uint32_t thread;
+    uint32_t frame;
+    float time;
+    uint32_t pending;      // the writer's byte: 0 = nothing is written for this call
+};
+struct JazzHeader {
+    uint64_t qpcEnter, qpcExit;   // a call can wait for the simulation (AcquireDriver, RequestState)
+    uint32_t thread;
+    uint32_t frameEnter, frameExit;   // frame of the last FRAM chunk at entry and at return, kNoFrame before the first
+    uint32_t result;       // eax at return (noise for the void calls)
+    uint32_t nameBytes;
+    uint32_t nArgs;
 };
 struct RigHeader {
     uint32_t rig;
