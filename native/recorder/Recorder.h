@@ -97,8 +97,8 @@ constexpr uint32_t kMonoStringLength = 8, kMonoStringChars = 0xC;
 // master, sync flag, byte), stop of one priority, stop of all. Component: +4 owner object, +0x24 runtime, runtime
 // +0xB0 track manager. Each priority has a SequenceController (0x70 bytes, +0x68 priority): queue (7 arguments:
 // controller, blendIn, blendOut, byte, sync master, sync flag, byte), next (the same), now (5: controller, blendIn,
-// blendOut, two bytes), stop. A ClipController (vtable 0xFC2BB0) holds at +0x5D0 the clip (key at +8: type,
-// group, instance) and its times.
+// blendOut, two bytes), stop. A ClipController (vtable 0xFC2BB0) holds at +0x5D0 the clip (key at +8: instance,
+// type, group) and its times.
 constexpr uint32_t kRvaCompPlay = 0x53EBB0, kRvaCompStopTrack = 0x53CA40, kRvaCompStopAll = 0x53CA90;
 constexpr uint32_t kRvaSeqQueue = 0x167070, kRvaSeqNext = 0x167C40, kRvaSeqNow = 0x167DB0, kRvaSeqStop = 0x167AC0;
 // void __thiscall(component, float dt): one step of a component's tracks (FUN_00941680 cuts the frame's time in
@@ -229,7 +229,7 @@ struct AnimHeader {
     uint32_t controller;   // the controller argument, 0 for the stops
     uint32_t controllerVt;
     uint32_t clip;         // of a ClipController, else 0
-    uint32_t clipKey[4];   // type, group, instance (two dwords)
+    uint32_t clipKey[4];   // instance (two dwords), type, group
     uint8_t clipState[0x30];   // ClipController + 0x5D0
     uint8_t raw[0x80];     // component: its first 0x30 bytes, 0x40 of its owner, the track manager pointer;
                            // SequenceController: its 0x70 bytes

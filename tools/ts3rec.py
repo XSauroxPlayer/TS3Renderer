@@ -33,9 +33,9 @@ TARGET_HEADER = struct.Struct('<IIQiIII16f16f')  # update, enter, id, slot, comp
 FRAME_HEADER = struct.Struct('<QIIfI')       # version 6: qpc, thread, frame, time, pending
 JAZZ_HEADER = struct.Struct('<QQIIIIII')     # version 6: qpc at entry and return, thread, frame at entry and return,
                                              # result, name bytes, argument dwords
-# version 7: qpc, thread, frame, kind, self, nArgs, args[9], controller, its vtable, clip, clip key (type, group,
-# instance), 0x30 bytes of clip state, 0x80 raw bytes
-ANIM_HEADER = struct.Struct('<QIIIII9IIIIIIQ48s128s')
+# version 7: qpc, thread, frame, kind, self, nArgs, args[9], controller, its vtable, clip, clip key (instance, type,
+# group), 0x30 bytes of clip state, 0x80 raw bytes
+ANIM_HEADER = struct.Struct('<QIIIII9IIIIQII48s128s')
 STEP_HEADER = struct.Struct('<QIIIIf')       # version 7: qpc, thread, frame, component, owner, dt
 ANIM_KINDS = ('play', 'stop_track', 'stop_all', 'seq_queue', 'seq_next', 'seq_now', 'seq_stop')
 TARGET_BOX = struct.Struct('<8f')            # version 5: the object's bounding box, min and max
@@ -362,7 +362,7 @@ def read(path: str) -> Recording:
         elif tag == TAG_ANIM:
             h = ANIM_HEADER.unpack_from(body, 0)
             rec.anims.append(Anim(h[0], h[1], None if h[2] == NO_FRAME else h[2], ANIM_KINDS[h[3]], h[4],
-                                  h[6:6 + h[5]], h[15], h[16], h[18:21] if h[17] else None, h[21],
+                                  h[6:6 + h[5]], h[15], h[16], (h[19], h[20], h[18]) if h[17] else None, h[21],
                                   h[22]))
         elif tag == TAG_STEP:
             h = STEP_HEADER.unpack_from(body, 0)
