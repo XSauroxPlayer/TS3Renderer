@@ -1,0 +1,57 @@
+"""Checks the .ts3rec written by the selftest host (native/recorder/selftest), run by tools/build-recorder.ps1."""
+import glob
+import os
+import sys
+
+import numpy as np
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, 'tools'))
+import ts3rec  # noqa: E402
+
+SELFTEST_DIR = os.path.join(ROOT, 'out', 'native', 'selftest')
+
+
+@pytest.fixture(scope='module')
+def rec():
+    files = sorted(glob.glob(os.path.join(SELFTEST_DIR, '*_selftest.ts3rec')), key=os.path.getmtime)
+    if not files:
+        pytest.skip('no selftest recording: run tools/build-recorder.ps1')
+    return ts3rec.read(files[-1])
+
+
+def test_header_and_marks(rec):
+    assert rec.exe_stamp == 0x52D872DA
+    assert rec.qpc_frequency > 0
+    assert [t for _, t in rec.marks] == ['start 30.000 s selftest', 'stop.txt']
+
+
+def test_poses_follow_the_calls(rec):
+    # The update before record.txt is not recorded; two updates, then one bare build call.
+    assert [p.sim_frame for p in rec.poses] == [7, 8, None]
+    assert [p.seq for p in rec.poses] == [0, 1, 2]
+    assert [p.interp for p in rec.poses] == [0.25, 0.5, 0.0]
+    for p, seed in zip(rec.poses, (7000.25, 8000.5, -1.0)):
+        assert p.matrices.shape == (3, 4, 4)
+        np.testing.assert_array_equal(p.matrices.ravel(), np.float32(seed) + np.arange(48, dtype=np.float32))
+
+
+def test_identity_and_world(rec):
+    p0, p1, bare = rec.poses
+    assert p0.obj == p1.obj != 0 and bare.obj == 0
+    assert p0.obj_id == 0x5566778811223344
+    assert p0.comp_id == 0x01020304AABBCCDD
+    expected = np.eye(4, dtype=np.float32)
+    expected[3, :3] = (1, 2, 3)
+    np.testing.assert_array_equal(p0.world, expected)
+    np.testing.assert_array_equal(bare.world, np.zeros((4, 4), np.float32))
+
+
+def test_rig_and_object_dumped_once(rec):
+    assert len(rec.rigs) == 1 and len(rec.objs) == 1
+    rig = rec.rigs[rec.poses[0].rig]
+    assert [e[0] for e in rig.entries] == [1, 2, 3] and all(len(e) == 0x70 for e in rig.entries)
+    obj = rec.objs[rec.poses[0].obj]
+    assert obj.comp == rec.poses[0].comp
+    assert obj.comp_head[0x80:0x84] == np.float32(1).tobytes()

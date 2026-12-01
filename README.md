@@ -4,7 +4,7 @@ Strumento offline per implementare correttamente le animazioni di The Sims 3 tra
 dal gioco vero le pose di ogni attore, le riproduce con una replica della pipeline di animazione del motore e le mostra
 e misura senza aprire il gioco.
 
-Stato: progettazione. Design in `docs/spec/2026-12-01-design.md`.
+Stato: F0 (fattibilità). Design in `docs/spec/2026-12-01-design.md`, registratore in `docs/registratore.md`.
 
 ## Regole
 - Con l'utente si parla in italiano; codice, commenti e commit in inglese.
