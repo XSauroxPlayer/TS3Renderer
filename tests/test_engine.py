@@ -96,6 +96,16 @@ def test_model_matrices_chain_parent_after_local():
     np.testing.assert_allclose(m[2, 3, :3], [2, 1, 0], atol=1e-12)
 
 
+def test_model_matrices_scale_rows_and_is_inherited():
+    rig = rigmod.Rig(['root', 'a'], [-1, 0], [1, 2], np.array([[0, 1.0, 0], [0, 0, 1.0]]),
+                     np.array([[0, 0, 0, 1.0], [0, 0, 0, 1.0]]), np.ones((2, 3)))
+    m = pose.model_matrices(rig, rig.pos, rig.rot, np.array([[2.0, 3, 4], [1, 1, 1]]))
+    np.testing.assert_allclose(m[0, :3, :3], np.diag([2.0, 3, 4]), atol=1e-12)
+    np.testing.assert_allclose(m[0, 3, :3], [0, 1, 0], atol=1e-12)    # its own position is not scaled
+    np.testing.assert_allclose(m[1, 3, :3], [0, 1, 4], atol=1e-12)    # the child's offset is
+    np.testing.assert_allclose(m[1, :3, :3], np.diag([2.0, 3, 4]), atol=1e-12)
+
+
 def test_rig_reader_and_hashes():
     body = struct.pack('<III', 4, 2, 2)
     for name, parent in (('b__ROOT__', -1), ('b__Pelvis__', 0)):

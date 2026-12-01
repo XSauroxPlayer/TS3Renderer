@@ -69,13 +69,19 @@ def locals_at(rig: rigmod.Rig, clip: clipmod.Clip, t: float, mode: str = 'hold',
     return pos, rot
 
 
-def model_matrices(rig: rigmod.Rig, pos: np.ndarray, rot: np.ndarray) -> np.ndarray:
-    """(n, 4, 4) model-space matrices: M[i] = L[i] @ M[parent]. Parents come before children in TS3 rigs."""
+def model_matrices(rig: rigmod.Rig, pos: np.ndarray, rot: np.ndarray, scale: np.ndarray | None = None) -> np.ndarray:
+    """(n, 4, 4) model-space matrices: M[i] = L[i] @ M[parent]. Parents come before children in TS3 rigs.
+
+    A bone's scale (per axis, 1 when not given) multiplies the rows of its rotation and is inherited by its
+    children like the rest of the matrix; its own position is not scaled by it.
+    """
     n = len(rig.parents)
     out = np.zeros((n, 4, 4))
     for i in range(n):
         local = np.eye(4)
         local[:3, :3] = quat_rows(rot[i])
+        if scale is not None:
+            local[:3, :3] *= np.asarray(scale[i], dtype=float)[:, None]
         local[3, :3] = pos[i]
         p = rig.parents[i]
         out[i] = local if p < 0 else local @ out[p]

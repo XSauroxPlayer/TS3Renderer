@@ -20,7 +20,11 @@ NODE_TYPES = {
     0xFC247C: 0x060D998E, 0xFC24A8: 0x065F6BC2, 0xFC2554: 0xB3F291F8, 0xFC25D8: 0x06662B00, 0xFC2604: 0x06B264EA,
     0xFC2678: 0x073BB514, 0xFC2848: 0x0B1DC7DC, 0xFC2950: 0x0BB6D0A5, 0xFC29A8: 0x0BFF764E,
 }
-NODE_NAMES = {0x53DEEC77: 'Clip', 0xF3F23A79: 'IK', 0x93DFFDC3: 'Mixer'}
+# Two subclasses of the IK node share its evaluate and are told apart by vtable only: 0xFC3488 is the root of a
+# sim frame's tree, 0xFC3448 sits under the look-at node.
+NODE_NAMES = {0x53DEEC77: 'Clip', 0xF3F23A79: 'IK', 0x93DFFDC3: 'Mixer', 0xF40282A6: 'Additive',
+              0x87EB0331: 'LookAt', 0xD4E4CCF8: 'Frames', 0xB3F291F8: 'Cached', 0xFC3488: 'IK:root',
+              0xFC3448: 'IK:inner'}
 VT_CLIP = 0xFC224C
 NODE_WEIGHT = 0x1C
 CLIP_KEY, CLIP_KEY2, CLIP_TIME, CLIP_STEP, CLIP_FLAGS = 0x398, 0x3A8, 0x3C0, 0x3C4, 0x3C8

@@ -69,6 +69,12 @@ confronto):
 - **Normalizzazione:** ogni quaternione campionato viene normalizzato, anche sulle chiavi (senza: 1e-4, mezzo passo
   dei 12 bit).
 
+Anche la cima dell'albero è riprodotta (`python tools/frameblend.py <rec>`, 726 aggiornamenti): la miscela dei due
+fotogrammi di simulazione a 1,5e-7 e le matrici di tutte le ossa a 6,6e-7 partendo dalla posa locale del gioco.
+Per le matrici serviva la scala delle ossa del viso (`pose.model_matrices(..., scale)`): senza, il naso sbagliava
+di 0,3. In mezzo restano il buffer additivo (formula verificata, ingresso da registrare), i due nodi IK e lo
+sguardo: tabella in `docs/albero-pose.md`.
+
 Dita, slot, `footInfo`, `Info*` e pali IK escono dal nodo clip già uguali al gioco. Restano da riprodurre, in
 ordine: le clip di espressione, i nodi sopra la clip (miscelatore, D3DFC020, 06B264EA, 87EB0331, F40282A6), la
 miscela dei due fotogrammi e la costruzione delle matrici, fino all'uguaglianza a float32.

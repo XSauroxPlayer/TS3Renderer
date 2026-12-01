@@ -58,8 +58,8 @@ scrittura/lettura comuni (0x54C5F0 / 0x54C3E0).
 | FC2950 | 0BB6D0A5 | 5655E0 | |
 | FC29A8 | 0BFF764E | 565980 | |
 
-In registrazione compaiono anche le vtable FC3488 e FC3448 (sottoclassi che riusano una delle valutazioni sopra):
-sono la radice dell'albero di un fotogramma e il nodo sotto 87EB0331.
+In registrazione compaiono anche le vtable FC3488 e FC3448: due sottoclassi del nodo IK (stessa valutazione
+0x550920, stesso corpo nel flusso), la prima radice dell'albero di un fotogramma, la seconda sotto 87EB0331.
 
 Forma tipica dell'albero di un Sim che esegue una clip:
 
@@ -74,6 +74,40 @@ D4E4CCF8                      miscela dei due fotogrammi
   FC3488  peso interp
     ...
 ```
+
+## Cosa fa ogni nodo (misurato su 1.159 alberi)
+
+Dal basso verso l'alto, confrontando l'uscita di ogni nodo con quella del figlio:
+
+| nodo | cosa cambia | stato |
+|---|---|---|
+| Clip | le ossa con una curva; le altre restano come erano nel buffer | riprodotto (vedi sotto) |
+| 06B264EA | niente (uscita identica al figlio) | riprodotto |
+| D3DFC020 | miscela i due figli con i loro pesi (sfumatura tra clip) | parziale: nlerp pesato torna sulla maggior parte delle ossa (mediana 5e-9), ma da 82 a 167 ossa differiscono: da capire cosa succede dove uno dei due figli non ha la curva |
+| Miscelatore 93DFFDC3 | le ossa senza curva tornano alla posa di riposo del rig (84 slot); il resto cambia di 1e-7 | riprodotto |
+| F40282A6 | somma il buffer additivo del contesto (+0x4C): posizione, quaternione, scala | formula verificata |
+| IK FC3448 | solo `b__ROOT_bind__` (3e-4) | da fare |
+| 87EB0331 | quaternioni di collo, testa e occhi (sguardo) | da fare |
+| IK FC3488 | quaternioni di coscia, polpaccio, piede, braccio, avambraccio, mano | da fare |
+| D4E4CCF8 | miscela i due fotogrammi | riprodotto, 1,5e-7 |
+| matrici | `M[i] = L[i] @ M[genitore]`, scala sulle righe della rotazione | riprodotto, 6,6e-7 |
+
+**Buffer additivo** (`FUN_0054d090`): per ogni osso 0x30 byte come la posa. `pos += d.pos`;
+`quat = normalizza(quat + d.quat)` (somma componente per componente, rsqrt con un passo di Newton, saltata se la
+norma è zero); `scala += d.scala`. È la forma del corpo e del viso del Sim: sposta 124 ossa (tutti gli slot e i
+bersagli, le ossa del viso), cambia la scala di 15 ossa del viso e i quaternioni di 20. Il delta è costante nel
+tempo per un Sim. Ricavando il delta dalla registrazione, il modello torna a 1,1e-7. Il registratore non scarica
+ancora il buffer: va aggiunto, perché è un ingresso del motore.
+
+**Corpo nel flusso** dei nodi ancora da fare: IK = `u8` (+0x28), `u8` (+0x29), `f32` (+0x24, peso che il nodo
+insegue nel tempo con `dt`); sguardo = `vec3` (+0x30), `u64` (+0x40), `u32` (+0x48). Stanno tutti nei primi 0x400
+byte del nodo, già registrati. L'IK legge anche la tabella dei bersagli della posa (+0x44: 6 voci da 0x3020 byte,
+riempite dai nodi clip con i record delle catene IK) e le catene IK del rig (`rig + 0xAC`, voci da 0x4C byte).
+
+**Ossa non definite:** sei slot (`b__L_frontCalfTarget_slot`, `b__Glasses_slot`, `b__L_BackShoulderTarget_slot`,
+`b__L_carry_slot`, `b__R_carry_slot`, `b__R_ThighTarget_slot`) hanno NaN nella posa locale finale.
+
+`python tools/frameblend.py <rec>` controlla gli ultimi due passi.
 
 ## Posa e contesto
 
