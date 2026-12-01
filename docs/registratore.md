@@ -7,7 +7,7 @@ interpolazione fra fotogrammi di simulazione.
 ## Uso
 1. `powershell -ExecutionPolicy Bypass -File tools\build-recorder.ps1`: compila e prova fuori dal gioco
    (`SELFTEST PASS`).
-2. `powershell -ExecutionPolicy Bypass -File toolsuild-probe.ps1`: compila il mod sonda (`src\TS3RendererProbe`) in
+2. `powershell -ExecutionPolicy Bypass -File tools\build-probe.ps1`: compila il mod sonda (`src\TS3RendererProbe`) in
    `out\TS3RendererProbe.package`.
 3. `tools\install-recorder.ps1` copia `out\TS3Rec.asi` in `Game\Bin` e il pacchetto della sonda in
    `Mods\Packages\TS3Renderer` (`-Remove` toglie entrambi). Rifiuta se il gioco gira.
