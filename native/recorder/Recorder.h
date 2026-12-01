@@ -17,6 +17,7 @@ constexpr uint32_t kRvaBuildWorldMatrices = 0x173430;
 constexpr uint32_t kIidAnimComponent = 0x17F1D88;  // obj->vt[3](iid): component with the object world matrix
 constexpr uint32_t kObjVtQuery = 0x0C;
 constexpr uint32_t kObjIdLo = 0x08, kObjIdHi = 0x0C; // candidate 64-bit object id (as in IK target binding)
+constexpr uint32_t kCompBox = 0x50;                // bounding box in the component: min and max, 4 floats each
 constexpr uint32_t kCompWorld = 0x80;              // 4x4 float world matrix in the component
 constexpr uint32_t kRsRig = 0x20;                  // RenderState -> RigResource
 constexpr uint32_t kRsMatrices = 0x28;             // RenderState -> float[nBones][16]
@@ -64,7 +65,7 @@ constexpr uint32_t kPoseLocal = 0x34, kPoseBones = 0x52, kPoseHeadBytes = 0x60, 
 
 // File: FileHeader, then chunks {uint32 tag, uint32 size, payload[size]}. Little-endian, packed.
 constexpr char kMagic[8] = {'T', 'S', '3', 'R', 'E', 'C', 0, 0};
-constexpr uint32_t kVersion = 4;
+constexpr uint32_t kVersion = 5;
 constexpr uint32_t kTagPose = 0x45534F50;  // "POSE": PoseHeader + float[nBones][16]
 constexpr uint32_t kTagRig = 0x20474952;   // "RIG ": RigHeader + raw rig head + raw bone entries + names
                                            // (per bone: uint8 length + chars, v2)
@@ -79,7 +80,7 @@ constexpr uint32_t kTagNode = 0x45444F4E;  // "NODE" (v3): NodeHeader + ctx + no
 constexpr uint32_t kTagAdditive = 0x20444441;  // "ADD " (v4): AdditiveHeader + LOCAL-shaped deltas; written when a
                                                // traced node's ctx shows a buffer not dumped yet
 constexpr uint32_t kTagTarget = 0x20544754;    // "TGT " (v4): TargetHeader, one per object an IK or look-at node
-                                               // aimed at
+                                               // aimed at (v5: with the bounding box)
 constexpr uint32_t kTagGlobals = 0x424F4C47;   // "GLOB" (v4): per region uint32 VA, uint32 bytes, data
 constexpr uint32_t kRigHeadBytes = 0x40;
 constexpr uint32_t kObjHeadBytes = 0x100;
@@ -149,6 +150,7 @@ struct TargetHeader {     // what the game's own lookups returned right after th
     uint32_t hasSlot;      // comp->SlotMatrix(slot) returned true (asked only for other objects, slot != -1)
     float world[16];       // comp + kCompWorld
     float slotMatrix[16];
+    float box[8];          // v5: comp + kCompBox
 };
 struct RigHeader {
     uint32_t rig;

@@ -16,7 +16,10 @@ interpolazione fra fotogrammi di simulazione.
      `MARK` `obj <ObjectId> <x y z> <avanti x y z> <classe> <nome>` per ogni Sim e per ogni oggetto entro 20 m dal Sim
      attivo, più `clock simticks=<n>`;
    - `ts3r_mark <testo>` aggiunge una `MARK` (con l'ora di simulazione), ad esempio prima di avviare un'interazione;
-   - `ts3r_stop` ferma prima del tempo.
+   - `ts3r_stop` ferma prima del tempo;
+   - `ts3r_scene sit|computer|carry [secondi]` avvia una scena d'oro sul Sim attivo e la registra con i suoi
+     oggetti tracciati. Per `sit` i secondi sono il limite per arrivare seduto: la scena ferma da sola la
+     registrazione 6 s dopo aver chiesto di alzarsi.
    La sonda non scrive file da sé (gli script non possono): usa i file di esportazione del gioco
    (`Simulator.CreateExportFile`), `Documents\Electronic Arts\The Sims 3\TS3RecCmd_*__Export_*.xml`, che il
    registratore legge ogni 100 ms, cancella ed esegue in ordine di nome (`<Cmd>record|mark|stop …</Cmd>`). Le `MARK`
@@ -72,7 +75,7 @@ Definito in `native/recorder/Recorder.h`, letto da `tools/ts3rec.py`: intestazio
   0x300 byte grezzi e i bersagli da 0x40 byte). L'intestazione porta l'indice del buffer additivo in uso.
 - `ADD ` (versione 4): il buffer additivo del contesto (`+0x4C`, 0x30 byte per osso), scritto quando indirizzo,
   dimensione o contenuto sono nuovi.
-- `TGT ` (versione 4): per ogni oggetto a cui punta un bersaglio IK o lo sguardo, quello che rispondono le stesse
+- `TGT ` (versione 4; dalla 5 anche il riquadro dell'oggetto, `comp+0x50`: minimo e massimo, 4 float ciascuno): per ogni oggetto a cui punta un bersaglio IK o lo sguardo, quello che rispondono le stesse
   chiamate del gioco subito dopo il nodo: componente dell'oggetto (`ctx+0x48`, `vt[0](id)`), la sua matrice mondo
   e, per un altro oggetto con slot, la matrice dello slot (`comp->vt[0x2C](slot, out)`).
 - `GLOB` (versione 4): una volta per registrazione, le regioni dell'eseguibile con i parametri dei nodi

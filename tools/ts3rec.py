@@ -29,6 +29,7 @@ IK_GROUP_HEADER = struct.Struct('<IIII')     # group, begin, end, nTargets
 IK_GROUP_BYTES, IK_TARGET_BYTES = 0x300, 0x40
 ADDITIVE_HEADER = struct.Struct('<IIII')     # index, update, buffer, nBones
 TARGET_HEADER = struct.Struct('<IIQiIII16f16f')  # update, enter, id, slot, comp, self, hasSlot, world, slot matrix
+TARGET_BOX = struct.Struct('<8f')            # version 5: the object's bounding box, min and max
 RIG_HEAD_BYTES, BONE_ENTRY = 0x40, 0x70
 RIG_KEY, BONE_PARENT, BONE_HASH = 0x08, 0x58, 0x5C
 OBJ_HEAD_BYTES, COMP_HEAD_BYTES = 0x100, 0x300
@@ -136,6 +137,7 @@ class Target:
     has_slot: bool
     world: np.ndarray       # (4, 4) float32 world matrix of the object
     slot_matrix: np.ndarray # (4, 4) float32, zeros unless has_slot
+    box: np.ndarray | None = None   # version 5: (2, 4) float32 bounding box of the object, min and max
 
 
 @dataclass
@@ -214,8 +216,8 @@ def _ik_table(body: bytes, at: int, end: int) -> list[IkChain]:
 def read(path: str) -> Recording:
     data = open(path, 'rb').read()
     magic, version, stamp, freq = FILE_HEADER.unpack_from(data, 0)
-    if magic != MAGIC or version not in (1, 2, 3, 4):
-        raise ValueError(f'{path}: not a version 1-4 .ts3rec file')
+    if magic != MAGIC or version not in (1, 2, 3, 4, 5):
+        raise ValueError(f'{path}: not a version 1-5 .ts3rec file')
     pose_data = POSE_HEADER.size + (POSE_UPDATE.size if version >= 3 else 0)
     rec = Recording(stamp, freq)
     pos = FILE_HEADER.size
@@ -264,7 +266,9 @@ def read(path: str) -> Recording:
         elif tag == TAG_TARGET:
             h = TARGET_HEADER.unpack_from(body, 0)
             rec.targets.append(Target(*h[:6], has_slot=bool(h[6]), world=np.array(h[7:23], np.float32).reshape(4, 4),
-                                      slot_matrix=np.array(h[23:39], np.float32).reshape(4, 4)))
+                                      slot_matrix=np.array(h[23:39], np.float32).reshape(4, 4),
+                                      box=np.array(TARGET_BOX.unpack_from(body, TARGET_HEADER.size),
+                                                   np.float32).reshape(2, 4) if version >= 5 else None))
         elif tag == TAG_GLOBALS:
             at = 0
             while at + 8 <= len(body):

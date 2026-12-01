@@ -119,7 +119,7 @@ class Engine:
                 if t is None or (slot != -1 and not t.has_slot):
                     raise SystemExit(f'update {node.update}: look-at target {object_id} slot {slot} not recorded')
                 if t.comp:
-                    aim = lookat.Aim(t.world, t.slot_matrix if slot != -1 else None)
+                    aim = lookat.Aim(t.world, t.slot_matrix if slot != -1 else None, t.box)
             before = np.frombuffer(node.ctx_before, '<f4')
             try:
                 out, _ = lookat.evaluate(rig, kids[0], before[0:16], lookattool.state(node.ctx_before, 0x60),

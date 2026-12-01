@@ -173,8 +173,10 @@ collo +0xC0, testa +0xC4, `b__EyeArea__` +0xCC, occhi +0xD0 e +0xD4; senza `b__N
 - **Bersaglio:** id oggetto 0 = nessuno: il bersaglio resta quello di prima e il peso scende di `dt / 0,5`. Con
   un oggetto il peso sale di `dt / 0,5` (limitato a 0..1) e il bersaglio è, in spazio mondo, la traslazione della
   matrice dello slot portata nella matrice dell'oggetto, più lo scostamento del nodo (+0x30) ruotato con
-  l'oggetto. Senza slot e senza scostamento il gioco mira a tre quarti dell'altezza del riquadro dell'oggetto:
-  mai registrato, il motore lo rifiuta.
+  l'oggetto. Senza slot e senza scostamento (scene sit e computer, a 0) resta l'origine
+  dell'oggetto, ma la seconda coordinata diventa `((min.x*W0.y + W3.y) + min.y*W1.y) + min.z*W2.y` più
+  `(max.y - min.y) * 0,75`, con min e max del riquadro dell'oggetto (componente +0x50 e +0x60, nel `TGT ` dal
+  formato 5; senza riquadro il motore rifiuta).
 - **Angoli:** direzione dall'osso `b__EyeArea__` al bersaglio, portata nello spazio modello; imbardata e beccheggio
   sono gli angoli tra l'avanti (+z) della testa e quella direzione, schiacciati sui piani XZ e YZ, limitati a 65°
   e 20°. Un beccheggio positivo si riduce fino a un decimo con il quadrato di `|imbardata| / 65°`.

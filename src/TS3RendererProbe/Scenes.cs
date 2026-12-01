@@ -24,6 +24,8 @@ namespace TS3RendererProbe
         // The recording starts when the actor is this close to the object, so the walk there is not recorded.
         private const float kNear = 2.5f;
         private const float kRouteTimeout = 40f;
+        // Seconds recorded after the scene asks for the exit, when the scene itself stops the recording.
+        private const float kExit = 6f;
 
         internal static string Start(string name, float seconds)
         {
@@ -71,11 +73,14 @@ namespace TS3RendererProbe
         private static void RunSit(Sim sim, GameObject seat, float seconds)
         {
             WaitUntil(delegate { return Distance(sim, seat) < kNear; }, kRouteTimeout);
-            Recorder.Start(seconds, "sit", sim.ObjectId, seat.ObjectId);
+            // The way to the seat can be long (stairs) even from close by: the time asked for is the limit to get
+            // seated, and the scene stops the recording itself once the Sim has stood up.
+            Recorder.Start(seconds + kHold + kExit, "sit", sim.ObjectId, seat.ObjectId);
             Recorder.Mark("scene sit begin");
             if (!WaitUntil(delegate { return sim.Posture != null && sim.Posture.Container == seat; }, seconds))
             {
                 Recorder.Mark("scene sit never seated");
+                Recorder.Stop();
                 return;
             }
             Recorder.Mark("scene sit seated");
@@ -83,6 +88,8 @@ namespace TS3RendererProbe
             Recorder.Mark("scene sit stand");
             sim.InteractionQueue.AddNext(Stand.Singleton.CreateInstance(seat, sim,
                 new InteractionPriority(InteractionPriorityLevel.UserDirected), false, true));
+            Wait(kExit);
+            Recorder.Stop();
         }
 
         private static void RunComputer(Sim sim, Computer computer, bool alreadyThere, float seconds)

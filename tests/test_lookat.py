@@ -106,3 +106,16 @@ def test_frame_of_and_invert_are_inverse():
     assert np.allclose(np.array(back, float), np.array(point, float), atol=1e-6)
     assert np.allclose(np.array(lookat.xform(point, frame), float), np.array(point, float) @ m[:3, :3] + m[3, :3],
                        atol=1e-6)
+
+
+def test_without_slot_and_offset_the_target_is_three_quarters_up_the_bounding_box():
+    rig = make_rig()
+    aim = aim_at(2, 0, 2)
+    aim.box = np.array([[-1, 0.2, -1, 0], [1, 2.0, 1, 0]], np.float32)
+    _, state = run(rig, aim, 1, offset=(0.0, 0.0, 0.0))
+    assert tuple(state.target) == (2, F(0.2) + (F(2.0) - F(0.2)) * F(0.75), 2)
+    try:
+        run(rig, aim_at(2, 0, 2), 1, offset=(0.0, 0.0, 0.0))
+    except NotImplementedError:
+        return
+    raise AssertionError('a target without slot, offset and box went through')

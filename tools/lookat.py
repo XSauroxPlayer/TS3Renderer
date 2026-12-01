@@ -64,7 +64,7 @@ def main(argv: list[str]) -> int:
                 if slot != -1 and not t.has_slot:
                     raise SystemExit(f'update {node.update}: slot {slot} not found, not handled')
                 if t.comp:
-                    aim = lookat.Aim(t.world, t.slot_matrix if slot != -1 else None)
+                    aim = lookat.Aim(t.world, t.slot_matrix if slot != -1 else None, t.box)
             before = np.frombuffer(node.ctx_before, '<f4')
             out, new = lookat.evaluate(rig, child.local, before[0:16], state(node.ctx_before, 0x60), before[0x14],
                                        aim, offset)

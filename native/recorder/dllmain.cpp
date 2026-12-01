@@ -319,6 +319,7 @@ void ResolveTarget(const BYTE* ctx, TargetHeader* t) {
         t->comp = (uint32_t)(uintptr_t)comp;
         if (comp) {
             memcpy(t->world, (BYTE*)comp + kCompWorld, sizeof(t->world));
+            memcpy(t->box, (BYTE*)comp + kCompBox, sizeof(t->box));
             if (t->comp != t->self && t->slot != -1) {
                 SlotFn slotMatrix = *(SlotFn*)(*(BYTE**)comp + kCompVtSlotMatrix);
                 t->hasSlot = slotMatrix(comp, NULL, t->slot, slot) ? 1 : 0;

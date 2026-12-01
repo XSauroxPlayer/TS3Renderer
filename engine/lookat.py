@@ -21,6 +21,7 @@ INV_TWO_PI = F(0.15915493667125702)     # DAT_00fc2420
 RADIANS = F(0.01745329238474369)        # DAT_00fc23d0
 SLERP_ANGLE = F(0.0872664675116539)     # DAT_00fc23e4: closer quaternions are blended linearly
 EPSILON = F(9.999999747378752e-05)      # DAT_00f998e8
+BOX_HEIGHT = F(0.75)                    # DAT_0103fd64
 OFFSET_GATE = F(2.0 ** -23)             # DAT_00fc23e8: a smaller offset is none
 EYE_LIMIT = F(0.5235987901687622)       # DAT_00fc2438
 DEVIATION_GAIN = F(0.6366197466850281)  # DAT_00fc2454
@@ -49,6 +50,7 @@ class Aim:
     """The object the node looks at, as the game's lookups returned it."""
     world: np.ndarray               # (4, 4) world matrix of the object
     slot: np.ndarray | None         # (4, 4) matrix of the slot in the object's space, None: the object's origin
+    box: np.ndarray | None = None   # (2, 4) the object's bounding box in its own space, min and max
 
 
 def _step(r, v):
@@ -253,10 +255,14 @@ def evaluate(rig: rigmod.Rig, local: np.ndarray, world, prev: State, dt, aim: Ai
     else:
         m = [[F(v) for v in row] for row in aim.world]
         if aim.slot is None:
-            if not any(abs(F(v)) > OFFSET_GATE for v in offset):
-                # The game aims at three quarters of the height of the object's bounding box: never recorded.
-                raise NotImplementedError('look-at target on an object without slot and offset')
             target = tuple(m[3][:3])
+            if not any(abs(F(v)) > OFFSET_GATE for v in offset):
+                # No slot and no offset: the object's origin, raised to three quarters of its bounding box.
+                if aim.box is None:
+                    raise NotImplementedError('look-at target on an object without slot, offset and bounding box')
+                low, high = ([F(v) for v in row] for row in aim.box)
+                base = low[0] * m[0][1] + m[3][1] + low[1] * m[1][1] + low[2] * m[2][1]
+                target = (target[0], base + (high[1] - low[1]) * BOX_HEIGHT, target[2])
         else:
             s = [F(v) for v in aim.slot[3]]
             target = tuple(s[0] * m[0][i] + s[1] * m[1][i] + s[2] * m[2][i] + s[3] * m[3][i] for i in range(3))
