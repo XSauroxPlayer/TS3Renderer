@@ -112,6 +112,7 @@ def test_rig_reader_and_hashes():
         body += struct.pack('<3f4f3f', 0, 1, 0, 0, 0, 0, 1, 1, 1, 1)
         body += struct.pack('<I', len(name)) + name.encode()
         body += struct.pack('<iiII', 0, parent, pkg.fnv32(name), 0)
+    body += struct.pack('<I', 2) + b'sk' + struct.pack('<i', 0)   # skeleton name, no IK chains
     r = rigmod.read(body)
     assert r.names == ['b__ROOT__', 'b__Pelvis__'] and r.parents == [-1, 0]
     assert r.index('b__Pelvis__') == 1 and r.hashes[1] == pkg.fnv32('b__Pelvis__')

@@ -86,9 +86,9 @@ Dal basso verso l'alto, confrontando l'uscita di ogni nodo con quella del figlio
 | D3DFC020 | miscela i due figli con i loro pesi (sfumatura tra clip) | parziale: nlerp pesato torna sulla maggior parte delle ossa (mediana 5e-9), ma da 82 a 167 ossa differiscono: da capire cosa succede dove uno dei due figli non ha la curva |
 | Miscelatore 93DFFDC3 | le ossa senza curva tornano alla posa di riposo del rig (84 slot); il resto cambia di 1e-7 | riprodotto |
 | F40282A6 | somma il buffer additivo del contesto (+0x4C): posizione, quaternione, scala | riprodotto: posizione e scala identiche al bit, quaternione 1,8e-7 |
-| IK FC3448 | solo `b__ROOT_bind__` (3e-4) | da fare |
+| IK FC3448 | solo `b__ROOT_bind__` (catena di un osso) | riprodotto, identico al bit |
 | 87EB0331 | quaternioni di collo, testa e occhi (sguardo) | da fare |
-| IK FC3488 | quaternioni di coscia, polpaccio, piede, braccio, avambraccio, mano | da fare |
+| IK FC3488 | quaternioni di coscia, polpaccio, piede, braccio, avambraccio, mano | riprodotto, identico al bit |
 | D4E4CCF8 | miscela i due fotogrammi | riprodotto, 1,5e-7 |
 | matrici | `M[i] = L[i] @ M[genitore]`, scala sulle righe della rotazione | riprodotto, 6,6e-7 |
 
@@ -101,7 +101,34 @@ tempo per un Sim (un solo buffer in 25 s di registrazione, 125 ossa con un delta
 con l'uscita del nodo: 2092 valutazioni, posizione e scala identiche al bit, quaternione entro 1,8e-7 (il gioco
 usa `rsqrtps` con un passo di Newton, il motore la radice esatta).
 
-**Corpo nel flusso** dei nodi ancora da fare: IK = `u8` (+0x28), `u8` (+0x29), `f32` (+0x24, peso che il nodo
+**Nodo IK** (`FUN_00550920`, risolutore `FUN_0057d990`; `engine/ik.py`, `python tools/ik.py <rec>`): 2092
+valutazioni per ciascuno dei due nodi, uscita identica al bit su tutte le ossa. Per arrivarci il motore lavora in
+float32 nell'ordine di operazioni del gioco e usa le istruzioni `rsqrtss`/`rcpss` del processore
+(`engine/f32.py`). Regole:
+
+- **Catene del rig** (voci da 0x4C byte: ossa, 11 ossa `Info`, palo, `slotInfo`, `slotOffset`, numero di ossa a
+  +0x48). Il numero è 0 nei rig dei Sim: al caricamento (`FUN_0057b8f0`) il gioco lo sostituisce con la distanza
+  tra il primo osso della catena e l'ultimo osso che ne discende (auRig: braccia 28, gambe 22, radice 214). Dopo
+  ogni catena il nodo ricostruisce le ossa `primo .. primo + numero - 1`: l'ultimo discendente tiene la matrice
+  vecchia.
+- **Ordine:** per primo osso; una catena con un bersaglio su uno slot del Sim stesso viene dopo la catena sotto cui
+  sta quello slot (intervallo `[primo, primo + numero]`). Esempio: il braccio destro che punta a
+  `b__L_Hand_slot` è risolto dopo il sinistro e legge la mano già spostata.
+- **Bersaglio:** una richiesta per catena, con un gruppo per clip e un bersaglio per ogni bersaglio IK pesato della
+  clip. Conta solo un peso > 0 e > 2^-16. Bersaglio senza oggetto o senza slot: già nello spazio modello del Sim.
+  Bersaglio su uno slot: posizione = posizione dello slot (quella del bersaglio non si usa), quaternione =
+  normalizza(slot ⊗ bersaglio). Miscela pesata con il segno dell'emisfero, normalizzazione, poi lo scostamento del
+  gruppo (`slotOffset` della clip): posizione ruotata e sommata, quaternione moltiplicato e normalizzato due volte.
+  Le norme sommano a coppie, `(w² + y²) + (z² + x²)`, con rsqrt e due passi di Newton.
+- **Catena di tre ossa:** soluzione analitica con il palo; due rotazioni ad arco (`FUN_0057d380`), il coseno è
+  `dot * ((2 - r*s) * r)` con `s = sqrt(|a|²|b|²)` e `r = rcp(s)`, in quest'ordine; poi l'ultimo osso prende la
+  rotazione del bersaglio.
+- **Catena di un osso** (radice): posizione = bersaglio portato nel genitore con l'inversa per cofattori
+  (`FUN_00562220`), poi la rotazione del bersaglio come sopra.
+- Non riprodotto perché mai attivo in registrazione: l'interpolazione gambe/bacino del nodo (flag +0x28 con
+  +0x24 diverso da 1) e i bersagli su altri oggetti (servono le loro matrici: `resolve` in `engine/ik.py`).
+
+**Corpo nel flusso** dei nodi IK e sguardo: IK = `u8` (+0x28), `u8` (+0x29), `f32` (+0x24, peso che il nodo
 insegue nel tempo con `dt`); sguardo = `vec3` (+0x30), `u64` (+0x40), `u32` (+0x48). Stanno tutti nei primi 0x400
 byte del nodo, già registrati. L'IK legge anche la tabella dei bersagli della posa (+0x44: 6 voci da 0x3020 byte,
 riempite dai nodi clip con i record delle catene IK) e le catene IK del rig (`rig + 0xAC`, voci da 0x4C byte).
