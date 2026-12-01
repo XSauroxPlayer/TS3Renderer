@@ -1,0 +1,68 @@
+"""A clip sampled at a time on a rig: local transforms, then model-space bone matrices in the game's layout
+(row vectors, translation in row 3, as the recorder dumps them: p_model = p_local @ M).
+
+Bones without a curve keep the rig's rest pose. Between keys: 'linear' (lerp positions, normalized lerp of
+quaternions on the short arc) or 'step' (hold the previous key, what the older offline tools assumed). Which one the
+game uses is what the golden recordings decide.
+"""
+from __future__ import annotations
+
+import numpy as np
+
+from engine import clip as clipmod
+from engine import rig as rigmod
+
+
+def sample_curve(curve: clipmod.Curve, frame: float, mode: str = 'linear') -> np.ndarray:
+    f, v = curve.frames, curve.values
+    if frame <= f[0]:
+        return v[0]
+    if frame >= f[-1]:
+        return v[-1]
+    i = int(np.searchsorted(f, frame, side='right')) - 1
+    if mode == 'step' or f[i + 1] == f[i]:
+        return v[i]
+    a = (frame - f[i]) / (f[i + 1] - f[i])
+    lo, hi = v[i], v[i + 1]
+    if curve.kind == clipmod.ORIENTATION and np.dot(lo, hi) < 0:
+        hi = -hi
+    out = lo + (hi - lo) * a
+    return out / np.linalg.norm(out) if curve.kind == clipmod.ORIENTATION else out
+
+
+def quat_rows(q: np.ndarray) -> np.ndarray:
+    """3x3 rotation of quaternion (x, y, z, w) for row vectors (v' = v @ R)."""
+    x, y, z, w = q
+    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)],
+                     [2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)],
+                     [2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)]])
+
+
+def locals_at(rig: rigmod.Rig, clip: clipmod.Clip, t: float, mode: str = 'linear',
+              hashes: list[int] | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """(positions (n, 3), quaternions (n, 4)) of every rig bone at time t seconds. `hashes` = the bone hashes the
+    clip tracks are keyed by (FNV32 of the lower-case bone name), default the rig's own."""
+    frame = t / clip.frame_duration
+    pos, rot = rig.pos.copy(), rig.rot.copy()
+    for i, h in enumerate(hashes if hashes is not None else rig.hashes):
+        track = clip.tracks.get(h)
+        if not track:
+            continue
+        if clipmod.POSITION in track:
+            pos[i] = sample_curve(track[clipmod.POSITION], frame, mode)
+        if clipmod.ORIENTATION in track:
+            rot[i] = sample_curve(track[clipmod.ORIENTATION], frame, mode)
+    return pos, rot
+
+
+def model_matrices(rig: rigmod.Rig, pos: np.ndarray, rot: np.ndarray) -> np.ndarray:
+    """(n, 4, 4) model-space matrices: M[i] = L[i] @ M[parent]. Parents come before children in TS3 rigs."""
+    n = len(rig.parents)
+    out = np.zeros((n, 4, 4))
+    for i in range(n):
+        local = np.eye(4)
+        local[:3, :3] = quat_rows(rot[i])
+        local[3, :3] = pos[i]
+        p = rig.parents[i]
+        out[i] = local if p < 0 else local @ out[p]
+    return out

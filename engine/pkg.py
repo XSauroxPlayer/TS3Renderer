@@ -1,0 +1,170 @@
+"""Game resources by key, read from the installed .package files (DBPF 2.0). Nothing from the game is copied into
+the repo. Adapted from TheSimsMedievalGraphics/lib/ts3pkg.py and dbpf1.py (index reader, RefPack decompression).
+
+Lookup order: the base game's DeltaBuild packages override its FullBuild ones, and an expansion's packages come after
+the base game's (the game loads them in that order; a key found earlier wins here, which is right as long as no
+expansion overrides a base-game animation resource: checked with Library.owners when it matters).
+"""
+from __future__ import annotations
+
+import functools
+import glob
+import os
+import struct
+from dataclasses import dataclass
+
+GAME_ROOT = os.environ.get('TS3_ROOT', r'D:\Giochi\Electronic Arts')
+BASE = 'The Sims 3'
+
+CLIP = 0x6B20C4F3
+RIG = 0x8EAF13DE
+
+
+@dataclass(frozen=True)
+class Entry:
+    path: str
+    type: int
+    group: int
+    instance: int
+    offset: int
+    size: int
+    compressed: bool
+
+
+def read_index(path: str) -> list[Entry]:
+    with open(path, 'rb') as f:
+        head = f.read(96)
+        if head[:4] != b'DBPF':
+            return []
+        count = struct.unpack_from('<I', head, 36)[0]
+        size = struct.unpack_from('<I', head, 44)[0]
+        f.seek(struct.unpack_from('<I', head, 64)[0])
+        data = f.read(size)
+    flags = struct.unpack_from('<I', data, 0)[0]
+    p = 4
+    const = {}
+    for bit, name in enumerate(('type', 'group', 'ihi')):
+        if flags & (1 << bit):
+            const[name] = struct.unpack_from('<I', data, p)[0]
+            p += 4
+    out = []
+    for _ in range(count):
+        e = {}
+        for name in ('type', 'group', 'ihi'):
+            if name in const:
+                e[name] = const[name]
+            else:
+                e[name] = struct.unpack_from('<I', data, p)[0]
+                p += 4
+        ilo, offset, file_size, _mem_size = struct.unpack_from('<IIII', data, p)
+        compression = struct.unpack_from('<H', data, p + 16)[0]
+        p += 20
+        out.append(Entry(path, e['type'], e['group'], (e['ihi'] << 32) | ilo, offset, file_size & 0x7FFFFFFF,
+                         compression == 0xFFFF))
+    return out
+
+
+def refpack(data: bytes) -> bytes:
+    """RefPack (QFS) decompression; TS3 streams start with the 0x10FB header, no size prefix."""
+    pos = 0
+    if data[0] & 0x80:   # 4-byte sizes
+        size = int.from_bytes(data[2:6], 'big')
+        pos = 6
+    else:
+        size = int.from_bytes(data[2:5], 'big')
+        pos = 5
+    out = bytearray()
+    n = len(data)
+    while pos < n:
+        c0 = data[pos]
+        if c0 < 0x80:
+            c1 = data[pos + 1]
+            pos += 2
+            plain, copy, off = c0 & 3, ((c0 & 0x1C) >> 2) + 3, ((c0 & 0x60) << 3) + c1 + 1
+        elif c0 < 0xC0:
+            c1, c2 = data[pos + 1], data[pos + 2]
+            pos += 3
+            plain, copy, off = (c1 >> 6) & 3, (c0 & 0x3F) + 4, ((c1 & 0x3F) << 8) + c2 + 1
+        elif c0 < 0xE0:
+            c1, c2, c3 = data[pos + 1], data[pos + 2], data[pos + 3]
+            pos += 4
+            plain, copy, off = c0 & 3, ((c0 & 0x0C) << 6) + c3 + 5, ((c0 & 0x10) << 12) + (c1 << 8) + c2 + 1
+        elif c0 < 0xFC:
+            plain, copy, off = ((c0 & 0x1F) << 2) + 4, 0, 0
+            pos += 1
+        else:
+            plain, copy, off = c0 & 3, 0, 0
+            pos += 1
+        out += data[pos:pos + plain]
+        pos += plain
+        for _ in range(copy):
+            out.append(out[-off])
+        if c0 >= 0xFC:
+            break
+    return bytes(out[:size])
+
+
+def read(entry: Entry) -> bytes:
+    with open(entry.path, 'rb') as f:
+        f.seek(entry.offset)
+        raw = f.read(entry.size)
+    return refpack(raw) if entry.compressed else raw
+
+
+def game_packages(root: str = GAME_ROOT) -> list[str]:
+    """Base game Delta, base game Full, then every other installed product's packages."""
+    base = os.path.join(root, BASE, 'GameData', 'Shared', 'Packages')
+    out = sorted(glob.glob(os.path.join(base, 'DeltaBuild*.package'))) + sorted(
+        glob.glob(os.path.join(base, 'FullBuild*.package')))
+    for product in sorted(glob.glob(os.path.join(root, BASE + ' *'))):
+        packages = os.path.join(product, 'GameData', 'Shared', 'Packages')
+        out += sorted(glob.glob(os.path.join(packages, 'DeltaBuild*.package'))) + sorted(
+            glob.glob(os.path.join(packages, 'FullBuild*.package')))
+    return out
+
+
+class Library:
+    """Resources of type `types` from a list of packages; the first package holding a key wins."""
+
+    def __init__(self, packages: list[str], types: tuple[int, ...] = (CLIP, RIG)):
+        self.by_key: dict[tuple[int, int], Entry] = {}
+        self.all: dict[tuple[int, int], list[Entry]] = {}
+        for path in packages:
+            for e in read_index(path):
+                if e.type in types:
+                    self.all.setdefault((e.type, e.instance), []).append(e)
+                    self.by_key.setdefault((e.type, e.instance), e)
+
+    def get(self, rtype: int, instance: int) -> bytes | None:
+        e = self.by_key.get((rtype, instance))
+        return read(e) if e else None
+
+    def owners(self, rtype: int, instance: int) -> list[str]:
+        return [e.path for e in self.all.get((rtype, instance), [])]
+
+
+@functools.lru_cache(maxsize=1)
+def game() -> Library:
+    return Library(game_packages())
+
+
+def fnv64(name: str) -> int:
+    h = 0xCBF29CE484222325
+    for c in name.lower().encode('ascii'):
+        h = (h * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+        h ^= c
+    return h
+
+
+def fnv32(name: str) -> int:
+    h = 0x811C9DC5
+    for c in name.lower().encode('ascii'):
+        h = (h * 0x01000193) & 0xFFFFFFFF
+        h ^= c
+    return h
+
+
+def clip_instance(name: str) -> int:
+    """Instance of an adult or object clip: FNV64 of the name with the top bit cleared (age variants differ, see
+    SimsModdingKnowledge topics/clip-format.md)."""
+    return fnv64(name) & 0x7FFFFFFFFFFFFFFF
