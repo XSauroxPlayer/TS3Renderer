@@ -181,6 +181,12 @@ insegue nel tempo con `dt`); sguardo = `vec3` (+0x30), `u64` (+0x40), `u32` (+0x
 byte del nodo, già registrati. L'IK legge anche la tabella dei bersagli della posa (+0x44: 6 voci da 0x3020 byte,
 riempite dai nodi clip con i record delle catene IK) e le catene IK del rig (`rig + 0xAC`, voci da 0x4C byte).
 
+**Clip di espressione** (`a_expressions_*`): nessuna regola in più oltre alla maschera. Lo scarto che si vedeva
+(fino a 8e-2 sul viso, un quanto di compressione sul corpo) era un mod che sostituisce le clip
+(`Mods/Overrides/.../simbouquet_OVERRIDE_TSMtoTS3_FacialExpressions.package`): il gioco carica prima i pacchetti
+del giocatore, quindi `engine/pkg.game()` ora fa lo stesso (cartella `Mods`, `Overrides` per prima; `TS3_USER`
+per un'altra cartella utente). Con la clip giusta il nodo torna come le altre (quaternione 3e-7).
+
 **Ossa non definite:** sei slot (`b__L_frontCalfTarget_slot`, `b__Glasses_slot`, `b__L_BackShoulderTarget_slot`,
 `b__L_carry_slot`, `b__R_carry_slot`, `b__R_ThighTarget_slot`) hanno NaN nella posa locale finale.
 

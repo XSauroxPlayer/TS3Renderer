@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 GAME_ROOT = os.environ.get('TS3_ROOT', r'D:\Giochi\Electronic Arts')
 BASE = 'The Sims 3'
+USER_ROOT = os.environ.get('TS3_USER', os.path.join(os.path.expanduser('~'), 'Documents', 'Electronic Arts', BASE))
 
 CLIP = 0x6B20C4F3
 RIG = 0x8EAF13DE
@@ -144,9 +145,18 @@ class Library:
         return [e.path for e in self.all.get((rtype, instance), [])]
 
 
+def mod_packages(user: str = USER_ROOT) -> list[str]:
+    """The player's own packages (Mods folder, overrides first): the game loads them before its own, so a clip
+    a mod overrides is the one the game plays."""
+    mods = os.path.join(user, 'Mods')
+    found = sorted(glob.glob(os.path.join(mods, '**', '*.package'), recursive=True))
+    first = os.path.join(mods, 'Overrides') + os.sep
+    return [p for p in found if p.startswith(first)] + [p for p in found if not p.startswith(first)]
+
+
 @functools.lru_cache(maxsize=1)
 def game() -> Library:
-    return Library(game_packages())
+    return Library(mod_packages() + game_packages())
 
 
 def jazz_packages(root: str = GAME_ROOT) -> list[str]:
