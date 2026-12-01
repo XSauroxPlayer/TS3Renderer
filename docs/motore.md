@@ -10,11 +10,25 @@ pacchetti del gioco (letti dalla cartella di installazione, mai copiati nel repo
   2.847 rig.
 - `engine/rig.py`: rig in chiaro (0x8EAF13DE). Il rig adulto D057FCC534C1BCBB letto dai pacchetti è identico a
   quello in memoria del gioco: stesse 257 ossa, stesso ordine e stessi genitori, stesse lunghezze delle ossa.
-- `engine/clip.py`: clip (0x6B20C4F3), curve decodificate in float. Confrontato con s3py su 52.853 curve (solo
-  come verifica, nessun codice copiato).
-- `engine/pose.py`: clip campionata al tempo t; le ossa senza curva tengono la posa di riposo del rig. Le
-  matrici sono nello spazio del modello, in vettori riga, come le scrive il registratore:
-  `M[i] = L[i] @ M[genitore]`.
+- `engine/clip.py`: clip (0x6B20C4F3), chiavi decodificate in float32 come le decodifica il gioco (formati
+  0x09-0x14; i formati 1-8 non sono letti e finiscono in `Clip.skipped`).
+- `engine/pose.py`: clip campionata al tempo t (`sample`), nodo additivo, matrici delle ossa (`matrices`), tutto
+  in float32 nell'ordine di operazioni del gioco. Le matrici sono nello spazio del modello, in vettori riga, come
+  le scrive il registratore: `M[i] = L[i] @ M[genitore]`.
+- `engine/mixer.py`, `engine/blend.py`, `engine/ik.py`, `engine/lookat.py`: gli altri nodi dell'albero di pose
+  (`docs/albero-pose.md`).
+
+## Albero intero identico al bit (2026-12-01, formato 4)
+
+`python tools/compare.py <rec>` esegue col motore ogni albero di pose registrato, dalle foglie alla radice: ogni
+nodo riceve l'uscita del motore per i suoi figli, non quella registrata. Dal gioco prende solo gli ingressi: chiave
+e tempo delle clip, pesi dei nodi, buffer additivo, tabella dei bersagli IK, stato e bersagli dello sguardo, e la
+posa dei nodi che non si calcolano dai figli (fotogramma in cache B3F291F8, nodo di azzeramento 33E02B1D).
+
+Sulla registrazione `20261201-154748_clips.ts3rec` (Pablo, 12 clip): 1.709 alberi, 1.454 aggiornamenti, differenza
+**0** su ogni osso della posa alla radice e su tutte le matrici consegnate al disegno; 0 anche su ogni nodo
+intermedio (2.710 clip, 2.092 miscelatori, 193 miscele di due clip, 2.092 additivi, IK e sguardo, 1.311 miscele di
+fotogrammi). Le sezioni qui sotto raccontano come ci si è arrivati; i loro numeri sono superati.
 
 ## Verifica contro il gioco: scena d'oro "clip pura" (2026-12-01)
 
@@ -22,8 +36,8 @@ La sonda espone `ts3r_clips <secondi> <clip> [+clip ...]`. Il Sim attivo esegue 
 `Sim.PlaySoloAnimation`: senza `+` passa da "solo_generic_noblend", con `+` da "solo_generic". Il registratore
 gira intanto e i segni `clip begin/end` delimitano ogni clip.
 
-Registrazione `20261201-143604_clips.ts3rec`, Pablo, velocità 2. Confronto con
-`python tools/compare.py <rec> Pablo <clip>`: ogni posa registrata viene abbinata al tempo di clip che meglio
+Registrazione `20261201-143604_clips.ts3rec`, Pablo, velocità 2. Confronto con lo
+strumento di allora (`tools/compare.py <rec> Pablo <clip>`, poi sostituito): ogni posa registrata veniva abbinata al tempo di clip che meglio
 spiega le ossa del corpo.
 
 | clip | corpo: posizione media / p95 | corpo: rotazione media / p95 | dita: rotazione media |
