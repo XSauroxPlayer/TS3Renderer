@@ -276,3 +276,31 @@ tutte le componenti (posizione, quaternione, scala): differenza 0 su 2.710 valut
 
 Non letti: i decodificatori dei formati 1-8 (`engine/clip.py` elenca quelle curve in `Clip.skipped`; nessuna nella
 registrazione di riferimento) e le curve di morph (tipo 7).
+
+## Tracce: chi scrive i nodi dei clip (identico al bit)
+
+Il componente di animazione di un oggetto tiene una traccia per priorità (10000 corpo, 15000, 17500 viso…); ogni
+traccia è una sequenza di controller (`engine/sequence.py`). È la sequenza a decidere quale clip c'è nell'albero, a
+che tempo e con che peso: dati le richieste (`Play`, `Stop`) e i passi, il modello riscrive i sottoalberi del gioco.
+
+- **Richiesta** (0x93EBB0): priorità, controller, modo (0 in coda, 1 come prossimo: svuota la coda, 2 subito),
+  sfumatura in entrata e in uscita (−1 = non data), byte «tiene l'ultima posa». Una traccia vuota parte subito in
+  ogni modo.
+- **Partenza** (FUN_00566f30): secca se la sfumatura in entrata è ≤ 0, oppure se la traccia è vuota e non ha il
+  flag 0x10; la traccia principale di un Sim (10000) non lo ha, le altre sì e quindi entrano sfumando dal nulla.
+  Altrimenti transizione da ciò che c'era; se una transizione è già in corso, è lei la sorgente (blend annidati).
+- **Passo** (FUN_00567e60): la sfumatura è il minimo tra l'uscita del clip corrente e l'entrata del prossimo (solo
+  quelle date), tagliata a quanto resta del giro corrente; quando il resto ≤ sfumatura parte la transizione. Senza
+  un prossimo, solo le tracce con flag 0x10 sfumano verso il nulla. Un clip in ciclo con qualcosa in coda finisce
+  il giro in corso. Una posa tenuta (nodo `Leaving`) viene sostituita senza sfumatura.
+- **Transizione**: peso += dt / durata, tra 0 e 1; scrive la sorgente solo se 1 − peso > 0 e la destinazione solo
+  se peso > 0: con tutte e due un nodo Blend, con una sola quel nodo con il suo peso.
+- **Clip** (FUN_00569250): tempo locale += dt, e a fine giro −= durata se deve ripetere. Il campo `step` del nodo
+  sono i secondi passati dall'ultima scrittura dell'albero; per i clip che spostano l'oggetto (byte +0x5FB del
+  controller) è il passo stesso a scrivere l'albero, e nel nodo registrato resta 0.
+- Le tracce ferme (niente in coda, niente in corso) vengono tolte all'inizio del passo (FUN_00584160).
+
+Verifica: `python tools/sequence.py <file.ts3rec> <id oggetto>` rifà richieste e passi registrati (formato 7) e
+confronta con l'albero del gioco nodi, chiave, tempo, `step`, specchio, maschera e pesi. Sulla registrazione «sit»:
+464 fotogrammi su 464 uguali dal primo clip della sedia in poi. Prima il Sim cammina: quei controller (percorso,
+Reset) non sono clip e non si replicano, si registrano.

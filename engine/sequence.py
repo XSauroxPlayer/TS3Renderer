@@ -1,0 +1,304 @@
+"""The animation tracks of an object (TS3W.exe 1.67): what plays, when it starts and with which weight.
+
+An object's animation component keeps one track per priority; a track is a sequence (SequenceController,
+FUN_00567e60) of controllers that play one after the other, cross-fading through a transition
+(TransitionController, 0x56C340) and holding the last pose of a clip that asked for it (HoldPoseController).
+Everything is float32 in the game's operation order, so times and weights come out bit-equal.
+
+Requests reach a track through `play` (the component's 0x93EBB0) in three modes: after what is queued, as the next
+one, now. `update` is one animation step (FUN_0093ee60); `node` is what the track writes in the pose tree."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from .f32 import F
+
+UNSET = F(-1.0)                         # DAT_00fc2a58: a blend time nobody gave
+FOREVER = F(3.4028234663852886e38)      # DAT_01150594
+ZERO, ONE = F(0.0), F(1.0)
+QUEUE, NEXT, NOW = 0, 1, 2              # play modes
+WAITS, HOLD, FADES = 4, 8, 0x10         # item flags: waits for its sync master, holds its last pose, fades with nothing
+
+
+@dataclass
+class Out:
+    """A node of the pose tree: kind 'clip' (key, time, the seconds played since the tree was last written, mirrored,
+    mask), 'blend', 'leaving' or what a foreign controller calls itself."""
+    kind: str
+    weight: F = ONE
+    children: list[Out] = field(default_factory=list)
+    key: tuple[int, int, int] | None = None
+    time: F = ZERO
+    step: F = ZERO
+    mirrored: bool = False
+    mask: object = None
+
+
+class Clip:
+    """ClipController (FUN_00569250): a clip played `loops` times, 0 for ever. `moves` is the clip's own flag (bit 1
+    of the flags in its resource): it carries its object along."""
+
+    def __init__(self, key, duration: float, loops: int = 1, mirrored: bool = False, mask=None,
+                 backwards: bool = False, moves: bool = False):
+        self.key, self.duration, self.loops = key, F(duration), loops
+        self.mirrored, self.mask, self.backwards, self.moves = mirrored, mask, backwards, moves
+        self.local = self.elapsed = self.unwritten = ZERO
+        self.done = 0
+
+    def update(self, dt: F) -> None:
+        if dt > ZERO:
+            self.elapsed = self.elapsed + dt
+            self.local = self.local + dt
+            if self.duration < self.local and self.loops != 1 and (self.loops == 0 or self.done < self.loops):
+                self.done += 1
+                self.local = self.local - self.duration
+        self.unwritten = self.unwritten + dt
+
+    def total(self) -> F:
+        return F(self.loops) * self.duration if self.loops else FOREVER
+
+    def remaining(self) -> F:
+        total = self.total()
+        return total if total == FOREVER else total - self.elapsed
+
+    def left(self) -> F:
+        """What is left of this turn of the clip."""
+        return self.duration - self.local
+
+    def end_after_this_turn(self) -> None:
+        self.loops = self.done + 1
+
+    def node(self) -> Out:
+        """0x569A30. Writing the node takes the seconds played since the last one."""
+        step, self.unwritten = self.unwritten, ZERO
+        return Out('clip', key=self.key, time=self.duration - self.local if self.backwards else self.local,
+                   step=step, mirrored=self.mirrored, mask=self.mask)
+
+
+class Hold:
+    """HoldPoseController: the pose its controller was left in."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    def update(self, dt: F) -> None:
+        pass
+
+    def remaining(self) -> F:
+        return FOREVER
+
+    left = remaining
+
+    def node(self) -> Out | None:
+        inner = self.inner.node()
+        return Out('leaving', children=[inner]) if inner else None
+
+
+class Transition:
+    """TransitionController: from one controller to another in `duration` seconds. Not running while weight < 0."""
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self) -> None:
+        self.source = self.target = None
+        self.duration = self.weight = UNSET
+
+    def start(self, source, target, duration: F) -> None:
+        self.source, self.target, self.duration, self.weight = source, target, F(duration), ZERO
+
+    def running(self) -> bool:
+        return self.weight >= ZERO
+
+    def finished(self) -> bool:
+        return self.weight >= ONE
+
+    def update(self, dt: F) -> None:
+        for c in (self.source, self.target):
+            if c is not None:
+                c.update(dt)
+        if self.duration > ZERO:
+            self.weight = min(max(self.weight + dt / self.duration, ZERO), ONE)
+        else:
+            self.weight = ONE
+
+    def remaining(self) -> F:
+        return FOREVER
+
+    left = remaining
+
+    def node(self) -> Out | None:
+        rest = ONE - self.weight
+        a = self.source.node() if self.source is not None and rest > ZERO else None
+        b = self.target.node() if self.target is not None and self.weight > ZERO else None
+        if a:
+            a.weight = rest
+        if b:
+            b.weight = self.weight
+        return Out('blend', children=[a, b]) if a and b else a or b
+
+
+@dataclass
+class Item:
+    controller: object = None
+    sync: int = 0
+    flags: int = 0
+    blend_in: F = ZERO
+    blend_out: F = ZERO
+
+
+class Sequence:
+    """One track. `fades` is the game's default flag 0x10, which the main track (10000) of a Sim lacks."""
+
+    def __init__(self, fades: bool = True):
+        self.default = FADES if fades else 0
+        self.transition = Transition()
+        self.queue: list[Item] = []
+        self.previous, self.current = Item(), Item()
+
+    # ---- requests ----
+    def play(self, mode: int, controller, blend_in: float, blend_out: float, hold: bool = False, sync: int = 0,
+             wait: bool = False) -> None:
+        item = Item(controller, sync, self.default | (HOLD if hold else 0), F(blend_in), F(blend_out))
+        if wait and sync and mode != NOW:
+            raise NotImplementedError('a controller that waits for its sync master')
+        if mode == NEXT:
+            self.queue.clear()
+        idle = self.previous.controller is None and self.current.controller is None and not self.queue
+        if mode == NOW or idle:
+            self._start(item)
+            self.queue.clear()
+            controller.update(ZERO)
+        elif mode == NEXT:
+            self.queue.insert(0, item)
+        else:
+            self.queue.append(item)
+
+    def stop(self) -> None:
+        self.transition.reset()
+        self.queue.clear()
+        self.previous, self.current = Item(), Item()
+
+    def _start(self, item: Item) -> None:
+        """FUN_00566f30."""
+        idle = self.previous.controller is None and self.current.controller is None
+        if item.blend_in <= ZERO or (idle and not item.flags & FADES):
+            self.transition.reset()
+            self.previous, self.current = Item(), item
+            return
+        if self.transition.running():   # the running transition is what the new one leaves from
+            source, self.transition = self.transition, Transition()
+        else:
+            source = self.previous.controller if self.previous.controller is not None else self.current.controller
+        self.current = item
+        self.previous = Item(source, 0, 0, ZERO, UNSET)
+        self.transition.start(source, item.controller, item.blend_in)
+
+    def _pop(self) -> bool:
+        """FUN_005673c0: the head of the queue becomes the current item; a held pose ends there."""
+        self.current = Item()
+        if not self.queue or self.queue[0].flags & WAITS:
+            return False
+        self.current = self.queue.pop(0)
+        if isinstance(self.previous.controller, Hold):
+            self.previous = Item()
+        return True
+
+    # ---- one step ----
+    def update(self, dt: float) -> None:
+        dt = F(dt)
+        t, prev, cur = self.transition, self.previous, self.current
+        if not t.running():
+            if prev.controller is not None and prev.controller.remaining() <= ZERO and not prev.flags & HOLD:
+                self.previous = prev = Item()
+            if cur.controller is not None and cur.controller.remaining() <= ZERO:
+                if cur.flags & HOLD:
+                    self.previous = prev = Item(Hold(cur.controller), cur.sync, cur.flags, cur.blend_in,
+                                                cur.blend_out)
+                self.current = cur = Item()
+            ready = bool(self.queue) and not self.queue[0].flags & WAITS
+            if cur.controller is None:
+                if ready:
+                    held = False
+                    if prev.controller is not None:
+                        if not prev.flags & HOLD:
+                            self.previous = Item()
+                        else:
+                            held = isinstance(prev.controller, Hold)
+                    self._pop()
+                    blend = ZERO if held or self.current.blend_in == UNSET else self.current.blend_in
+                    t.reset()
+                    if blend > ZERO:
+                        t.start(self.previous.controller, self.current.controller, blend)
+            else:
+                remaining, left = cur.controller.remaining(), cur.controller.left()
+                if ready:
+                    if remaining == FOREVER and isinstance(cur.controller, Clip):
+                        cur.controller.end_after_this_turn()
+                    times = [x for x in (cur.blend_out, self.queue[0].blend_in) if x != UNSET]
+                else:
+                    times = [cur.blend_out] if cur.flags & FADES and cur.blend_out != UNSET else []
+                blend = min(times) if times else ZERO
+                if left <= blend:
+                    blend = left
+                    if ready:
+                        self.previous = cur
+                        self._pop()
+                        t.start(self.previous.controller, self.current.controller, blend)
+                    elif remaining != FOREVER:
+                        if left > ZERO:
+                            self.previous, self.current = cur, Item()
+                            t.start(cur.controller, None, blend)
+                        else:
+                            self.previous, self.current = Item(), Item()
+        if not t.running():
+            if self.current.controller is not None:
+                self.current.controller.update(dt)
+        else:
+            t.update(dt)
+            if t.finished():
+                t.reset()
+                self.previous = Item()
+
+    def moves(self) -> bool:
+        return any(getattr(i.controller, 'moves', False) is True for i in (self.previous, self.current))
+
+    def idle(self) -> bool:
+        return not self.queue and self.previous.controller is None and self.current.controller is None \
+            and not self.transition.running()
+
+    def node(self) -> Out | None:
+        for c in (self.transition if self.transition.running() else None, self.current.controller,
+                  self.previous.controller):
+            if c is not None:
+                return c.node()
+        return None
+
+
+class Tracks:
+    """The tracks of one object, by priority (TrackManager, FUN_00584160)."""
+
+    def __init__(self, sim: bool = True):
+        self.sim = sim
+        self.tracks: dict[int, Sequence] = {}
+
+    def play(self, priority: int, mode: int, controller, blend_in: float, blend_out: float, **how) -> None:
+        if priority not in self.tracks:
+            self.tracks[priority] = Sequence(fades=not (self.sim and priority == 10000))
+        self.tracks[priority].play(mode, controller, blend_in, blend_out, **how)
+
+    def stop(self, priority: int | None = None) -> None:
+        for p, track in self.tracks.items():
+            if priority in (None, p):
+                track.stop()
+
+    def update(self, dt: float) -> None:
+        for p in [p for p, track in self.tracks.items() if track.idle()]:
+            del self.tracks[p]
+        for track in self.tracks.values():
+            track.update(dt)
+        if any(track.moves() for track in self.tracks.values()):
+            self.nodes()        # the step itself writes the tree, to move the object by what the clips say
+
+    def nodes(self) -> dict[int, Out]:
+        return {p: n for p, track in self.tracks.items() if (n := track.node())}
