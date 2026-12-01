@@ -181,3 +181,14 @@ def test_float32_matrices_agree_with_the_float64_ones():
     assert exact.dtype == np.float32
     loose = pose.model_matrices(rig, local[:, 0:3].astype(float), local[:, 4:8].astype(float), local[:, 8:11])
     assert np.abs(exact - loose).max() < 1e-5
+
+
+def test_mirror_exchanges_the_sides_and_reflects_positions_and_rotations():
+    rot = np.array([[0.1, 0.2, 0.3, 0.9], [1.0, 2, 3, 4], [5.0, 6, 7, 8]])
+    rig = rigmod.Rig(['root', 'R', 'L'], [-1, 0, 0], [1, 2, 3], np.array([[1.0, 2, 3], [4, 5, 6], [7, 8, 9]]), rot,
+                     np.ones((3, 3)), [], [0x23, 0x3A, 0x22], [0, 2, 1])
+    local = pose.mirror(rig, pose.rest(rig))
+    np.testing.assert_array_equal(local[:, 0:3], [[-1, 2, 3], [4, 5, 6], [7, 8, 9]])    # sides keep their positions
+    np.testing.assert_array_equal(local[:, 4:8], np.array([[-0.1, 0.2, 0.3, -0.9], [-5, 6, 7, -8], [-1, 2, 3, -4]],
+                                                          np.float32))
+    np.testing.assert_array_equal(pose.mirror(rig, local.copy())[:, 4:8], pose.rest(rig)[:, 4:8])

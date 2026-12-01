@@ -70,9 +70,42 @@ def rest(rig: rigmod.Rig) -> np.ndarray:
 AT = {clipmod.POSITION: 0, clipmod.ORIENTATION: 4, clipmod.SCALE: 8}
 
 
-def sample(rig: rigmod.Rig, clip: clipmod.Clip, t, hashes: list[int] | None = None) -> np.ndarray:
+SWAP_POSITION, SWAP_ROTATION, SWAP_SCALE, FLIP_POSITION, FLIP_ROTATION = 4, 8, 0x10, 1, 2    # rig bone flags
+FLIP = np.array([-1, 1, 1, -1], np.float32)             # DAT_011cebb0
+FLIP_OTHER = np.array([1, 1, -1, 1], np.float32)        # DAT_011ceba0
+ROOT_BIND = 'b__ROOT_bind__'
+
+
+def mirror(rig: rigmod.Rig, local: np.ndarray, other_axes: bool = False) -> np.ndarray:
+    """FUN_00584470: the pose seen in a mirror, in place. Bone by bone in rig order, as its flags say: position,
+    rotation and scale are exchanged with the bone on the other side, then the position and the rotation are
+    reflected. other_axes is the game's case for rigs whose flags (FUN_005eccd0 & 0xcf00) are neither 0 nor 0x100,
+    never met in a recording."""
+    bind = rig.index(ROOT_BIND) if ROOT_BIND in rig.names else -1
+    for i, (m, flag) in enumerate(zip(rig.mirrors, rig.flags)):
+        if m < 0:
+            continue
+        for bit, at in ((SWAP_POSITION, 0), (SWAP_ROTATION, 4), (SWAP_SCALE, 8)):
+            if flag & bit:
+                local[[i, m], at:at + 4] = local[[m, i], at:at + 4]
+        if flag & FLIP_POSITION:
+            local[i, 0:4] *= FLIP_OTHER if other_axes and i not in (0, bind) else FLIP
+        if flag & FLIP_ROTATION:
+            x, y, z, w = local[i, 4:8]
+            if other_axes and i == bind:
+                local[i, 4:8] = (-z, -w, -x, -y)
+            elif other_axes and i != 0:
+                local[i, 4:8] = (x, y, -z, -w)
+            else:
+                local[i, 4:8] = (-x, y, z, -w)
+    return local
+
+
+def sample(rig: rigmod.Rig, clip: clipmod.Clip, t, hashes: list[int] | None = None,
+           mirrored: bool = False) -> np.ndarray:
     """The local pose (n, 12) the clip node gives at time t seconds. `hashes` = the bone hashes the clip tracks are
-    keyed by (FNV32 of the lower-case bone name), default the rig's own."""
+    keyed by (FNV32 of the lower-case bone name), default the rig's own. mirrored = the node plays the clip in a
+    mirror (its byte +0x3C8)."""
     frame, alpha = frame_and_alpha(t, clip.frame_duration)
     local = rest(rig)
     for i, h in enumerate(hashes if hashes is not None else rig.hashes):
@@ -81,7 +114,7 @@ def sample(rig: rigmod.Rig, clip: clipmod.Clip, t, hashes: list[int] | None = No
         for kind, curve in clip.tracks.get(h, {}).items():
             if kind in AT:
                 local[i, AT[kind]:AT[kind] + 4] = sample_curve(curve, frame, alpha)
-    return local
+    return mirror(rig, local) if mirrored else local
 
 
 def locals_at(rig: rigmod.Rig, clip: clipmod.Clip, t, hashes: list[int] | None = None) -> tuple[np.ndarray, np.ndarray]:

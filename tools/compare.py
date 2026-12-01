@@ -32,6 +32,7 @@ import ts3rec  # noqa: E402
 from frameblend import trees_of  # noqa: E402
 
 VT_ADDITIVE, VT_FRAME_BLEND = 0xFC2174, 0xFC21F8
+VT_SWAY = 0xFC2678
 VT_BLEND, VT_OUTGOING = blendtool.VT_BLEND, blendtool.VT_OUTGOING
 VT_IK_SINGLE, VT_IK_LIMBS = iktool.VT_IK_SINGLE, iktool.VT_IK_LIMBS
 VT_LOOKAT, VT_MIXER = lookattool.VT_LOOKAT, mixertool.VT_MIXER
@@ -81,7 +82,7 @@ class Engine:
         if vt == trees.VT_CLIP:
             clip = self.clip(node)
             if clip is not None and not clip.skipped:
-                return 'clip', pose.sample(rig, clip, trees.clip_time(node))
+                return 'clip', pose.sample(rig, clip, trees.clip_time(node), mirrored=bool(node.raw[trees.CLIP_FLAGS]))
         elif vt == VT_MIXER and kids:
             bones = len(node.local)
             return 'mixer', mixer.evaluate(rig, [(local, mixertool.layer_weight(nodes[k]), self.masks.of(nodes, k, bones))
@@ -91,7 +92,7 @@ class Engine:
             out, _ = blend.evaluate(rig, kids[0], kids[1], blendtool.child_weight(nodes[below[1]]),
                                     self.masks.of(nodes, i, len(node.local)), node.local)
             return 'blend of two', out
-        elif vt in (VT_BLEND, VT_OUTGOING) and len(kids) == 1:
+        elif vt in (VT_BLEND, VT_OUTGOING, VT_SWAY) and len(kids) == 1:
             return 'pass-through', kids[0]
         elif vt == VT_ADDITIVE and len(kids) == 1 and node.additive in self.buffers:
             return 'additive', pose.add_deltas(kids[0], self.buffers[node.additive].local)

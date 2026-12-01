@@ -26,7 +26,7 @@ import ts3rec  # noqa: E402
 
 def differences(rig: rigmod.Rig, clip: clipmod.Clip, node: ts3rec.Node):
     """(tracked bone indices, position difference per bone, quaternion difference per bone) of one clip node."""
-    local = pose.sample(rig, clip, trees.clip_time(node))
+    local = pose.sample(rig, clip, trees.clip_time(node), mirrored=bool(node.raw[trees.CLIP_FLAGS]))
     tracked = [i for i, h in enumerate(rig.hashes) if h in clip.tracks]
     d = np.abs(np.nan_to_num(local.astype(float) - node.local.astype(float)))
     return tracked, d[:, 0:3].max(axis=1), d[:, 4:8].max(axis=1)

@@ -23,6 +23,7 @@ import trees  # noqa: E402
 import ts3rec  # noqa: E402
 
 VT_BLEND, VT_RESET, VT_OUTGOING = 0xFC21CC, 0xFC21A0, 0xFC2604
+VT_SWAY = 0xFC2678
 CHILD_WEIGHT = 0x20
 COLUMNS = [0, 1, 2, 4, 5, 6, 7, 8, 9, 10]      # the fourth float of position and scale is not data
 
@@ -62,7 +63,7 @@ class Masks:
             if not instance:
                 return None
             if rtype != pkg.TRACK_MASK or node.raw[trees.CLIP_FLAGS]:
-                raise SystemExit(f'update {node.update}: clip mask of type {rtype:08X} or remapped, not handled')
+                raise SystemExit(f'update {node.update}: clip mask of type {rtype:08X} or mirrored, not handled')
             return blend.clip_mask(self.resource(instance), bones)
         if node.vtable == VT_RESET:
             return np.zeros(bones, np.float32)
@@ -71,7 +72,7 @@ class Masks:
             a, b = kids
             return blend.merge_masks(self.of(nodes, a, bones), child_weight(nodes[a]),
                                      self.of(nodes, b, bones), child_weight(nodes[b]), bones)
-        if node.vtable in (VT_BLEND, VT_OUTGOING) and len(kids) == 1:
+        if node.vtable in (VT_BLEND, VT_OUTGOING, VT_SWAY) and len(kids) == 1:
             return self.of(nodes, kids[0], bones)
         raise SystemExit(f'update {node.update}: mask of node {node.vtable:X} under a blend, not handled')
 
