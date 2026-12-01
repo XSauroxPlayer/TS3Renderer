@@ -84,7 +84,7 @@ Dal basso verso l'alto, confrontando l'uscita di ogni nodo con quella del figlio
 | Clip | le ossa con una curva; nella registrazione di riferimento le altre hanno la posa di riposo del rig | riprodotto, identico al bit (vedi sotto) |
 | 06B264EA | niente (uscita identica al figlio) | riprodotto |
 | D3DFC020 | miscela i due figli con il peso del secondo, solo sulle ossa che la maschera lascia passare | riprodotto, identico al bit (vedi sotto) |
-| Miscelatore 93DFFDC3 | le ossa senza curva tornano alla posa di riposo del rig (84 slot); il resto cambia di 1e-7 | riprodotto |
+| Miscelatore 93DFFDC3 | somma i figli a strati per peso residuo, poi divide e normalizza; le ossa senza peso (gli slot) prendono la posa di riposo del rig | riprodotto, identico al bit (`engine/mixer.py`, `python tools/mixer.py <rec>`: 0 su 2.092 valutazioni) |
 | F40282A6 | somma il buffer additivo del contesto (+0x4C): posizione, quaternione, scala | riprodotto, identico al bit |
 | IK FC3448 | solo `b__ROOT_bind__` (catena di un osso) | riprodotto, identico al bit |
 | 87EB0331 | quaternioni di collo, testa e occhi (sguardo) | riprodotto, identico al bit |
@@ -94,6 +94,12 @@ Dal basso verso l'alto, confrontando l'uscita di ogni nodo con quella del figlio
 
 **Ordine delle operazioni in float32** (letto dal disassemblato, è ciò che dà l'uguaglianza al bit):
 
+- miscelatore (`FUN_00554ca0`, `engine/mixer.py`): peso residuo 1 per osso; per ogni figlio, in ordine di lista,
+  e per ogni osso con il bit 0x20 del rig: `w = peso del figlio (+0x1C) * residuo`, per la maschera del figlio se
+  c'è; se `w > 0`: `residuo -= w`, posizione e scala `figlio * w + somma`, quaternione `w * figlio + somma`
+  oppure `somma - w * figlio` se il prodotto scalare `(xx' + zz') + (yy' + ww')` è negativo. Il primo figlio
+  senza maschera è l'ultimo letto. Alla fine (`FUN_0057d150`): se il peso sommato supera 0,005, tutto per
+  `1 / peso` e quaternione normalizzato con due passi di Newton; altrimenti posa di riposo;
 - additivo (`FUN_0054d090`): `n = (x² + z²) + (y² + w²)`, `r = rsqrt(n)`, `q * ((1 - r*r*n) * (0.5*r) + r)`, un
   solo passo di Newton, saltato se `n` non è positivo;
 - miscela dei fotogrammi (`FUN_0054daf0`, `engine/blend.py: frame_blend`): tutte le ossa, senza maschera, peso
