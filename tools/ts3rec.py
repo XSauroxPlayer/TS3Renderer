@@ -11,10 +11,17 @@ from dataclasses import dataclass, field
 import numpy as np
 
 MAGIC = b'TS3REC\0\0'
-TAG_POSE, TAG_RIG, TAG_OBJ, TAG_MARK = (int.from_bytes(t, 'little') for t in (b'POSE', b'RIG ', b'OBJ ', b'MARK'))
+TAG_POSE, TAG_RIG, TAG_OBJ, TAG_MARK, TAG_TREE, TAG_NODE = (
+    int.from_bytes(t, 'little') for t in (b'POSE', b'RIG ', b'OBJ ', b'MARK', b'TREE', b'NODE'))
 FILE_HEADER = struct.Struct('<8sIIQ')
 # qpc, seq, thread, simFrame, interp, obj, objId[2], comp, compId[2], world[16], renderState, rig, nBones
 POSE_HEADER = struct.Struct('<QIIIfIIIIII16fIII')
+POSE_UPDATE = struct.Struct('<I')            # version 3: traced update index after the header
+# qpc, thread, simFrame, interp, obj, update, curBytes, prevBytes
+TREE_HEADER = struct.Struct('<QIIfIIII')
+# qpc, thread, obj, update, enter, depth, node, vtable, ctx, pose, local, nBones
+NODE_HEADER = struct.Struct('<QIIIIIIIIIII')
+CTX_BYTES, NODE_BYTES, POSE_HEAD_BYTES, POSE_TAIL_BYTES = 0x60, 0x400, 0x60, 0x20
 RIG_HEAD_BYTES, BONE_ENTRY = 0x40, 0x70
 RIG_KEY, BONE_PARENT, BONE_HASH = 0x08, 0x58, 0x5C
 OBJ_HEAD_BYTES, COMP_HEAD_BYTES = 0x100, 0x300
@@ -36,6 +43,40 @@ class Pose:
     render_state: int
     rig: int
     matrices: np.ndarray    # (nBones, 4, 4) float32, model space
+    update: int | None = None   # traced update that built this pose (version 3, traced objects only)
+
+
+@dataclass
+class Tree:
+    """The serialized pose trees one traced object update received (docs/albero-pose.md)."""
+    qpc: int
+    thread: int
+    sim_frame: int
+    interp: float
+    obj: int
+    update: int
+    cur: bytes              # record of the newer simulation frame: int32 size, then the body; empty when not read
+    prev: bytes
+
+
+@dataclass
+class Node:
+    """One pose node evaluation inside a traced update, written when it returned."""
+    qpc: int
+    thread: int
+    obj: int
+    update: int
+    enter: int              # order of entry in the update
+    depth: int
+    node: int
+    vtable: int
+    ctx_ptr: int
+    pose_ptr: int
+    ctx: bytes              # evaluation context (0x60 bytes)
+    raw: bytes              # node memory before the evaluation (0x400 bytes)
+    pose_head: bytes        # RigPose +0..0x60 after the evaluation
+    pose_tail: bytes        # RigPose +0x19B10..+0x19B30 after the evaluation
+    local: np.ndarray       # (nBones, 12) float32 after the evaluation: position, quaternion xyzw, scale
 
 
 @dataclass
@@ -76,13 +117,16 @@ class Recording:
     rigs: dict[int, Rig] = field(default_factory=dict)
     objs: dict[int, Obj] = field(default_factory=dict)
     marks: list[tuple[int, str]] = field(default_factory=list)
+    trees: list[Tree] = field(default_factory=list)
+    nodes: list[Node] = field(default_factory=list)
 
 
 def read(path: str) -> Recording:
     data = open(path, 'rb').read()
     magic, version, stamp, freq = FILE_HEADER.unpack_from(data, 0)
-    if magic != MAGIC or version not in (1, 2):
-        raise ValueError(f'{path}: not a version 1-2 .ts3rec file')
+    if magic != MAGIC or version not in (1, 2, 3):
+        raise ValueError(f'{path}: not a version 1-3 .ts3rec file')
+    pose_data = POSE_HEADER.size + (POSE_UPDATE.size if version >= 3 else 0)
     rec = Recording(stamp, freq)
     pos = FILE_HEADER.size
     while pos + 8 <= len(data):
@@ -94,11 +138,26 @@ def read(path: str) -> Recording:
         if tag == TAG_POSE:
             h = POSE_HEADER.unpack_from(body, 0)
             n = h[-1]
-            mats = np.frombuffer(body, '<f4', n * 16, POSE_HEADER.size).reshape(n, 4, 4)
+            mats = np.frombuffer(body, '<f4', n * 16, pose_data).reshape(n, 4, 4)
+            update = POSE_UPDATE.unpack_from(body, POSE_HEADER.size)[0] if version >= 3 else NO_FRAME
             rec.poses.append(Pose(
                 qpc=h[0], seq=h[1], thread=h[2], sim_frame=None if h[3] == NO_FRAME else h[3], interp=h[4],
                 obj=h[5], obj_id=h[6] | h[7] << 32, comp=h[8], comp_id=h[9] | h[10] << 32,
-                world=np.array(h[11:27], np.float32).reshape(4, 4), render_state=h[27], rig=h[28], matrices=mats))
+                world=np.array(h[11:27], np.float32).reshape(4, 4), render_state=h[27], rig=h[28], matrices=mats,
+                update=None if update == NO_FRAME else update))
+        elif tag == TAG_TREE:
+            h = TREE_HEADER.unpack_from(body, 0)
+            at = TREE_HEADER.size
+            rec.trees.append(Tree(*h[:6], cur=body[at:at + h[6]], prev=body[at + h[6]:at + h[6] + h[7]]))
+        elif tag == TAG_NODE:
+            h = NODE_HEADER.unpack_from(body, 0)
+            at = NODE_HEADER.size
+            ctx, at = body[at:at + CTX_BYTES], at + CTX_BYTES
+            raw, at = body[at:at + NODE_BYTES], at + NODE_BYTES
+            head, at = body[at:at + POSE_HEAD_BYTES], at + POSE_HEAD_BYTES
+            tail, at = body[at:at + POSE_TAIL_BYTES], at + POSE_TAIL_BYTES
+            rec.nodes.append(Node(*h[:10], ctx=ctx, raw=raw, pose_head=head, pose_tail=tail,
+                                  local=np.frombuffer(body, '<f4', h[11] * 12, at).reshape(h[11], 12)))
         elif tag == TAG_RIG:
             rig, n = struct.unpack_from('<II', body, 0)
             head = body[8:8 + RIG_HEAD_BYTES]
@@ -198,7 +257,8 @@ def id_offsets(rec: Recording, tied: dict[int, ManifestObj]) -> list[str]:
 
 def main(argv: list[str]) -> int:
     rec = read(argv[1])
-    print(f'stamp 0x{rec.exe_stamp:08X}, {len(rec.poses)} poses, {len(rec.rigs)} rigs, {len(rec.objs)} objects')
+    print(f'stamp 0x{rec.exe_stamp:08X}, {len(rec.poses)} poses, {len(rec.rigs)} rigs, {len(rec.objs)} objects, '
+          f'{len(rec.trees)} trees, {len(rec.nodes)} nodes')
     for q, text in rec.marks:
         if not text.startswith('obj '):
             print(f'  mark {(q - rec.marks[0][0]) / rec.qpc_frequency:8.3f} s  {text}')

@@ -1,9 +1,11 @@
 """A clip sampled at a time on a rig: local transforms, then model-space bone matrices in the game's layout
 (row vectors, translation in row 3, as the recorder dumps them: p_model = p_local @ M).
 
-Bones without a curve keep the rig's rest pose. Between keys: 'linear' (lerp positions, normalized lerp of
-quaternions on the short arc) or 'step' (hold the previous key, what the older offline tools assumed). Which one the
-game uses is what the golden recordings decide.
+Bones without a curve keep the rig's rest pose. Between keys, mode 'hold' is the game's rule, checked against the
+clip node's output at the game's own clip times (tools/clipnodes.py): a frame without a key repeats the key before
+it, only the last frame before a key blends (lerp positions, normalized lerp of quaternions on the short arc), and
+every sampled quaternion is normalised. 'linear' (blend across the whole gap) and 'step' are older guesses, kept for
+comparison.
 """
 from __future__ import annotations
 
@@ -13,7 +15,14 @@ from engine import clip as clipmod
 from engine import rig as rigmod
 
 
-def sample_curve(curve: clipmod.Curve, frame: float, mode: str = 'linear') -> np.ndarray:
+def sample_curve(curve: clipmod.Curve, frame: float, mode: str = 'hold') -> np.ndarray:
+    out = _sample(curve, frame, mode)
+    if curve.kind == clipmod.ORIENTATION and mode == 'hold':
+        return out / np.linalg.norm(out)    # the game normalises every sampled quaternion, keys included
+    return out
+
+
+def _sample(curve: clipmod.Curve, frame: float, mode: str) -> np.ndarray:
     f, v = curve.frames, curve.values
     if frame <= f[0]:
         return v[0]
@@ -22,7 +31,12 @@ def sample_curve(curve: clipmod.Curve, frame: float, mode: str = 'linear') -> np
     i = int(np.searchsorted(f, frame, side='right')) - 1
     if mode == 'step' or f[i + 1] == f[i]:
         return v[i]
-    a = (frame - f[i]) / (f[i + 1] - f[i])
+    if mode == 'hold':   # a missing frame repeats the key before it; only the last frame before a key blends
+        if frame <= f[i + 1] - 1:
+            return v[i]
+        a = frame - (f[i + 1] - 1)
+    else:
+        a = (frame - f[i]) / (f[i + 1] - f[i])
     lo, hi = v[i], v[i + 1]
     if curve.kind == clipmod.ORIENTATION and np.dot(lo, hi) < 0:
         hi = -hi
@@ -38,7 +52,7 @@ def quat_rows(q: np.ndarray) -> np.ndarray:
                      [2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)]])
 
 
-def locals_at(rig: rigmod.Rig, clip: clipmod.Clip, t: float, mode: str = 'linear',
+def locals_at(rig: rigmod.Rig, clip: clipmod.Clip, t: float, mode: str = 'hold',
               hashes: list[int] | None = None) -> tuple[np.ndarray, np.ndarray]:
     """(positions (n, 3), quaternions (n, 4)) of every rig bone at time t seconds. `hashes` = the bone hashes the
     clip tracks are keyed by (FNV32 of the lower-case bone name), default the rig's own."""

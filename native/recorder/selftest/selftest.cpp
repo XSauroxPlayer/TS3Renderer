@@ -10,8 +10,24 @@
 using namespace ts3rec;
 
 #pragma comment(linker, "/EXPORT:SelfTestBuildMatrices=@SelfTestBuildMatrices@12")
+#pragma comment(linker, "/EXPORT:SelfTestNodeEvaluate=@SelfTestNodeEvaluate@16")
 
 struct FakePose { float seed; };
+struct FakeNode { void* vtable; float value; FakeNode* child; };
+
+// Pose node Evaluate stand-in: evaluates its child, then LOCAL float i = value + i and the node's value changes (the
+// recorder must have copied the node before the call).
+typedef void(__fastcall* NodeFn)(void*, void*, void*, void*);
+volatile NodeFn gNode = NULL;
+extern "C" __declspec(dllexport) __declspec(noinline) void __fastcall SelfTestNodeEvaluate(void* node, void*, void* ctx,
+                                                                                          void* pose) {
+    FakeNode* n = (FakeNode*)node;
+    if (n->child) gNode(n->child, NULL, ctx, pose);
+    float* local = *(float**)((BYTE*)pose + kPoseLocal);
+    uint32_t count = *(uint16_t*)((BYTE*)pose + kPoseBones) * kLocalStride / 4;
+    for (uint32_t i = 0; i < count; ++i) local[i] = n->value + (float)i;
+    n->value = -1.0f;
+}
 
 // RenderState::BuildWorldMatrices stand-in: matrix k of bone b = seed + 16 * b + k.
 extern "C" __declspec(dllexport) __declspec(noinline) void __fastcall SelfTestBuildMatrices(void* rs, void*, void* pose) {
@@ -25,10 +41,14 @@ typedef void(__fastcall* BuildFn)(void*, void*, void*);
 volatile BuildFn gBuild = NULL;   // through the export address, so the hooked entry runs
 void* gRs = NULL;
 FakePose gPose = {};
+void* gTreeRoot = NULL;   // when set, the fake update evaluates this node into gTreePose first
+void* gTreeCtx = NULL;
+void* gTreePose = NULL;
 
 // ObjectUpdate stand-in: evaluates "the pose" (seed from the frame) and builds the matrices, like the game.
 extern "C" __declspec(dllexport) __declspec(noinline) int __cdecl SelfTestObjectUpdate(uint32_t simFrame, int*, int*,
                                                                                         float interp, int*) {
+    if (gTreeRoot) gNode(gTreeRoot, NULL, gTreeCtx, gTreePose);
     gPose.seed = (float)simFrame * 1000.0f + interp;
     gBuild(gRs, NULL, &gPose);
     return 1;
@@ -66,8 +86,9 @@ int main(int argc, char** argv) {
     gBuild = (BuildFn)GetProcAddress(GetModuleHandleA(NULL), "SelfTestBuildMatrices");
     typedef int(__cdecl* UpdateFn)(uint32_t, int*, int*, float, int*);
     UpdateFn update = (UpdateFn)GetProcAddress(GetModuleHandleA(NULL), "SelfTestObjectUpdate");
+    gNode = (NodeFn)GetProcAddress(GetModuleHandleA(NULL), "SelfTestNodeEvaluate");
     HMODULE asi = LoadLibraryA(argv[1]);
-    if (!asi || !gBuild || !update) { fprintf(stderr, "FAIL: load\n"); return 1; }
+    if (!asi || !gBuild || !update || !gNode) { fprintf(stderr, "FAIL: load\n"); return 1; }
     typedef LONG(__cdecl* StateFn)();
     StateFn state = (StateFn)GetProcAddress(asi, "TS3RecState");
     if (!state || !WaitState(state, 1, 5000)) { fprintf(stderr, "FAIL: hooks not ready\n"); return 1; }
@@ -77,6 +98,7 @@ int main(int argc, char** argv) {
     static BYTE obj[kObjHeadBytes];
     *(void***)obj = vtable;
     *(uint32_t*)(obj + kObjIdLo) = 0x11223344; *(uint32_t*)(obj + kObjIdHi) = 0x55667788;
+    *(uint64_t*)(obj + kObjScriptId) = 0x0A0B0C0D0E0F1011ull;
     *(uint32_t*)(gComp + kObjIdLo) = 0xAABBCCDD; *(uint32_t*)(gComp + kObjIdHi) = 0x01020304;
     float* world = (float*)(gComp + kCompWorld);
     for (int i = 0; i < 16; ++i) world[i] = (float)(i % 5 == 0);
@@ -120,6 +142,38 @@ int main(int argc, char** argv) {
         fprintf(stderr, "FAIL: probe recording\n");
         return 1;
     }
+    // A traced recording: the object's two stream records and its two nested node evaluations.
+    if (!WriteText(cmdDir, "TS3RecCmd_3__Export_00000003.xml",
+                   "<TS3RecCmd><Cmd>record 30 trace</Cmd><Cmd>trace 0a0b0c0d0e0f1011</Cmd></TS3RecCmd>") ||
+        !WaitGone(cmdDir, "TS3RecCmd_3__Export_00000003.xml") || state() != 2) {
+        fprintf(stderr, "FAIL: trace recording\n");
+        return 1;
+    }
+    static BYTE curData[32], prevData[32];
+    for (int i = 0; i < 32; ++i) { curData[i] = (BYTE)(0x40 + i); prevData[i] = (BYTE)(0x80 + i); }
+    *(uint32_t*)curData = 8;      // record: size, then 8 bytes; 20 more bytes follow in the stream
+    *(uint32_t*)prevData = 100;   // size beyond the stream: clipped to what is left (16 bytes)
+    int cur[6] = {}, prev[6] = {};
+    cur[kStreamCursor] = -32; cur[kStreamBase] = (int)(uintptr_t)(curData + 32 - 1);
+    prev[kStreamCursor] = -16; prev[kStreamBase] = (int)(uintptr_t)(prevData + 16 - 1);
+    static BYTE treePose[kPoseTail + kPoseTailBytes], treeCtx[kCtxBytes];
+    static float local[2 * kLocalStride / 4];
+    *(float**)(treePose + kPoseLocal) = local;
+    *(uint16_t*)(treePose + kPoseBones) = 2;
+    treePose[kPoseTail] = 0x77;
+    treeCtx[0] = 0x66;
+    static void* nodeVtable[4];
+    static BYTE nodeMem[2][kNodeBytes];
+    FakeNode* parent = (FakeNode*)nodeMem[0];
+    FakeNode* child = (FakeNode*)nodeMem[1];
+    parent->vtable = child->vtable = nodeVtable;
+    parent->value = 100.0f; parent->child = child;
+    child->value = 200.0f;
+    gTreeRoot = parent; gTreeCtx = treeCtx; gTreePose = treePose;
+    update(9, cur, prev, 0.75f, (int*)obj);
+    gTreeRoot = NULL;
+    if (!WriteText(argv[2], "stop.txt", "")) { fprintf(stderr, "FAIL: stop.txt\n"); return 1; }
+    if (!WaitState(state, 1, 5000)) { fprintf(stderr, "FAIL: trace recording did not stop\n"); return 1; }
     printf("SELFTEST DRIVEN\n");
     return 0;
 }

@@ -60,6 +60,17 @@ Definito in `native/recorder/Recorder.h`, letto da `tools/ts3rec.py`: intestazio
   lunghezza e i caratteri, letti dall'intervallo `[+0x40, +0x44)` della voce.
 - `OBJ `: una volta per oggetto, 0x100 byte dell'oggetto e 0x300 del componente.
 - `MARK`: inizio e fine della registrazione, e i comandi `mark` della sonda (manifesto compreso).
+- `TREE` (versione 3): per ogni aggiornamento di un oggetto tracciato, `simFrame`, `interp`, indice
+  dell'aggiornamento e i byte grezzi dei due record FrameDB (`cur`, `prev`) con l'albero di pose serializzato.
+- `NODE` (versione 3): per ogni valutazione di un nodo dell'albero dentro un aggiornamento tracciato, scritto al
+  ritorno: ordine di ingresso e profondità, vtable, contesto (0x60 byte), memoria del nodo prima della chiamata
+  (0x400 byte), testa e coda della posa, e LOCAL di tutte le ossa dopo la chiamata.
+- Nella versione 3 `POSE` porta anche l'indice dell'aggiornamento tracciato che l'ha prodotta.
+
+Tracciamento: il comando `trace <ObjectId esadecimale>` (o `trace *`) vale fino alla fine della registrazione. La
+sonda lo manda da sola per il Sim attivo a ogni `ts3r_rec` / `ts3r_clips`. Il registratore aggancia la valutazione
+di tutte le 19 classi di nodo (`kRvaNodeEvaluate`); un Sim tracciato costa circa 10 MB al secondo.
+`python tools/trees.py <rec> [primo] [quanti]` stampa gli alberi; struttura e campi in `docs/albero-pose.md`.
 
 ## Prova in gioco F0 (2026-12-01, salvataggio `pkmn`, 5 s a velocità 2)
 Registrazione: 1205 pose, 2 rig, 4 oggetti, 15 MB. Gli agganci scattano circa 7400 volte ogni 30 s (circa 60 al

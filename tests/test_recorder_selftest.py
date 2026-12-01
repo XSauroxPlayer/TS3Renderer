@@ -35,6 +35,7 @@ def test_poses_follow_the_calls(rec):
     # The update before record.txt is not recorded; two updates, then one bare build call.
     assert [p.sim_frame for p in rec.poses] == [7, 8, None]
     assert [p.seq for p in rec.poses] == [0, 1, 2]
+    assert [p.update for p in rec.poses] == [None, None, None] and rec.trees == [] and rec.nodes == []
     assert [p.interp for p in rec.poses] == [0.25, 0.5, 0.0]
     for p, seed in zip(rec.poses, (7000.25, 8000.5, -1.0)):
         assert p.matrices.shape == (3, 4, 4)
@@ -66,3 +67,22 @@ def test_probe_file_drives_a_whole_recording():
     probe = newest('probe')
     assert [t for _, t in probe.marks] == ['start 30.000 s probe', 'hello', 'probe stop']
     assert probe.poses == []
+
+
+def test_traced_object_has_its_trees_and_nodes():
+    rec = newest('trace')
+    assert [t for _, t in rec.marks] == ['start 30.000 s trace', 'trace 0A0B0C0D0E0F1011', 'stop.txt']
+    (tree,) = rec.trees
+    assert (tree.sim_frame, tree.interp, tree.update) == (9, 0.75, 0)
+    assert tree.cur == bytes([8, 0, 0, 0]) + bytes(range(0x44, 0x4C))
+    assert tree.prev == bytes([100, 0, 0, 0]) + bytes(range(0x84, 0x90))
+    (pose,) = rec.poses
+    assert pose.obj == tree.obj and pose.update == 0
+    child, parent = rec.nodes                  # written on return: the child first
+    assert (child.enter, child.depth, parent.enter, parent.depth) == (1, 1, 0, 0)
+    assert child.update == parent.update == 0 and child.obj == parent.obj == tree.obj
+    assert child.node != parent.node and child.vtable == parent.vtable != 0
+    for node, value in ((child, 200.0), (parent, 100.0)):
+        assert np.frombuffer(node.raw, '<f4', 1, 4)[0] == value      # node memory from before the call
+        assert len(node.raw) == 0x400 and node.ctx[0] == 0x66 and node.pose_tail[0] == 0x77
+        np.testing.assert_array_equal(node.local.ravel(), np.float32(value) + np.arange(24, dtype=np.float32))

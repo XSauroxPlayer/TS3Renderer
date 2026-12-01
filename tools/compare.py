@@ -2,7 +2,7 @@
 Each recorded pose is matched to the clip time that fits its body bones best, so pose fidelity is measured apart
 from timing (game hitches stall the animation clock, then jump it).
 
-    python tools/compare.py <file.ts3rec> <obj> <clip name> [--mode linear|step]
+    python tools/compare.py <file.ts3rec> <obj> <clip name> [--mode hold|linear|step]
 
 <obj> as in measure.py (0xPTR or part of the manifest name). The clip's span comes from the probe marks
 "clip begin <name>" / "clip end <name>" (ts3r_clips). The marks reach the recorder through a file the ASI polls
@@ -42,7 +42,7 @@ def angle_deg(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 
 
 class Comparison:
-    def __init__(self, rec: ts3rec.Recording, obj_spec: str, clip_name: str, mode: str = 'linear',
+    def __init__(self, rec: ts3rec.Recording, obj_spec: str, clip_name: str, mode: str = 'hold',
                  library: pkg.Library | None = None):
         lib = library or pkg.game()
         by_obj = ts3rec.poses_by_object(rec)
@@ -93,7 +93,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument('rec')
     ap.add_argument('obj')
     ap.add_argument('clip')
-    ap.add_argument('--mode', default='linear', choices=['linear', 'step'])
+    ap.add_argument('--mode', default='hold', choices=['hold', 'linear', 'step'])
     a = ap.parse_args(argv[1:])
     cmp = Comparison(ts3rec.read(a.rec), a.obj, a.clip, a.mode)
     grp = groups(cmp.rig)

@@ -43,7 +43,37 @@ spiega le ossa del corpo.
   l'animazione si ferma, poi salta in avanti per recuperare. `interp = -1` nella posa marca i fotogrammi in cui la
   simulazione non è avanzata. Per questo la fedeltà della posa si misura separata dal tempo.
 
-### Ancora fuori (livelli sopra la clip, prossimi passi)
+## Nodo clip con il tempo del gioco (2026-12-01, formato 3)
+
+Registrazione `20261201-152529_clips.ts3rec` (Pablo, velocità 1, albero di pose tracciato). Il tempo di clip non è
+più stimato: si legge dal nodo clip (+0x3C0), che il gioco valuta sempre a fotogrammi interi di simulazione; la
+posa disegnata è la miscela di due fotogrammi secondo `interp` (`docs/albero-pose.md`).
+
+`python tools/clipnodes.py <rec>` confronta l'uscita di ogni nodo clip (LOCAL) con la clip campionata dal motore
+allo stesso tempo, sulle ossa con una curva:
+
+| clip | valutazioni | posizione: peggiore | quaternione: peggiore / mediana |
+|---|---|---|---|
+| a_react_cheer3_standing_x | 264 | 2,9e-7 | 5,9e-7 / 3,9e-8 |
+| a_idle_neutral_stretchArms_x | 259 | 3,2e-6 | 5,4e-7 / 3,8e-8 |
+| a_dance_dif_posCHandFlowFootHop_x | 514 | 1,8e-6 | 1,4e-6 / 3,9e-8 |
+| a_idle_neutral_loop_2 | 96 | 5,7e-8 | 1,2e-7 / 3,9e-8 |
+| a_expressions_smile4_x | 76 | 6,8e-3 | 0,30 / 1,5e-4 |
+
+Due regole trovate, che correggono i risultati della sezione precedente (il modo `linear` resta solo per
+confronto):
+
+- **Fotogrammi senza chiave:** ripetono la chiave precedente; si interpola solo nell'ultimo fotogramma prima di una
+  chiave. Con l'interpolazione su tutto l'intervallo le dita sbagliavano fino a 0,13 sul quaternione: era questo
+  l'errore di 1–4° delle dita, non un livello di posa delle mani.
+- **Normalizzazione:** ogni quaternione campionato viene normalizzato, anche sulle chiavi (senza: 1e-4, mezzo passo
+  dei 12 bit).
+
+Dita, slot, `footInfo`, `Info*` e pali IK escono dal nodo clip già uguali al gioco. Restano da riprodurre, in
+ordine: le clip di espressione, i nodi sopra la clip (miscelatore, D3DFC020, 06B264EA, 87EB0331, F40282A6), la
+miscela dei due fotogrammi e la costruzione delle matrici, fino all'uguaglianza a float32.
+
+### Ancora fuori (misure della prima scena d'oro, tempo stimato)
 
 - **Testa e viso** (sottoalbero di `b__Neck__`): 25–45° di differenza. Collo e testa vengono mossi da un livello
   del gioco, probabilmente lo sguardo che segue un bersaglio (look-at); i muscoli del viso dalle espressioni o dal

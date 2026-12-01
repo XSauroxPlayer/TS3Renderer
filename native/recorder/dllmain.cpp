@@ -1,6 +1,6 @@
 // dllmain.cpp - TS3Rec.asi: records the final bone matrices of every animated object the game draws, frame by frame.
-// DllMain only starts the control thread. The control thread checks the TS3W.exe build, hooks ObjectUpdate and
-// BuildWorldMatrices with MinHook, then polls the output folder: record.txt ("<seconds> [label]") starts a recording
+// DllMain only starts the control thread. The control thread checks the TS3W.exe build, hooks ObjectUpdate,
+// BuildWorldMatrices and every pose node's Evaluate with MinHook, then polls the output folder: record.txt ("<seconds> [label]") starts a recording
 // into <folder>\<time>[_label].ts3rec, stop.txt or the time limit ends it. Script mods drive it with export files
 // (TakeProbeCommands). Format: Recorder.h, reader: tools/ts3rec.py.
 #include <windows.h>
@@ -89,7 +89,52 @@ bool SafeCopy(void* dst, const void* src, size_t n) {
 }
 
 // ---- hooks ----
-struct UpdateCtx { uint32_t simFrame; float interp; uint32_t obj; uint32_t comp; UpdateCtx* outer; };
+struct UpdateCtx {
+    uint32_t simFrame; float interp; uint32_t obj; uint32_t comp; UpdateCtx* outer;
+    bool traced; uint32_t update, nextEnter, depth;
+};
+
+// Objects whose pose tree is traced (TREE and NODE chunks): script ObjectIds from "trace <hex id>", or all objects
+// after "trace *". Cleared when a recording starts.
+constexpr int kMaxTraced = 16;
+volatile uint64_t gTraced[kMaxTraced];
+volatile LONG gTracedCount = 0, gTraceAll = 0;
+volatile LONG gUpdateSeq = 0;
+uint32_t gTrees = 0, gNodes = 0;
+
+bool IsTraced(uint32_t obj) {
+    if (gTraceAll) return true;
+    LONG n = gTracedCount;
+    uint64_t id = 0;
+    if (!n || !obj || !SafeCopy(&id, (BYTE*)(uintptr_t)obj + kObjScriptId, 8) || !id) return false;
+    for (LONG i = 0; i < n; ++i)
+        if (gTraced[i] == id) return true;
+    return false;
+}
+
+// The object's record in a FrameDB stream, from the cursor: int32 size, then the body. 0 bytes when unreadable.
+uint32_t StreamRecord(int* stream, BYTE* out) {
+    int head[4];
+    if (!stream || !SafeCopy(head, stream, sizeof(head)) || head[kStreamCursor] >= 0) return 0;
+    const BYTE* at = (const BYTE*)(uintptr_t)(uint32_t)head[kStreamBase] + 1 + head[kStreamCursor];
+    uint32_t left = (uint32_t)-head[kStreamCursor], size = 0;
+    if (left < 4 || !SafeCopy(&size, at, 4)) return 0;
+    uint32_t n = size < left - 4 ? size + 4 : left;
+    if (n > kMaxTreeBytes) n = kMaxTreeBytes;
+    return SafeCopy(out, at, n) ? n : 0;
+}
+
+void RecordTree(const UpdateCtx& ctx, int* cur, int* prev) {
+    static BYTE buf[2][kMaxTreeBytes];   // used under gOutLock only
+    EnterCriticalSection(&gOutLock);
+    if (gOut != INVALID_HANDLE_VALUE && gRecording) {
+        TreeHeader h = { Qpc(), GetCurrentThreadId(), ctx.simFrame, ctx.interp, ctx.obj, ctx.update,
+                         StreamRecord(cur, buf[0]), StreamRecord(prev, buf[1]) };
+        ChunkLocked(kTagTree, &h, sizeof(h), buf[0], h.curBytes, buf[1], h.prevBytes);
+        ++gTrees;
+    }
+    LeaveCriticalSection(&gOutLock);
+}
 DWORD gTls = TLS_OUT_OF_INDEXES;
 volatile LONG gUpdateCalls = 0, gBuildCalls = 0;
 
@@ -110,7 +155,11 @@ int __cdecl HookObjectUpdate(uint32_t simFrame, int* cur, int* prev, float inter
     InterlockedIncrement(&gUpdateCalls);
     if (!gRecording) return gOrigUpdate(simFrame, cur, prev, interp, obj);
     UpdateCtx ctx = { simFrame, interp, (uint32_t)(uintptr_t)obj, obj ? QueryComponent(obj) : 0,
-                      (UpdateCtx*)TlsGetValue(gTls) };
+                      (UpdateCtx*)TlsGetValue(gTls), IsTraced((uint32_t)(uintptr_t)obj), 0, 0, 0 };
+    if (ctx.traced) {
+        ctx.update = (uint32_t)InterlockedIncrement(&gUpdateSeq) - 1;
+        RecordTree(ctx, cur, prev);
+    }
     TlsSetValue(gTls, &ctx);
     int r = gOrigUpdate(simFrame, cur, prev, interp, obj);
     TlsSetValue(gTls, ctx.outer);
@@ -126,6 +175,7 @@ void RecordPose(void* rs, const UpdateCtx* ctx) {
     h.obj = ctx ? ctx->obj : 0;
     h.comp = ctx ? ctx->comp : 0;
     h.renderState = (uint32_t)(uintptr_t)rs;
+    h.update = ctx && ctx->traced ? ctx->update : kNoFrame;
     if (h.obj) SafeCopy(h.objId, (BYTE*)(uintptr_t)h.obj + kObjIdLo, 8);
     if (h.comp) {
         SafeCopy(h.compId, (BYTE*)(uintptr_t)h.comp + kObjIdLo, 8);
@@ -183,6 +233,75 @@ void __fastcall HookBuild(void* rs, void* edx, void* pose) {
     if (gRecording && rs && pose) RecordPose(rs, (const UpdateCtx*)TlsGetValue(gTls));
 }
 
+// Pose tree nodes: one detour per node class, all through NodeEvaluate. __thiscall(node, ctx, pose) seen as
+// __fastcall(node, edx, ctx, pose); whatever the original leaves in eax goes back to the caller.
+typedef uintptr_t(__fastcall* NodeFn)(void*, void*, void*, void*);
+NodeFn gOrigNode[kNodeEvaluates];
+volatile LONG gNodeCalls = 0;
+
+void RecordNode(const UpdateCtx* u, uint32_t enter, uint32_t depth, void* node, const BYTE* nodeBefore, void* ctx,
+                void* pose) {
+    NodeHeader h = {};
+    h.qpc = Qpc();
+    h.thread = GetCurrentThreadId();
+    h.obj = u->obj;
+    h.update = u->update;
+    h.enter = enter;
+    h.depth = depth;
+    h.node = (uint32_t)(uintptr_t)node;
+    memcpy(&h.vtable, nodeBefore, 4);
+    h.ctx = (uint32_t)(uintptr_t)ctx;
+    h.pose = (uint32_t)(uintptr_t)pose;
+    BYTE fixed[kCtxBytes + kPoseHeadBytes + kPoseTailBytes] = {};
+    if (ctx) SafeCopy(fixed, ctx, kCtxBytes);
+    BYTE* head = fixed + kCtxBytes;
+    uint16_t bones = 0;
+    if (pose && SafeCopy(head, pose, kPoseHeadBytes)) {
+        memcpy(&h.local, head + kPoseLocal, 4);
+        memcpy(&bones, head + kPoseBones, 2);
+        SafeCopy(head + kPoseHeadBytes, (BYTE*)pose + kPoseTail, kPoseTailBytes);
+    }
+    static BYTE local[kMaxPoseBones * kLocalStride];   // used under gOutLock only
+    EnterCriticalSection(&gOutLock);
+    if (gOut != INVALID_HANDLE_VALUE && gRecording) {
+        if (h.local && bones && bones <= kMaxPoseBones &&
+            SafeCopy(local, (void*)(uintptr_t)h.local, bones * kLocalStride))
+            h.nBones = bones;
+        uint32_t chunk[2] = { kTagNode, (uint32_t)(sizeof(h) + kCtxBytes + kNodeBytes + kPoseHeadBytes +
+                                                   kPoseTailBytes + h.nBones * kLocalStride) };
+        AppendLocked(chunk, sizeof(chunk));
+        AppendLocked(&h, sizeof(h));
+        AppendLocked(fixed, kCtxBytes);
+        AppendLocked(nodeBefore, kNodeBytes);
+        AppendLocked(head, kPoseHeadBytes + kPoseTailBytes);
+        if (h.nBones) AppendLocked(local, h.nBones * kLocalStride);
+        ++gNodes;
+    }
+    LeaveCriticalSection(&gOutLock);
+}
+
+uintptr_t NodeEvaluate(int which, void* node, void* edx, void* ctx, void* pose) {
+    InterlockedIncrement(&gNodeCalls);
+    UpdateCtx* u = gRecording ? (UpdateCtx*)TlsGetValue(gTls) : NULL;
+    if (!u || !u->traced || !node) return gOrigNode[which](node, edx, ctx, pose);
+    BYTE before[kNodeBytes];
+    for (uint32_t at = 0; at < kNodeBytes; at += 0x100) SafeCopy(before + at, (BYTE*)node + at, 0x100);
+    uint32_t enter = u->nextEnter++, depth = u->depth++;
+    uintptr_t r = gOrigNode[which](node, edx, ctx, pose);
+    --u->depth;
+    RecordNode(u, enter, depth, node, before, ctx, pose);
+    return r;
+}
+
+template <int N> uintptr_t __fastcall HookNode(void* node, void* edx, void* ctx, void* pose) {
+    return NodeEvaluate(N, node, edx, ctx, pose);
+}
+const NodeFn kNodeHooks[] = {
+    HookNode<0>, HookNode<1>, HookNode<2>, HookNode<3>, HookNode<4>, HookNode<5>, HookNode<6>, HookNode<7>,
+    HookNode<8>, HookNode<9>, HookNode<10>, HookNode<11>, HookNode<12>, HookNode<13>, HookNode<14>, HookNode<15>,
+    HookNode<16>, HookNode<17>, HookNode<18> };
+static_assert(sizeof(kNodeHooks) / sizeof(NodeFn) == kNodeEvaluates, "one detour per node class");
+
 // ---- recording control ----
 volatile LONG gState = 0;   // 0 = not hooked, 1 = hooked and idle, 2 = recording
 
@@ -204,6 +323,9 @@ void StartRecording(double seconds, const char* label) {
     fh.qpcFrequency = (uint64_t)f.QuadPart;
     EnterCriticalSection(&gOutLock);
     gOut = h; gBufLen = 0; gOutBytes = 0; gPoseSeq = gRigs = gObjs = 0;
+    gTrees = gNodes = 0;
+    InterlockedExchange(&gUpdateSeq, 0);
+    InterlockedExchange(&gTracedCount, 0); InterlockedExchange(&gTraceAll, 0);
     memset(gSeenRig, 0, sizeof(gSeenRig)); memset(gSeenObj, 0, sizeof(gSeenObj));
     AppendLocked(&fh, sizeof(fh));
     uint64_t q = Qpc();
@@ -224,8 +346,8 @@ void StopRecording(const char* why) {
     FlushLocked();
     CloseHandle(gOut);
     gOut = INVALID_HANDLE_VALUE;
-    Log("[rec] stopped (%s): %u poses, %u rigs, %u objects, %llu bytes", why, gPoseSeq, gRigs, gObjs,
-        (unsigned long long)gOutBytes);
+    Log("[rec] stopped (%s): %u poses, %u rigs, %u objects, %u trees, %u nodes, %llu bytes", why, gPoseSeq, gRigs,
+        gObjs, gTrees, gNodes, (unsigned long long)gOutBytes);
     LeaveCriticalSection(&gOutLock);
     InterlockedExchange(&gState, 1);
 }
@@ -237,6 +359,20 @@ void AddMark(const char* text) {
         ChunkLocked(kTagMark, &q, 8, text, (DWORD)strnlen(text, kMaxMark));
     }
     LeaveCriticalSection(&gOutLock);
+}
+
+// "<hex ObjectId>" or "*": from now on this recording also holds the pose tree of that object (or of all).
+void AddTrace(const char* text) {
+    while (*text == ' ') ++text;
+    if (*text == '*') { InterlockedExchange(&gTraceAll, 1); AddMark("trace *"); return; }
+    uint64_t id = _strtoui64(text, NULL, 16);
+    LONG n = gTracedCount;
+    if (!id || n >= kMaxTraced) { Log("[rec] trace: bad id or table full: %.40s", text); return; }
+    gTraced[n] = id;
+    InterlockedExchange(&gTracedCount, n + 1);
+    char mark[64];
+    _snprintf_s(mark, sizeof(mark), _TRUNCATE, "trace %016llX", (unsigned long long)id);
+    AddMark(mark);
 }
 
 DWORD gRecEnd = 0;
@@ -281,6 +417,7 @@ bool TakeRequest(char* text, DWORD size) {
 //   record <seconds> [label]   starts a recording (ignored while recording)
 //   stop                       stops the recording
 //   mark <text>                MARK chunk stamped when the command is read (up to 100 ms after the script wrote it)
+//   trace <hex ObjectId> | *   also record that object's pose tree (TREE and NODE chunks) until the recording ends
 char gCmdDir[MAX_PATH];
 
 void Unescape(char* s) {
@@ -307,6 +444,8 @@ void RunCommand(char* cmd) {
         if (gState == 2) StopRecording("probe stop");
     } else if (!strncmp(cmd, "mark ", 5)) {
         AddMark(cmd + 5);
+    } else if (!strncmp(cmd, "trace ", 6)) {
+        if (gState == 2) AddTrace(cmd + 6);
     } else {
         Log("[rec] probe: unknown command: %.80s", cmd);
     }
@@ -372,7 +511,9 @@ DWORD WINAPI Control(LPVOID) {
     Log("[rec] TS3Rec.asi base=0x%08X stamp=0x%08X pid=%lu%s", (unsigned)(UINT_PTR)exe, (unsigned)stamp,
         GetCurrentProcessId(), selftest ? " selftest" : "");
     void* updateTarget; void* buildTarget;
+    void* nodeTarget[kNodeEvaluates] = {};
     if (selftest) {
+        nodeTarget[0] = (void*)GetProcAddress(exe, "SelfTestNodeEvaluate");
         updateTarget = (void*)GetProcAddress(exe, "SelfTestObjectUpdate");
         buildTarget = (void*)GetProcAddress(exe, "SelfTestBuildMatrices");
         if (!updateTarget || !buildTarget) { Log("[rec] selftest exports missing: no hooks"); return 0; }
@@ -380,6 +521,7 @@ DWORD WINAPI Control(LPVOID) {
         if (stamp != kExeTimestamp) { Log("[rec] unsupported TS3W.exe build: no hooks"); return 0; }
         updateTarget = (BYTE*)exe + kRvaObjectUpdate;
         buildTarget = (BYTE*)exe + kRvaBuildWorldMatrices;
+        for (uint32_t i = 0; i < kNodeEvaluates; ++i) nodeTarget[i] = (BYTE*)exe + kRvaNodeEvaluate[i];
     }
     gTls = TlsAlloc();
     gBuf = (BYTE*)VirtualAlloc(NULL, kBufSize, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
@@ -387,6 +529,11 @@ DWORD WINAPI Control(LPVOID) {
     if (!InstallHook("BuildWorldMatrices", buildTarget, (void*)HookBuild, (void**)&gOrigBuild) ||
         !InstallHook("ObjectUpdate", updateTarget, (void*)HookObjectUpdate, (void**)&gOrigUpdate))
         return 0;
+    for (uint32_t i = 0; i < kNodeEvaluates; ++i) {
+        char name[32]; _snprintf_s(name, sizeof(name), _TRUNCATE, "NodeEvaluate[%u]", i);
+        if (nodeTarget[i] && !InstallHook(name, nodeTarget[i], (void*)kNodeHooks[i], (void**)&gOrigNode[i]))
+            return 0;
+    }
     Log("[rec] hooks ok; folder %s", gDir);
     InterlockedExchange(&gState, 1);
     DWORD lastReport = GetTickCount();
@@ -406,8 +553,9 @@ DWORD WINAPI Control(LPVOID) {
         }
         if (GetTickCount() - lastReport >= 30000) {
             lastReport = GetTickCount();
-            Log("[rec] calls in the last 30 s: ObjectUpdate %ld, BuildWorldMatrices %ld",
-                InterlockedExchange(&gUpdateCalls, 0), InterlockedExchange(&gBuildCalls, 0));
+            Log("[rec] calls in the last 30 s: ObjectUpdate %ld, BuildWorldMatrices %ld, NodeEvaluate %ld",
+                InterlockedExchange(&gUpdateCalls, 0), InterlockedExchange(&gBuildCalls, 0),
+                InterlockedExchange(&gNodeCalls, 0));
         }
     }
 }

@@ -27,15 +27,37 @@ constexpr uint32_t kBoneNameBegin = 0x40, kBoneNameEnd = 0x44; // bone name char
 constexpr uint32_t kBoneHash = 0x5C;               // FNV-1 32 of the lower-case name (seen in game, F0)
 constexpr uint32_t kRigKey = 0x08;                 // rig head: uint64 instance, uint32 type 0x8EAF13DE (_RIG)
 constexpr uint32_t kMaxBones = 1024;
+constexpr uint32_t kObjScriptId = 0x10;            // ISceneObject -> uint64 script ObjectId (seen in game, F1)
+
+// Pose tree. ObjectUpdate reads one serialized tree per simulation frame from the two FrameDB streams (cur, prev),
+// rebuilds the nodes and evaluates them: node->vt[2](ctx, pose), __thiscall. Stream: int[0] = cursor (negative, 0 at
+// the end), int[3] = base, next byte to read at base + 1 + cursor; an object's record starts with its int32 size.
+constexpr uint32_t kStreamCursor = 0, kStreamBase = 3;
+constexpr uint32_t kMaxTreeBytes = 1u << 16;
+// Evaluate of every concrete node class (vtables 0xFC210C..0xFC29A8, slot 2), found from the callers of the node base
+// constructor FUN_0054c540. Type ids (vt[0]) in docs/albero-pose.md.
+constexpr uint32_t kRvaNodeEvaluate[] = {
+    0x14CD70, 0x14D090, 0x14D210, 0x14D380, 0x14DAF0, 0x14E950, 0x14F360, 0x150920, 0x154CA0, 0x159360,
+    0x15BE00, 0x15CC70, 0x15D2E0, 0x15D4B0, 0x15DCB0, 0x15E8A0, 0x162970, 0x1655E0, 0x165980 };
+constexpr uint32_t kNodeEvaluates = sizeof(kRvaNodeEvaluate) / sizeof(kRvaNodeEvaluate[0]);
+constexpr uint32_t kNodeBytes = 0x400;             // raw node memory dumped per evaluation (clip node: 0x3CC used)
+constexpr uint32_t kCtxBytes = 0x60;               // evaluation context: world 4x4, rig, comp, ..., +0x50 dt, +0x54 flags
+// RigPose (0x19B30 bytes): +0x30 rig, +0x34 LOCAL (0x30 per bone: pos, quat, scale), +0x52 uint16 bone count,
+// +0x19B10 root delta (two vec4).
+constexpr uint32_t kPoseLocal = 0x34, kPoseBones = 0x52, kPoseHeadBytes = 0x60, kPoseTail = 0x19B10,
+                   kPoseTailBytes = 0x20, kLocalStride = 0x30, kMaxPoseBones = 300;
 
 // File: FileHeader, then chunks {uint32 tag, uint32 size, payload[size]}. Little-endian, packed.
 constexpr char kMagic[8] = {'T', 'S', '3', 'R', 'E', 'C', 0, 0};
-constexpr uint32_t kVersion = 2;
+constexpr uint32_t kVersion = 3;
 constexpr uint32_t kTagPose = 0x45534F50;  // "POSE": PoseHeader + float[nBones][16]
 constexpr uint32_t kTagRig = 0x20474952;   // "RIG ": RigHeader + raw rig head + raw bone entries + names
                                            // (per bone: uint8 length + chars, v2)
 constexpr uint32_t kTagObj = 0x204A424F;   // "OBJ ": ObjHeader + raw object head + raw component head
 constexpr uint32_t kTagMark = 0x4B52414D;  // "MARK": uint64 qpc + text
+constexpr uint32_t kTagTree = 0x45455254;  // "TREE" (v3): TreeHeader + cur record bytes + prev record bytes
+constexpr uint32_t kTagNode = 0x45444F4E;  // "NODE" (v3): NodeHeader + ctx + node (before) + pose head + pose tail
+                                           // + LOCAL[nBones] (after the evaluation)
 constexpr uint32_t kRigHeadBytes = 0x40;
 constexpr uint32_t kObjHeadBytes = 0x100;
 constexpr uint32_t kCompHeadBytes = 0x300;
@@ -64,6 +86,31 @@ struct PoseHeader {
     uint32_t renderState;
     uint32_t rig;
     uint32_t nBones;
+    uint32_t update;       // v3: the traced update this pose closes, kNoFrame when not traced
+};
+struct TreeHeader {       // written when a traced object's update starts
+    uint64_t qpc;
+    uint32_t thread;
+    uint32_t simFrame;
+    float interp;
+    uint32_t obj;
+    uint32_t update;       // running index of traced updates in this file; NODE and POSE chunks carry it too
+    uint32_t curBytes;     // 0 when the stream is missing or in error
+    uint32_t prevBytes;
+};
+struct NodeHeader {       // written when a node's Evaluate returns, inside a traced object's update
+    uint64_t qpc;
+    uint32_t thread;
+    uint32_t obj;
+    uint32_t update;       // running index of traced updates in this file: groups the nodes of one update
+    uint32_t enter;        // order of entry inside the update (parents enter before their children)
+    uint32_t depth;        // 0 = called from the update itself
+    uint32_t node;
+    uint32_t vtable;
+    uint32_t ctx;
+    uint32_t pose;
+    uint32_t local;        // pose's LOCAL pointer
+    uint32_t nBones;       // 0 when the pose could not be read
 };
 struct RigHeader {
     uint32_t rig;

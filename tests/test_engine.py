@@ -56,17 +56,27 @@ def test_clip_decodes_every_layout():
     np.testing.assert_allclose(c.tracks[0xCC][clipmod.POSITION].values[0], [0.25, -2.0, -1.5])
 
 
-def test_sample_curve_linear_step_and_short_arc():
+def test_sample_curve_holds_missing_frames_and_blends_the_last_one():
+    # The game (clip node output, recorded at exact clip times): a frame without a key repeats the key before it.
     c = clipmod.Curve(clipmod.POSITION, np.array([0, 10]), np.array([[0.0, 0, 0], [10.0, 0, 0]]))
-    np.testing.assert_allclose(pose.sample_curve(c, 2.5), [2.5, 0, 0])
+    np.testing.assert_allclose(pose.sample_curve(c, 2.5), [0, 0, 0])
+    np.testing.assert_allclose(pose.sample_curve(c, 9), [0, 0, 0])
+    np.testing.assert_allclose(pose.sample_curve(c, 9.25), [2.5, 0, 0])
+    np.testing.assert_allclose(pose.sample_curve(c, 2.5, 'linear'), [2.5, 0, 0])
     np.testing.assert_allclose(pose.sample_curve(c, 2.5, 'step'), [0, 0, 0])
     np.testing.assert_allclose(pose.sample_curve(c, -1), [0, 0, 0])
     np.testing.assert_allclose(pose.sample_curve(c, 20), [10, 0, 0])
+
+
+def test_sample_curve_quaternions_short_arc_and_unit_length():
     s = np.sqrt(0.5)
-    q = clipmod.Curve(clipmod.ORIENTATION, np.array([0, 2]), np.array([[0, 0, 0, 1.0], [0, -s, 0, -s]]))
-    mid = pose.sample_curve(q, 1)                                 # -q2 is q2: interpolate on the short arc
+    q = clipmod.Curve(clipmod.ORIENTATION, np.array([0, 1, 5]),
+                      np.array([[0, 0, 0, 1.0], [0, -s, 0, -s], [0, 0, 0, 0.5]]))
+    mid = pose.sample_curve(q, 0.5)                               # -q2 is q2: interpolate on the short arc
     np.testing.assert_allclose(np.linalg.norm(mid), 1)
     np.testing.assert_allclose(abs(mid), [0, np.sin(np.pi / 8), 0, np.cos(np.pi / 8)], atol=1e-9)
+    np.testing.assert_allclose(pose.sample_curve(q, 3), [0, -s, 0, -s])     # held
+    np.testing.assert_allclose(pose.sample_curve(q, 5), [0, 0, 0, 1])       # keys are normalised too
 
 
 def test_quat_rows_is_a_row_vector_rotation():

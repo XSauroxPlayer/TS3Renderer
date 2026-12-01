@@ -25,7 +25,17 @@ namespace TS3RendererProbe
         // its own file, so a failing manifest cannot stop the recording.
         internal static string Start(float seconds, string label)
         {
-            Send("TS3RecCmd", new List<string>(new string[] { "record " + F(seconds) + " " + label }));
+            List<string> first = new List<string>(new string[] { "record " + F(seconds) + " " + label });
+            try
+            {
+                // The active Sim's pose tree is traced node by node (TREE and NODE chunks).
+                Sim traced = Sim.ActiveActor;
+                if (traced != null) first.Add("trace " + traced.ObjectId.Value.ToString("X16"));
+            }
+            catch (Exception)
+            {
+            }
+            Send("TS3RecCmd", first);
             List<string> cmds = new List<string>();
             List<string> errors = new List<string>();
             cmds.Add("mark " + Clock());
