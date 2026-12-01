@@ -16,6 +16,10 @@ KINDS = {0x02D5DF13: 'S_SM', 0x02EEDAFE: 'S_St', 0x02EEDB18: 'S_DG', 0x02EEDB2F:
 # State flags.
 PUBLIC, ENTRY, EXIT, LOOP, ONE_SHOT, ONE_SHOT_HOLD, SYNCHRONIZED, JOIN, EXPLICIT = (1 << i for i in range(9))
 END = 0xDEADBEEF        # closes the lists of a chunk
+# Play flags the request reads (FUN_007f8dc0).
+AT_END, LOOPS, OWN_PRIORITY, INTERRUPTIBLE, BLEND_OUT, HOLD_POSE = 1, 2, 4, 0x80, 0x100, 0x8000
+FLAGS_IN_NODE = 0x104   # Play version from which LOOPS is the node's and not the clip's
+SET_MIRROR = 1          # actor operation: the actor's clips are mirrored while the operand is not 0
 
 
 class _Stream:
@@ -136,6 +140,22 @@ def _chunk(kind: str, data: bytes) -> SimpleNamespace:
     if s.at != len(data):
         raise ValueError(f'{kind}: {s.at} of {len(data)} bytes read')
     return c
+
+
+def request(play: SimpleNamespace, mirrored: bool = False, priority: int = 10000, sim: bool = True) -> SimpleNamespace:
+    """What a Play node asks of its actor's animation tracks (FUN_007f8dc0), as engine/sequence.py takes it.
+    `mirrored` is the actor's state (SET_MIRROR), `priority` the machine's, `sim` whether the actor is a Sim: on a
+    Sim's main track every clip holds its last pose. Blend times of 0 count as not given, and the time out is read
+    only with BLEND_OUT. Not here: the play mode, which also depends on what the actor is playing."""
+    if play.version < FLAGS_IN_NODE:
+        raise NotImplementedError('a Play node that takes its loop flag from the clip')
+    f = play.flags
+    track = play.priority if f & OWN_PRIORITY else priority
+    return SimpleNamespace(
+        priority=track, clip=play.clip, mask=play.mask if play.mask[2] else None, mirrored=mirrored,
+        blend_in=play.blend_in or -1.0, blend_out=(play.blend_out or -1.0) if f & BLEND_OUT else -1.0,
+        loops=0 if f & LOOPS else 1, interruptible=bool(f & INTERRUPTIBLE),
+        hold=bool(f & HOLD_POSE) or (sim and track == 10000))
 
 
 # Fields that hold references to other chunks, and how they are nested.

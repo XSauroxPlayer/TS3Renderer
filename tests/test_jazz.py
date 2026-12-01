@@ -54,3 +54,18 @@ def test_machine():
 def test_unread_bytes_fail():
     with pytest.raises(ValueError):
         jazz.read(machine(b'\0\0\0\0'))
+
+
+def test_request_of_a_play_node():
+    play, = jazz.read(machine()).states[0].graph.children       # flags 0x83: at end, loops, interruptible
+    r = jazz.request(play, mirrored=True)
+    assert (r.priority, r.clip, r.mask, r.mirrored) == (10000, play.clip, None, True)
+    assert (r.loops, r.interruptible, r.hold) == (0, True, True)
+    assert r.blend_in == play.blend_in and r.blend_out == -1.0  # the time out needs its flag
+    play.flags, play.priority, play.blend_in, play.blend_out = jazz.OWN_PRIORITY | jazz.BLEND_OUT, 17500, 0.0, 0.5
+    r = jazz.request(play)
+    assert (r.priority, r.blend_in, r.blend_out, r.loops, r.interruptible, r.hold) == (17500, -1.0, 0.5, 1, False, False)
+    assert jazz.request(play, sim=False).hold is False
+    play.version = 0x103
+    with pytest.raises(NotImplementedError):
+        jazz.request(play)

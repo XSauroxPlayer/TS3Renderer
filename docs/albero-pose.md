@@ -304,3 +304,20 @@ Verifica: `python tools/sequence.py <file.ts3rec> <id oggetto>` rifà richieste 
 confronta con l'albero del gioco nodi, chiave, tempo, `step`, specchio, maschera e pesi. Sulla registrazione «sit»:
 464 fotogrammi su 464 uguali dal primo clip della sedia in poi. Prima il Sim cammina: quei controller (percorso,
 Reset) non sono clip e non si replicano, si registrano.
+
+## Dal nodo Play di Jazz alla richiesta (FUN_007f8dc0)
+
+`engine.jazz.request` dà, per un nodo `Play`, la richiesta che il gioco fa alle tracce dell'attore:
+
+- **priorità**: quella della macchina, o quella del nodo con il flag 4;
+- **sfumatura in entrata**: quella del nodo; **in uscita**: solo con il flag 0x100, altrimenti non data (−1); uno 0
+  vale «non data»;
+- **giri**: per sempre con il flag 2, altrimenti uno (dalla versione 0x104 del nodo; prima lo dice il clip);
+- **interrompibile** (byte +0x5FA del controller): flag 0x80;
+- **posa tenuta**: flag 0x8000, e sempre sulla traccia 10000 di un Sim;
+- **specchio**: lo stato dell'attore, che i nodi «operazione sull'attore» (operazione 1) accendono e spengono
+  attorno al `Play`.
+
+Verifica: `python tools/jazzplay.py <file.ts3rec> <id oggetto>`; sulla registrazione «sit» 12 richieste su 12. Gli
+altri clip del Sim (espressioni del viso sulla 17500, idle) non stanno in nessuna macchina: arrivano da altri
+sistemi. Il modo (in coda o subito) dipende anche da cosa sta suonando l'attore e non è ancora nel motore.
