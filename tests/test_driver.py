@@ -2,7 +2,7 @@
 from types import SimpleNamespace as NS
 
 from engine import driver as drv
-from engine import jazz
+from engine import jazz, pkg
 from engine import sequence as sq
 from engine.f32 import F
 
@@ -141,3 +141,40 @@ def test_an_interrupting_request_cuts_what_plays():
             d.request_state(a, 4, drv.WAITS_FOR_END | drv.ABORT | drv.INTERRUPT_IF_BUSY)
     d, _ = run(m, 60, script)
     assert plays(d)[-1] == (51, 0xC, sq.NOW)
+
+
+def test_a_stop_node_fades_the_track_to_the_reset_pose_and_clears_the_interruption():
+    stop = NS(kind='Stop', flags=jazz.AT_END, priority=10000, blend_in=0.1, next=[])
+    m = machine([state(1, jazz.ENTRY | jazz.PUBLIC), state(2, jazz.PUBLIC, [stop])], {1: [2]})
+    m.priority = 17500
+
+    def script(frame, d, a):
+        if frame == 0:
+            d.enter_state(a, 1)
+        if frame == 3:
+            a.interrupt = True
+            d.request_state(a, 2, drv.WAITS_FOR_END)
+    d, a = run(m, 6, script)
+    assert [(f, x) for f, what, x in d.log if what == 'stop'] == [(4, (17500, F(0.1), sq.NOW))]  # the mark cuts
+    assert not a.interrupt and a.wait == drv.FREE
+    assert isinstance(a.tracks.tracks[17500].current.controller, sq.Reset)
+
+
+def test_an_unknown_parameter_is_chosen_like_chance_and_a_pattern_names_the_clip():
+    pattern = play(0, flags=0)
+    pattern.clip, pattern.pattern = (0, 0, CLIP << 32 | jazz.PATTERN), '{AnimationName}'
+    select = NS(kind='SoPn', parameter=NS(name=7), cases=[(0xA, [play(0xA, flags=0)]), (0xB, [pattern])])
+    m = machine([state(1, jazz.ENTRY | jazz.PUBLIC), state(2, jazz.PUBLIC, [select])], {1: [2]})
+    m.parameters = [NS(name=7, default=0xA)]
+    asked = []
+
+    def script(frame, d, a):
+        if frame == 0:
+            d.unknown = {7}
+            d.set_param_string(pkg.fnv32('AnimationName'), 'a_idle_neutral_loop_1')
+            d.enter_state(a, 1)
+        if frame == 3:
+            d.request_state(a, 2, drv.WAITS_FOR_END)
+    d, _ = run(m, 8, script, choose=lambda kind, w: asked.append((kind, len(w))) or 1)
+    assert asked == [('parameter', 3)] and d.params[7] == 0xB      # the two cases, or a value neither names
+    assert plays(d) == [(5, 0x3D7F317DED703364, sq.NOW)]          # the pattern's clip, a tick to load

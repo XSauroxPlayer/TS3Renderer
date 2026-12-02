@@ -73,14 +73,26 @@ esplicito, +0x4C sincronizzato; JOIN toglie il pubblico.
 ## Il grafo dello stato
 
 Le radici del grafo sono la lista `parents` del blocco S_DG. I nodi si eseguono in profondità: `Play` chiede il clip,
-`Rand` sceglie un esito (a caso), `SoPn` segue il caso col valore del parametro, `SNSN` fissa lo stato prossimo,
-`AcOp` (operazione 1) accende o spegne lo specchio dell'attore. Al primo `Play` il cui clip non è caricato il resto del
+`Stop` azzera la traccia, `Rand` sceglie un esito (a caso), `SoPn` segue il caso col valore del parametro, `SNSN`
+fissa lo stato prossimo, `AcOp` (operazione 1) accende o spegne lo specchio dell'attore. Al primo `Play` il cui clip non è caricato il resto del
 grafo va in attesa (+0x11C, «SACS/DecisionGraph/pending») e riparte all'aggiornamento in cui il caricamento è finito;
 il clip resta poi caricato. A fine grafo, uno stato pubblico che lascia l'attore libero rimette in agenda il driver
 (`FUN_00801cf0`).
 
 Dedotto dalle registrazioni, non letto: un `SNSN` non devia un attore che ha un arrivo (a 11758 il grafo di
 55A506B4 sceglierebbe un altro stato, l'attore prosegue verso 22706EE3).
+
+**Clip del play** (`FUN_007f83c0`, con i parametri del momento sia per suonare, `FUN_007f8b40`, sia per caricare,
+`FUN_007f8cd0`): un nodo la cui istanza finisce in `0x02D5DF12` prende il nome del clip dal suo pattern, ogni
+`{Nome}` sostituito dal parametro stringa Nome (`SetParamString`; un `?` finale lo rende facoltativo,
+`FUN_00800d20`), e la chiave è `(CLIP, 0, FNV64 del nome senza il bit alto)`. Così la macchina degli idle
+(E9A2077ED45629FF, stato C9FB4BDD, `{AnimationName}`) suona il clip che lo script ha scelto. Non modellata: la
+ricerca tra le varianti d'età di un clip (`FUN_007f5b30`, fino a 5 tentativi), che per un adulto non serve.
+
+**Stop** (0x7F6530): suona sulla traccia del nodo (`OWN_PRIORITY`) o della macchina il controllore d'azzeramento
+(vtable 0xFC35B0: non avanza, ogni tempo vale 0, scrive il nodo 33E02B1D), con la sfumatura d'ingresso del nodo così
+com'è e quella d'uscita −1. Va in coda solo col flag AT_END e un oggetto non marcato da un'interruzione; il segno
+d'interruzione si azzera comunque (`FUN_007ffd50`). L'attesa dell'attore non cambia.
 
 **Modo del play** (`FUN_007f8dc0`): in uno stato loop, senza arrivo da raggiungere, il clip va in coda solo col
 flag AT_END del nodo; altrimenti subito se l'oggetto è marcato da un'interruzione, in coda con AT_END a meno che
@@ -95,6 +107,13 @@ profondità, prima gli esiti più probabili) fino a una sequenza che riproduce l
 un tick. Col formato 8 confronta anche ogni turno dell'attore (tick, stati all'ingresso, attesa) e ogni
 aggiornamento del driver.
 
+Un driver acquisito prima della registrazione (i driver del viso e degli idle di un Sim nascono con il Sim) vuole il
+suo handle come quarto argomento, il primo argomento delle chiamate degli script su di lui; il driver del gioco è
+quello il cui attore per primo va verso lo stato che l'handle chiede. Il suo attore parte da dove lo trova il primo
+turno registrato (formato 8), con tutti i clip della macchina già caricati; i suoi parametri sono ignoti e si
+cercano come il caso: la prima volta che un `SoPn` legge un parametro mai impostato, il valore è una scelta tra i
+casi del nodo e un valore che nessun caso nomina.
+
 Scena `sit`, macchina 5C500C0DE441695C, Sim D43300F42DCF7BD0, scelte `[0, 5, 0, 0, 3, 0, 0, 0, 0, 0, 5]` in tutte e
 due:
 
@@ -105,14 +124,24 @@ Dopo che l'attore è arrivato nello stato d'uscita (grafo vuoto, niente da fare)
 successivi dello stesso clip (`a_idle_neutral_loop_1` a 11890) vengono dalla macchina degli idle e non si
 confrontano.
 
+Viso del Sim, macchina F145720134D0738E (priorità 17500), handle 206256A7, nel formato 8: **6 play su 6** (compreso
+lo `Stop` a 11759), **24 turni su 24**, **49 aggiornamenti su 49**. Il suo attore parte da 490F64F3 con attesa −1.
+
+Idle del Sim, macchina E9A2077ED45629FF, handle 20C1DA67: l'attore parte da A0482D0D; lo script chiede 7C345E4E
+(flag 0x1C0) e a ogni giro sceglie lui l'idle con `SetParamString AnimationName`. Nelle registrazioni fino al
+formato 8 le stringhe sono vuote (`docs/registratore.md`), quindi la verifica aspetta una registrazione nuova.
+
 ## Ancora fuori
 
-- **Aggiornamenti da fuori**: il gioco aggiorna il driver anche senza motivo nella macchina, circa ogni 29–33 tick
-  (11494, 11523, … nella registrazione del formato 8). Nella scena `sit` danno solo turni bloccati; la verifica li
-  forza e li conta. Chi li chiede non è letto.
+- **Aggiornamenti da fuori**: il gioco aggiorna tutti i driver di un Sim insieme, senza motivo nella macchina, ogni
+  27–32 tick (0,9–1,07 s; 11494, 11523, … nella registrazione del formato 8). Nelle scene viste danno solo turni
+  bloccati; la verifica li forza e li conta. Chi li chiede non è letto.
+- **Controllore che riscala il tempo** (vtable 0xFC3140, costruito a 0x56FAD0): avvolge un altro controllore e lo fa
+  andare a velocità data; la sua durata è quella interna divisa per la velocità. Il registratore non vede il
+  controllore interno, quindi per il modello dura 0: per l'altro Sim D43300F5E593A6F0 l'attore degli idle aspetta
+  nello stato loop (11305–11320) dietro uno di questi, il modello no.
 - **Caricamento**: quanto dura è stato della simulazione (I/O); nelle registrazioni sempre un tick.
-- Non visti, e quindi `NotImplementedError` o non modellati: macchine sincronizzate (+0x3C), JOIN, nodi `Stop`,
-  `Prop`, `SoDn`, operazioni sull'attore diverse dallo specchio, richieste con i flag 0x20, 0x200 o la priorità, la
+- Non visti, e quindi `NotImplementedError` o non modellati: macchine sincronizzate (+0x3C), JOIN, nodi
+  `Prop`, `SoDn`, i rami di `Play` e `Stop` per un altro attore o una macchina sincronizzata, operazioni sull'attore diverse dallo specchio, richieste con i flag 0x20, 0x200 o la priorità, la
   richiesta dello stato in cui l'attore già è, gli eventi dei clip («last needed event»: qui sempre già scattato), lo
   stato d'attesa 4, 5 e 6, i flag `Rand` 1, i play degli altri attori della macchina.
-- Le espressioni del viso sulla 17500 e `a_idle_neutral_loop_2` vengono da altre macchine (viso, idle).

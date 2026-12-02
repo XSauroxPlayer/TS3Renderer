@@ -2,7 +2,10 @@
 scripts' calls the game recorded (SetParam, EnterState, RequestState), with the object's other plays and its
 animation steps, and compares every play the driver makes with the game's: frame, clip, mode and request.
 
-    python tools/jazzwalk.py <file.ts3rec> <object id, hex> <machine instance, hex>
+    python tools/jazzwalk.py <file.ts3rec> <object id, hex> <machine instance, hex> [driver handle, hex]
+
+A driver acquired before the recording needs its handle (the first argument of the scripts' calls on it); its
+actor starts where its first recorded turn finds it (version 8).
 
 The game's chance (Random nodes, the choice among paths) is not computed: the choices are searched, depth first, for
 a sequence that reproduces the recorded plays; the search fails if none does. A clip takes one tick to load. With a
@@ -23,7 +26,7 @@ from engine import driver as drv
 from engine import jazz, pkg
 from engine import sequence as sq
 from engine.f32 import F
-from sequence import OWNER_ID_AT, controller
+from sequence import OWNER_ID_AT, RESET_VTABLE, controller
 
 MOVES = 2           # bit of the clip resource's flags (header +0x1C): the clip carries its object along
 
@@ -43,6 +46,8 @@ def clip_info(lib):
     def info(key):
         if key not in cache:
             data = lib.get(key[0], key[2])
+            if data is None:
+                raise Diverged(-1)      # a clip the game does not have: not the way it went
             c = clipmod.read(data)
             moves = bool(struct.unpack_from('<I', data, 0x1C)[0] & MOVES)
             cache[key] = (F(F(c.frame_count - 1) * F(c.frame_duration)), moves)
@@ -53,36 +58,64 @@ def clip_info(lib):
 class Replay:
     """The recording cut to what one driver needs."""
 
-    def __init__(self, rec: ts3rec.Recording, obj: int, instance: int):
+    def __init__(self, rec: ts3rec.Recording, obj: int, instance: int, handle: int | None = None):
         self.rec, self.obj = rec, obj
         self.machine = jazz.read(pkg.jazz().get(pkg.STATE_MACHINE, instance))
         clips = {c.clip for c in self.machine.chunks if c.kind == 'Play'}
         calls = [j for j in rec.jazz if j.frame is not None]
-        start = next(i for i, j in enumerate(calls) if j.name.startswith('AcquireDriver')
-                     and (j.args[0] | j.args[1] << 32) == obj and (j.args[2] | j.args[3] << 32) == instance)
-        self.handle = calls[start + 1].args[0]
-        self.first = calls[start].frame
         mine = [a for a in rec.anims if not a.kind.startswith('seq') and a.frame is not None
                 and struct.unpack_from('<Q', a.raw, OWNER_ID_AT)[0] == obj]
+        start = next((i for i, j in enumerate(calls) if j.name.startswith('AcquireDriver')
+                      and (j.args[0] | j.args[1] << 32) == obj and (j.args[2] | j.args[3] << 32) == instance), None)
+        before = start is None
+        if not before:
+            self.handle = calls[start + 1].args[0]
+            self.first = calls[start].frame
+        elif handle is None:
+            raise SystemExit('the driver was acquired before the recording: give its handle')
+        else:
+            # Acquired before the recording: the actor is bound from the start, where its first turn says it was.
+            self.handle, start = handle, 0
+            self.first = min(a.frame for a in mine)
         comps = {a.self for a in mine}
+        # The clips of Play nodes that a pattern names come from the scripts' strings.
+        clips |= {(pkg.CLIP, 0, pkg.clip_instance(j.strings[0])) for j in calls
+                  if j.name == 'SetParamString' and j.args[0] == self.handle and j.strings[0]}
         release = next((j.frame for j in calls[start:] if j.name == 'ReleaseDriver' and j.args[0] == self.handle),
                        None)
         self.last = release if release is not None else max(a.frame for a in mine)
-        self.ours = [a for a in mine if a.kind == 'play' and a.clip in clips and self.first <= a.frame <= self.last]
+        # A Stop node plays the reset controller on the track of the machine or of its node.
+        resets = {c.priority if c.flags & jazz.OWN_PRIORITY else self.machine.priority
+                  for c in self.machine.chunks if c.kind == 'Stop'}
+        self.ours = [a for a in mine if a.kind == 'play' and self.first <= a.frame <= self.last
+                     and (a.clip in clips or a.controller_vtable == RESET_VTABLE and a.args[0] in resets)]
         ours = {id(a) for a in self.ours}
         events = [(a.qpc, 'anim', a) for a in mine if id(a) not in ours]
         events += [(s.qpc, 'step', s) for s in rec.steps if s.comp in comps and s.frame is not None]
         events += [(j.qpc, 'call', j) for j in calls if j.args and j.args[0] == self.handle]
         self.events = sorted((e for e in events if e[2].frame <= self.last), key=lambda e: e[0])
         self.clip_info = clip_info(pkg.game())
-        # Version 8: the frames the game updated this driver. An update the model does not schedule comes from
-        # outside the machine (it is forced, and counted).
+        # Version 8: the game's driver is the one whose actor first heads for the state this handle first asks
+        # for; the frames the game updated it. An update the model does not schedule comes from outside the
+        # machine (it is forced, and counted).
         names = {c.name for c in self.machine.states}
-        turn = next((i for i in rec.inside if i.kind == 'actor' and any(h in names for h in i.states)), None)
+        ask = next(j for j in calls if j.args and j.args[0] == self.handle and j.name in ('EnterState', 'RequestState'))
+        self.actor_name = ask.args[1]
+        turn = next((i for i in rec.inside if i.kind == 'actor' and i.frame >= ask.frame and i.states[3] == ask.args[2]
+                     and all(h in names for h in i.states if h)), None)
         self.sim_actor, self.driver = (turn.actor, turn.self) if turn else (None, None)
         self.game_updates = {i.frame for i in rec.inside if i.kind == 'driver' and i.self == self.driver}
+        self.initial = None
+        if before:
+            if turn is None:
+                raise SystemExit('the driver was acquired before the recording and has no recorded turn')
+            first = next(i for i in rec.inside if i.kind == 'actor' and i.actor == turn.actor)
+            self.initial = first.states[0], first.states[1], first.wait[0]
 
     def recorded(self, a: ts3rec.Anim) -> tuple:
+        if a.clip is None:
+            f = a.floats()
+            return a.frame, None, a.args[2], (a.args[0], f[3], f[4], 0, False, False), False
         return a.frame, a.clip, a.args[2], jazzplay.asked(a), bool(a.clip_state[0x29])
 
     def run(self, choices: list[int], check: bool = True):
@@ -107,6 +140,16 @@ class Replay:
                 if isinstance(c, drv.Watched):
                     live.setdefault(ident, c)
 
+        if self.initial:
+            current, loop, wait = self.initial
+            actor = d.bind(self.actor_name, tracks)
+            actor.current = d.states[current]
+            actor.loop = d.states[loop] if loop else None
+            actor.last_public = actor.current if actor.current.public else None
+            actor.wait = wait
+            # What it loaded before is unknown: taken as all of its clips. Its parameters are unknown: searched.
+            d.ready_at = {c.clip: 0 for c in self.machine.chunks if c.kind == 'Play'}
+            d.unknown = set(d.params)
         at, frame = 0, self.events[0][2].frame
         self.forced = []
         while frame <= self.last:
@@ -138,16 +181,16 @@ class Replay:
                 elif e.name == 'SetActor':
                     if e.args[2] | e.args[3] << 32 == self.obj and actor is None:
                         actor = d.bind(e.args[1], tracks)
-                elif e.name in ('SetParam', 'SetParamString'):
+                elif e.name == 'SetParam':
                     d.set_param(e.args[1], e.args[2])
+                elif e.name == 'SetParamString':
+                    d.set_param_string(e.args[1], e.strings[0])
                 elif e.name == 'EnterState' and actor is not None and e.args[1] == actor.name:
                     d.enter_state(actor, e.args[2])
                 elif e.name == 'RequestState' and actor is not None and e.args[1] == actor.name:
                     d.request_state(actor, e.args[2], e.args[3])
                 watch()
-            plays = [(f, x) for f, what, x in d.log if what == 'play']
-            made = [(f, r.clip, mode, (r.priority, r.blend_in, r.blend_out, r.loops, r.interruptible, r.hold),
-                     r.mirrored) for f, (r, mode) in plays]
+            made = [made_play(f, what, x) for f, what, x in d.log if what in ('play', 'stop')]
             if self.end is None and actor is not None and finished(actor):
                 self.end = frame
             if check:
@@ -156,6 +199,15 @@ class Replay:
                     raise Diverged(frame)
             frame += 1
         return d, made, want
+
+
+def made_play(frame: int, what: str, x) -> tuple:
+    """A play of the driver's log as Replay.recorded gives the game's: a Stop node's has no clip."""
+    if what == 'stop':
+        priority, blend_in, mode = x
+        return frame, None, mode, (priority, blend_in, -1.0, 0, False, False), False
+    r, mode = x
+    return frame, r.clip, mode, (r.priority, r.blend_in, r.blend_out, r.loops, r.interruptible, r.hold), r.mirrored
 
 
 def finished(actor: drv.Actor) -> bool:
@@ -214,8 +266,9 @@ def inner(replay: Replay, d: drv.Driver) -> int:
     print('driver updates from outside the machine:', ' '.join(map(str, replay.forced)) or 'none')
     end = replay.end if replay.end is not None else replay.last
     game_turns = [(i.frame, tuple(i.states), i.wait[0]) for i in replay.rec.inside
-                  if i.kind == 'actor' and i.actor == actor and i.frame <= end]
-    game_updates = [i.frame for i in replay.rec.inside if i.kind == 'driver' and i.self == me and i.frame <= end]
+                  if i.kind == 'actor' and i.actor == actor and i.frame is not None and i.frame <= end]
+    game_updates = [i.frame for i in replay.rec.inside
+                    if i.kind == 'driver' and i.self == me and i.frame is not None and i.frame <= end]
     hashes = lambda t: tuple(0 if s is None else s.name for s in t)
     my_turns = [(f, hashes(x[:4]), x[4]) for f, what, x in d.log if what == 'turn' and f <= end]
     my_updates = [f for f, what, _ in d.log if what == 'update' and f <= end]
@@ -232,12 +285,13 @@ def inner(replay: Replay, d: drv.Driver) -> int:
 
 
 def main() -> int:
-    if len(sys.argv) != 4:
+    if len(sys.argv) not in (4, 5):
         print(__doc__)
         return 2
     rec = ts3rec.read(sys.argv[1])
-    replay = Replay(rec, int(sys.argv[2], 16), int(sys.argv[3], 16))
+    replay = Replay(rec, *(int(a, 16) for a in sys.argv[2:]))
     name = timeline.Namer()
+    label = lambda key: 'reset' if key is None else name(struct.pack('<IIQ', *key))
     choices = search(replay)
     if choices is None:
         # show how far the closest run went: the run without a search, choosing the likeliest outcome
@@ -250,23 +304,23 @@ def main() -> int:
         for m, w in zip(made + [None] * len(want), want + [None] * len(made)):
             if m is None and w is None:
                 break
-            show = lambda x: '-' if x is None else f'{x[0]} mode {x[2]} {name(struct.pack("<IIQ", *x[1]))}'
+            show = lambda x: '-' if x is None else f'{x[0]} mode {x[2]} {label(x[1])}'
             print(f'{show(m):60} {show(w)}' + ('' if m and w and same([m], [w]) else '   <<'))
         for f, what, x in d.log:
             if what != 'update' and frame - 40 <= f <= frame + 2:
-                print(f, what, x if what == 'turn' else (x[1], name(struct.pack('<IIQ', *x[0].clip))))
+                print(f, what, (x[1], label(x[0].clip)) if what == 'play' else x)
         return 1
     d, made, want = replay.run(choices, check=False)
     after = [w for w in want if replay.end is not None and w[0] > replay.end]
     want = [w for w in want if w not in after]
     print('choices', choices)
     for m in made:
-        print(f'{m[0]} mode {m[2]} {name(struct.pack("<IIQ", *m[1]))}' + (' mirrored' if m[4] else ''))
+        print(f'{m[0]} mode {m[2]} {label(m[1])}' + (' mirrored' if m[4] else ''))
     print('plays', len(made), 'equal' if same(made, want) else 'DIFFERENT')
     differences = inner(replay, d)
     if after:
         print(f'after the actor left the machine at frame {replay.end}, not compared:',
-              ', '.join(f'{w[0]} {name(struct.pack("<IIQ", *w[1]))}' for w in after))
+              ', '.join(f'{w[0]} {label(w[1])}' for w in after))
     return 0 if same(made, want) and not differences else 1
 
 

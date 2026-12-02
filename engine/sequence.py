@@ -95,6 +95,22 @@ class Hold:
         return Out('leaving', children=[inner]) if inner else None
 
 
+class Reset:
+    """The controller of a Jazz Stop node (vtable 0xFC35B0, made at 0x571040): it plays for no time and writes the
+    node that resets the pose (33E02B1D)."""
+
+    def update(self, dt: F) -> None:
+        pass
+
+    def remaining(self) -> F:
+        return ZERO
+
+    left = remaining
+
+    def node(self) -> Out:
+        return Out('reset')
+
+
 class Transition:
     """TransitionController: from one controller to another in `duration` seconds. Not running while weight < 0."""
 

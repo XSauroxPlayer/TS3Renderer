@@ -6,8 +6,11 @@ does not hold fails instead of giving wrong data. Names are stored as FNV-1 32 h
 (pkg.fnv32). The layouts are the public ones (Sims 3 wiki, s3pi), checked here on every machine of the game."""
 from __future__ import annotations
 
+import re
 import struct
 from types import SimpleNamespace
+
+from . import pkg
 
 STATE_MACHINE = 0x02D5DF13
 KINDS = {0x02D5DF13: 'S_SM', 0x02EEDAFE: 'S_St', 0x02EEDB18: 'S_DG', 0x02EEDB2F: 'S_AD', 0x02EEDB46: 'S_PD',
@@ -20,6 +23,7 @@ END = 0xDEADBEEF        # closes the lists of a chunk
 AT_END, LOOPS, OWN_PRIORITY, INTERRUPTIBLE, BLEND_OUT, HOLD_POSE = 1, 2, 4, 0x80, 0x100, 0x8000
 FLAGS_IN_NODE = 0x104   # Play version from which LOOPS is the node's and not the clip's
 SET_MIRROR = 1          # actor operation: the actor's clips are mirrored while the operand is not 0
+PATTERN = 0x02D5DF12    # low word of the clip instance of a Play node whose clip its pattern names
 
 
 class _Stream:
@@ -140,6 +144,17 @@ def _chunk(kind: str, data: bytes) -> SimpleNamespace:
     if s.at != len(data):
         raise ValueError(f'{kind}: {s.at} of {len(data)} bytes read')
     return c
+
+
+def clip_key(play: SimpleNamespace, strings: dict[int, str]) -> tuple | None:
+    """The clip a Play node asks for (FUN_007f83c0), with the machine's string parameters by name hash. A node whose
+    clip instance ends in PATTERN names its clip by its pattern, every `{Name}` (a trailing `?` makes it optional)
+    replaced by the string parameter Name (FUN_00800d20). None when that leaves no name. Not here: the search among
+    the age variants of a clip, which an adult's clip does not need."""
+    if play.clip[2] & 0xFFFFFFFF != PATTERN:
+        return play.clip
+    name = re.sub(r'\{([^{}]*)\}', lambda m: strings.get(pkg.fnv32(m.group(1).rstrip('?')), ''), play.pattern)
+    return (pkg.CLIP, 0, pkg.clip_instance(name)) if name else None
 
 
 def request(play: SimpleNamespace, mirrored: bool = False, priority: int = 10000, sim: bool = True) -> SimpleNamespace:

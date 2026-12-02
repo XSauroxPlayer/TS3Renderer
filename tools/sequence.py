@@ -24,7 +24,8 @@ from engine.f32 import F
 OWNER_ID_AT = 0x38      # in the raw request: the id of the object the component belongs to
 # In the clip controller's state (0x30 bytes from +0x5D0): mask, duration and loops, then the flag bytes.
 MASK_AT, LENGTH_AT, MIRRORED_AT, MOVES_AT, BACKWARDS_AT = 4, 0x18, 0x29, 0x2B, 0x2D
-KINDS = {tree.BLEND: 'blend', tree.LEAVING: 'leaving'}
+KINDS = {tree.BLEND: 'blend', tree.LEAVING: 'leaving', tree.RESET: 'reset'}
+RESET_VTABLE = 0xFC35B0  # the controller of a Jazz Stop node
 
 
 class Foreign:
@@ -47,7 +48,7 @@ class Foreign:
 
 def controller(a: ts3rec.Anim):
     if not a.clip:
-        return Foreign(a.controller_vtable)
+        return sq.Reset() if a.controller_vtable == RESET_VTABLE else Foreign(a.controller_vtable)
     s = a.clip_state
     length, loops = struct.unpack_from('<fI', s, LENGTH_AT)
     return sq.Clip(a.clip, length, loops, mirrored=bool(s[MIRRORED_AT]),

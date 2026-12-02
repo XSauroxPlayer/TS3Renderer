@@ -68,7 +68,8 @@ constexpr uint32_t kPoseLocal = 0x34, kPoseBones = 0x52, kPoseHeadBytes = 0x60, 
 constexpr uint32_t kRvaFrameWrite = 0x36C960;
 // Jazz requests of the scripts: the native ends of ScriptCore.SACS (icall_ScriptCore_SACS__SACS_*Impl), __cdecl.
 // args = stack dwords (a ulong or an ObjectGuid takes two, a ResourceKey four: instance, type, group); strings = bit
-// per dword that holds a MonoString* (int32 length at +8, UTF-16 chars at +0xC).
+// per dword that holds a MonoString*. The game's strings have no sync word: int32 length at +4, UTF-16 chars at +8
+// (the SACS host reads them so: slot 0x58, 0xD711B0, gives the chars; slot 0x5C, 0xD711C0, the length).
 struct JazzCall { const char* name; uint32_t rva; uint8_t args; uint8_t strings; };
 constexpr JazzCall kJazzCalls[] = {
     { "AcquireDriver", 0x3684C0, 7, 0 },         // host id, machine instance, group, type, priority, callback
@@ -90,7 +91,7 @@ constexpr JazzCall kJazzCalls[] = {
     { "SetRig", 0x368E90, 6, 0 } };
 constexpr uint32_t kJazzCallCount = sizeof(kJazzCalls) / sizeof(kJazzCalls[0]);
 constexpr uint32_t kJazzArgs = 8, kMaxJazzString = 256;
-constexpr uint32_t kMonoStringLength = 8, kMonoStringChars = 0xC;
+constexpr uint32_t kMonoStringLength = 4, kMonoStringChars = 8;
 
 // Animation requests, simulation side (docs/registratore.md). The animation component (interface at component + 8,
 // vtable 0x10443A0): Play = bool __thiscall(priority, controller, mode, float blendIn, float blendOut, byte, sync

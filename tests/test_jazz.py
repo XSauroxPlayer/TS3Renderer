@@ -3,7 +3,7 @@ import struct
 
 import pytest
 
-from engine import jazz
+from engine import jazz, pkg
 
 END = 0xDEADBEEF
 PRIVATE = 0x10000000
@@ -69,3 +69,14 @@ def test_request_of_a_play_node():
     play.version = 0x103
     with pytest.raises(NotImplementedError):
         jazz.request(play)
+
+
+def test_a_pattern_names_the_clip_from_a_string_parameter():
+    play, = jazz.read(machine()).states[0].graph.children
+    assert jazz.clip_key(play, {}) == play.clip
+    play.clip, play.pattern = (0, 0, 0x6B20C4F3 << 32 | jazz.PATTERN), '{AnimationName}'
+    name = pkg.fnv32('AnimationName')
+    assert jazz.clip_key(play, {name: 'a_idle_neutral_loop_1'}) == (pkg.CLIP, 0, 0x3D7F317DED703364)
+    assert jazz.clip_key(play, {}) is None
+    play.pattern = 'a_{Style?}_x'
+    assert jazz.clip_key(play, {}) == (pkg.CLIP, 0, pkg.clip_instance('a__x'))

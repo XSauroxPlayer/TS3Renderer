@@ -12,7 +12,8 @@ ABORTED. It moves only when FREE or ABORTED. Its clips set the state through its
 `started` on a clip's first update, `progress` on later updates near its end, `ended` when it is over.
 
 What the game decides by chance (Random nodes, the choice among paths) and how long a clip takes to load are not
-computed: `choose(kind, weights)` returns the index of the outcome and `load_ticks()` the ticks a load takes."""
+computed: `choose(kind, weights)` returns the index of the outcome and `load_ticks()` the ticks a load takes. A
+parameter in `unknown` (set before anyone watched) is chosen the same way the first time a graph reads it."""
 from __future__ import annotations
 
 from collections import deque
@@ -229,6 +230,8 @@ class Driver:
         for s in self.states.values():
             s.transitions = [self.states[t.name] for t in s.chunk.transitions]
         self.params = {p.name: p.default for p in machine.parameters}
+        self.strings: dict[int, str] = {}       # string parameters (SetParamString), by name hash
+        self.unknown: set[int] = set()          # parameters whose value nobody knows: chosen like chance when read
         self.actors: list[Actor] = []
         self.frame = 0
         self.ready_at: dict[tuple, int] = {}    # clip key -> frame from which it is loaded
@@ -251,6 +254,18 @@ class Driver:
 
     def set_param(self, name: int, value: int) -> None:
         self.params[name] = value
+        self.unknown.discard(name)
+
+    def set_param_string(self, name: int, text: str) -> None:
+        self.strings[name] = text
+
+    def clip_key(self, node: SimpleNamespace) -> tuple:
+        """The clip of a Play node with the parameters as they are now (FUN_007f8b40 to play, FUN_007f8cd0 to
+        load)."""
+        key = jazz.clip_key(node, self.strings)
+        if key is None:
+            raise NotImplementedError('a Play whose pattern names no clip')
+        return key
 
     def enter_state(self, actor: Actor, state: int) -> None:
         """FUN_00802950."""
@@ -358,7 +373,7 @@ class Driver:
             for s in path:
                 for node in s.graph.children if s.graph else ():
                     if node.kind == 'Play':
-                        self.load(node.clip)
+                        self.load(self.clip_key(node))
 
     # ---- the actor ----
     def touch(self, actor: Actor, flag: bool) -> None:
@@ -570,10 +585,14 @@ class Driver:
                 continue
             kind = node.kind
             if kind == 'Play':
-                if not self.loaded(node.clip):
-                    self.load(node.clip)
+                key = self.clip_key(node)
+                if not self.loaded(key):
+                    self.load(key)
                     return [node] + work
                 self.play(actor, node)
+                work[:0] = node.next
+            elif kind == 'Stop':
+                self.stop(actor, node)
                 work[:0] = node.next
             elif kind == 'AcOp':
                 if node.operation != jazz.SET_MIRROR:
@@ -586,7 +605,12 @@ class Driver:
                 weights = [w for w, _ in node.outcomes]
                 work[:0] = node.outcomes[self.choose('random', weights)][1]
             elif kind == 'SoPn':
-                value = self.params.get(node.parameter.name)
+                name = node.parameter.name
+                if name in self.unknown:
+                    self.unknown.discard(name)
+                    values = [v for v, _ in node.cases] + [None]     # None: a value no case names
+                    self.params[name] = values[self.choose('parameter', [1.0] * len(values))]
+                value = self.params.get(name)
                 work[:0] = next((refs for v, refs in node.cases if v == value), [])
             elif kind == 'SNSN':
                 # Inferred from the recordings: a next state does not turn an actor that heads for a target.
@@ -601,6 +625,7 @@ class Driver:
         an interrupting request cuts what plays, and AT_END waits unless what the track will play last may be cut."""
         mirrored = actor.mirrored
         req = jazz.request(node, mirrored, self.machine.priority, actor.sim)
+        req.clip = self.clip_key(node)
         queue = bool(node.flags & jazz.AT_END)
         if actor.loop is None or actor.heading or actor.left_loop:
             if actor.interrupt:
@@ -609,9 +634,9 @@ class Driver:
             elif queue:
                 queue = not actor.tracks.interruptible(req.priority)
         mode = sq.QUEUE if queue else sq.NOW
-        duration, moves = self.clip_info(node.clip)
+        duration, moves = self.clip_info(req.clip)
         self.ids += 1
-        clip = Watched(self.ids, actor.watcher, node.clip, duration, req.loops, req.mirrored, req.mask, moves,
+        clip = Watched(self.ids, actor.watcher, req.clip, duration, req.loops, req.mirrored, req.mask, moves,
                        req.interruptible)
         actor.watcher.entries[clip.ident] = Entry()
         self.set_wait(actor, QUEUED)
@@ -619,6 +644,17 @@ class Driver:
         self.log.append((self.frame, 'play', (req, mode)))
         actor.tracks.play(req.priority, mode, clip, req.blend_in, req.blend_out, hold=req.hold,
                           interruptible=req.interruptible)
+
+
+    def stop(self, actor: Actor, node: SimpleNamespace) -> None:
+        """0x7F6530: a Stop node fades its track to the reset pose, with its own blend in and no blend out. It waits
+        for what plays only with AT_END and an object not marked by an interruption; the mark is cleared either way
+        (FUN_007ffd50). The actor's wait does not change."""
+        interrupted, actor.interrupt = actor.interrupt, False
+        priority = node.priority if node.flags & jazz.OWN_PRIORITY else self.machine.priority
+        mode = sq.QUEUE if node.flags & jazz.AT_END and not interrupted else sq.NOW
+        self.log.append((self.frame, 'stop', (priority, F(node.blend_in), mode)))
+        actor.tracks.play(priority, mode, sq.Reset(), node.blend_in, sq.UNSET)
 
 
 def live(tracks: sq.Tracks) -> dict:
