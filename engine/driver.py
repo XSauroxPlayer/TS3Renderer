@@ -12,8 +12,9 @@ ABORTED. It moves only when FREE or ABORTED. Its clips set the state through its
 `started` on a clip's first update, `progress` on later updates near its end, `ended` when it is over.
 
 What the game decides by chance (Random nodes, the choice among paths) and how long a clip takes to load are not
-computed: `choose(kind, weights)` returns the index of the outcome and `load_ticks()` the ticks a load takes. A
-parameter in `unknown` (set before anyone watched) is chosen the same way the first time a graph reads it."""
+computed: `choose(kind, weights)` returns the index of the outcome and `load_ticks(clip)` the ticks a load takes (0
+for a clip the game already holds). A parameter in `unknown` (set before anyone watched) is chosen the same way the
+first time a graph reads it."""
 from __future__ import annotations
 
 from collections import deque
@@ -225,7 +226,7 @@ class Driver:
     with the actor's states at entry and its wait, 'play' with the request."""
 
     def __init__(self, machine: SimpleNamespace, clip_info: Callable, choose: Callable,
-                 load_ticks: Callable[[], int] = lambda: 1):
+                 load_ticks: Callable[[tuple], int] = lambda clip: 1):
         self.machine, self.clip_info, self.choose, self.load_ticks = machine, clip_info, choose, load_ticks
         self.states = {c.name: State(c) for c in machine.states}
         for s in self.states.values():
@@ -358,7 +359,7 @@ class Driver:
     # ---- loading ----
     def load(self, key: tuple) -> None:
         if key not in self.ready_at:
-            self.ready_at[key] = self.frame + self.load_ticks()
+            self.ready_at[key] = self.frame + self.load_ticks(key)
 
     def loaded(self, key: tuple | None = None) -> bool:
         """FUN_007f3f90 for the whole context, or one clip."""
@@ -622,43 +623,54 @@ class Driver:
                 raise NotImplementedError(f'graph node {kind}')
         return []
 
+    def node_actor(self, actor: Actor, node: SimpleNamespace) -> Actor | None:
+        """The actor a Play or Stop node names (the one whose graph runs if it names none); None if not bound."""
+        return self.actor(node.actor.name) if node.actor else actor
+
     def play(self, actor: Actor, node: SimpleNamespace) -> None:
         """FUN_007f8dc0: in a loop state the clip waits for what plays only if the node says so (AT_END); elsewhere
-        an interrupting request cuts what plays, and AT_END waits unless what the track will play last may be cut."""
-        mirrored = actor.mirrored
-        req = jazz.request(node, mirrored, self.machine.priority, actor.sim)
+        an interrupting request cuts what plays, and AT_END waits unless what the track will play last may be cut.
+        A node may name another actor of the machine: the clip goes to that actor's tracks, and the actor whose
+        graph runs watches it without waiting for it (seen in the fridge recording)."""
+        target = self.node_actor(actor, node)
+        if target is None:
+            return
+        req = jazz.request(node, target.mirrored, self.machine.priority, target.sim)
         req.clip = self.clip_key(node)
         if node.flags & SYNC_BITS != SYNC_BITS and req.blend_in < 0:
             req.blend_in = 0.0      # the play goes through the synchronization group, which takes no unset blend in
         queue = bool(node.flags & jazz.AT_END)
         if actor.loop is None or actor.heading or actor.left_loop:
-            if actor.interrupt:
-                actor.interrupt = False
+            if target.interrupt:
+                target.interrupt = False
                 queue = False
             elif queue:
-                queue = not actor.tracks.interruptible(req.priority)
+                queue = not target.tracks.interruptible(req.priority)
         mode = sq.QUEUE if queue else sq.NOW
         duration, moves = self.clip_info(req.clip)
         self.ids += 1
         clip = Watched(self.ids, actor.watcher, req.clip, duration, req.loops, req.mirrored, req.mask, moves,
                        req.interruptible)
         actor.watcher.entries[clip.ident] = Entry()
-        self.set_wait(actor, QUEUED)
-        actor.watcher.watched = clip.ident
+        if target is actor:
+            self.set_wait(actor, QUEUED)
+            actor.watcher.watched = clip.ident
         self.log.append((self.frame, 'play', (req, mode)))
-        actor.tracks.play(req.priority, mode, clip, req.blend_in, req.blend_out, hold=req.hold,
-                          interruptible=req.interruptible)
-
+        target.tracks.play(req.priority, mode, clip, req.blend_in, req.blend_out, hold=req.hold,
+                           interruptible=req.interruptible)
 
     def stop(self, actor: Actor, node: SimpleNamespace) -> None:
         """0x7F6530: a Stop node fades its track to the reset pose, with its own blend in and no blend out. It waits
         for what plays only with AT_END and an object not marked by an interruption; the mark is cleared either way
         (FUN_007ffd50). The actor's wait does not change."""
-        interrupted, actor.interrupt = actor.interrupt, False
+        target = self.node_actor(actor, node)
+        if target is None:
+            return
+        interrupted, target.interrupt = target.interrupt, False
         priority = node.priority if node.flags & jazz.OWN_PRIORITY else self.machine.priority
         mode = sq.QUEUE if node.flags & jazz.AT_END and not interrupted else sq.NOW
         self.log.append((self.frame, 'stop', (priority, F(node.blend_in), mode)))
-        actor.tracks.play(priority, mode, sq.Reset(), node.blend_in, sq.UNSET)
+        target.tracks.play(priority, mode, sq.Reset(), node.blend_in, sq.UNSET)
 
 
 def live(tracks: sq.Tracks) -> dict:

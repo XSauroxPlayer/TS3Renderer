@@ -8,8 +8,9 @@ A driver acquired before the recording needs its handle (the first argument of t
 actor starts where its first recorded turn finds it (version 8).
 
 The game's chance (Random nodes, the choice among paths) is not computed: the choices are searched, the likeliest first, for
-a sequence that reproduces the recorded plays; the search fails if none does. A clip takes one tick to load. With a
-version 8 recording the actor's turns (frame, states at entry, wait) are compared too."""
+a sequence that reproduces the recorded plays; the search fails if none does. A clip takes one tick to load, or none if
+the game already held it (searched too). With a version 8 recording the actor's turns (frame, states at entry, wait)
+are compared too."""
 from __future__ import annotations
 
 import heapq
@@ -65,8 +66,6 @@ class Replay:
         self.machine = jazz.read(pkg.jazz().get(pkg.STATE_MACHINE, instance))
         clips = {c.clip for c in self.machine.chunks if c.kind == 'Play'}
         calls = [j for j in rec.jazz if j.frame is not None]
-        mine = [a for a in rec.anims if not a.kind.startswith('seq') and a.frame is not None
-                and struct.unpack_from('<Q', a.raw, OWNER_ID_AT)[0] == obj]
         start = next((i for i, j in enumerate(calls) if j.name.startswith('AcquireDriver')
                       and (j.args[0] | j.args[1] << 32) == obj and (j.args[2] | j.args[3] << 32) == instance), None)
         before = start is None
@@ -81,14 +80,23 @@ class Replay:
         else:
             # Acquired before the recording: the actor is bound from the start, where its first turn says it was.
             self.handle, start = handle, 0
-            self.first = min(a.frame for a in mine)
-        comps = {a.self for a in mine}
+        # Every object the scripts bind to this driver: its plays go to that object's tracks.
+        self.objects = {obj} | {j.args[2] | j.args[3] << 32 for j in calls[start:]
+                                if j.name == 'SetActor' and j.args[0] == self.handle}
+        sims = {m.object_id for m in ts3rec.manifest(rec) if m.cls.endswith('.Sim')}
+        self.sims = {o: o == obj or o in sims for o in self.objects}
+        owner = lambda a: struct.unpack_from('<Q', a.raw, OWNER_ID_AT)[0]
+        mine = [a for a in rec.anims if not a.kind.startswith('seq') and a.frame is not None
+                and owner(a) in self.objects]
+        if before:
+            self.first = min(a.frame for a in mine if owner(a) == obj)
+        self.comps = {a.self: owner(a) for a in mine}
         # The clips of Play nodes that a pattern names come from the scripts' strings.
         clips |= {(pkg.CLIP, 0, pkg.clip_instance(j.strings[0])) for j in calls
                   if j.name == 'SetParamString' and j.args[0] == self.handle and j.strings[0]}
         release = next((j.frame for j in calls[start:] if j.name == 'ReleaseDriver' and j.args[0] == self.handle),
                        None)
-        self.last = release if release is not None else max(a.frame for a in mine)
+        self.last = release if release is not None else max(a.frame for a in mine if owner(a) == obj)
         # A Stop node plays the reset controller on the track of the machine or of its node.
         resets = {c.priority if c.flags & jazz.OWN_PRIORITY else self.machine.priority
                   for c in self.machine.chunks if c.kind == 'Stop'}
@@ -96,7 +104,7 @@ class Replay:
                      and (a.clip in clips or a.controller_vtable == RESET_VTABLE and a.args[0] in resets)]
         ours = {id(a) for a in self.ours}
         events = [(a.qpc, 'anim', a) for a in mine if id(a) not in ours]
-        events += [(s.qpc, 'step', s) for s in rec.steps if s.comp in comps and s.frame is not None]
+        events += [(s.qpc, 'step', s) for s in rec.steps if s.comp in self.comps and s.frame is not None]
         events += [(j.qpc, 'call', j) for j in calls if j.args and j.args[0] == self.handle]
         self.events = sorted((e for e in events if e[2].frame <= self.last), key=lambda e: e[0])
         self.clip_info = clip_info(pkg.game())
@@ -106,7 +114,7 @@ class Replay:
         names = {c.name for c in self.machine.states}
         ask = next(j for j in calls if j.args and j.args[0] == self.handle and j.name in ('EnterState', 'RequestState'))
         self.actor_name = ask.args[1]
-        turn = next((i for i in rec.inside if i.kind == 'actor' and i.frame >= ask.frame and i.states[3] == ask.args[2]
+        turn = next((i for i in rec.inside if i.kind == 'actor' and i.frame is not None and i.frame >= ask.frame and i.states[3] == ask.args[2]
                      and all(h in names for h in i.states if h)), None)
         self.sim_actor, self.driver = (turn.actor, turn.self) if turn else (None, None)
         self.game_updates = {i.frame for i in rec.inside if i.kind == 'driver' and i.self == self.driver}
@@ -133,21 +141,26 @@ class Replay:
             except StopIteration:
                 raise NeedChoice(weights) from None
 
-        d = drv.Driver(self.machine, self.clip_info, choose)
+        # Whether a clip is already in memory is not recorded: one tick to load it, or none if it is.
+        d = drv.Driver(self.machine, self.clip_info, choose, lambda clip: 1 - choose('load', [3.0, 1.0]))
         self.end = None
-        tracks = sq.Tracks(sim=True)
+        tracks = {o: sq.Tracks(sim=sim) for o, sim in self.sims.items()}
+        owner = lambda a: struct.unpack_from('<Q', a.raw, OWNER_ID_AT)[0]
         actor, live = None, {}
         want = [self.recorded(a) for a in self.ours]
         made = []
 
+        def alive() -> dict:
+            return {k: c for t in tracks.values() for k, c in drv.live(t).items()}
+
         def watch():
-            for ident, c in drv.live(tracks).items():
+            for ident, c in alive().items():
                 if isinstance(c, drv.Watched):
                     live.setdefault(ident, c)
 
         if self.initial:
             current, loop, wait = self.initial
-            actor = d.bind(self.actor_name, tracks)
+            actor = d.bind(self.actor_name, tracks[self.obj])
             actor.current = d.states[current]
             actor.loop = d.states[loop] if loop else None
             actor.last_public = actor.current if actor.current.public else None
@@ -168,8 +181,8 @@ class Replay:
                 at += 1
                 if kind == 'step':
                     watch()
-                    tracks.update(e.dt)
-                    gone = drv.live(tracks)
+                    tracks[self.comps[e.comp]].update(e.dt)
+                    gone = alive()
                     for ident, c in list(live.items()):
                         if ident not in gone:
                             del live[ident]
@@ -177,23 +190,31 @@ class Replay:
                                 c.over = True
                                 c.watcher.ended(c)
                 elif kind == 'anim':
+                    t = tracks[owner(e)]
                     if e.kind == 'play':
                         f = e.floats()
-                        tracks.play(e.args[0], e.args[2], controller(e), f[3], f[4], hold=bool(e.args[8]),
+                        t.play(e.args[0], e.args[2], controller(e), f[3], f[4], hold=bool(e.args[8]),
                                     sync=e.args[6], wait=e.args[7] == 1)
                     else:
-                        tracks.stop(None if e.kind == 'stop_all' else e.args[0])
+                        t.stop(None if e.kind == 'stop_all' else e.args[0])
                 elif e.name == 'SetActor':
-                    if e.args[2] | e.args[3] << 32 == self.obj and actor is None:
-                        actor = d.bind(e.args[1], tracks)
+                    o = e.args[2] | e.args[3] << 32
+                    if d.actor(e.args[1]) is None:
+                        bound = d.bind(e.args[1], tracks[o], self.sims[o])
+                        if o == self.obj and actor is None:
+                            actor = bound
+                        elif o != self.obj and choose('held', [1.0, 1.0]):
+                            # An object is stepped only while it animates: its last clip, over and not to be cut,
+                            # may still sit on its track from before the recording. Unknown, so searched.
+                            tracks[o].play(self.machine.priority, sq.NOW, sq.Clip(None, 0.0), 0.0, sq.UNSET)
                 elif e.name == 'SetParam':
                     d.set_param(e.args[1], e.args[2])
                 elif e.name == 'SetParamString':
                     d.set_param_string(e.args[1], e.strings[0])
-                elif e.name == 'EnterState' and actor is not None and e.args[1] == actor.name:
-                    d.enter_state(actor, e.args[2])
-                elif e.name == 'RequestState' and actor is not None and e.args[1] == actor.name:
-                    d.request_state(actor, e.args[2], e.args[3])
+                elif e.name == 'EnterState' and d.actor(e.args[1]) is not None:
+                    d.enter_state(d.actor(e.args[1]), e.args[2])
+                elif e.name == 'RequestState' and d.actor(e.args[1]) is not None:
+                    d.request_state(d.actor(e.args[1]), e.args[2], e.args[3])
                 watch()
             made = [made_play(f, what, x) for f, what, x in d.log if what in ('play', 'stop')]
             if self.end is None and actor is not None and finished(actor) and any(

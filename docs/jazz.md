@@ -97,7 +97,18 @@ d'interruzione si azzera comunque (`FUN_007ffd50`). L'attesa dell'attore non cam
 **Modo del play** (`FUN_007f8dc0`): in uno stato loop, senza arrivo da raggiungere, il clip va in coda solo col
 flag AT_END del nodo; altrimenti subito se l'oggetto è marcato da un'interruzione, in coda con AT_END a meno che
 ciò che la traccia suonerà per ultimo sia interrompibile (`FUN_0093ca00` → 0x566400), subito negli altri casi. Una
-priorità senza traccia conta come interrompibile. Il play mette l'attore a 1 e fa del clip quello atteso.
+priorità senza traccia conta come interrompibile (`FUN_00584080`). Il play mette l'attore a 1 e fa del clip quello
+atteso.
+
+**Play per un altro attore** (scena del frigo): un nodo `Play` o `Stop` nomina il suo attore (+0x78); il grafo di x
+suona così anche lo sportello (`Fridge`) e il cartone del gelato. Il clip va sulle tracce dell'oggetto legato a
+quell'attore, e su quelle si guarda l'interrompibilità (`FUN_00581870` sull'oggetto del play, `FUN_0055e030`, poi
+`FUN_0093ca00`); la richiesta prende lo specchio e il «è un Sim» di quell'attore. Il clip entra nella lista
+dell'osservatore dell'attore che fa il turno, ma l'attesa (1) e il clip atteso cambiano solo per un play
+sull'attore stesso: a 3949 gli avvisi di 0x3A1 (Sim) e 0x3A2 (sportello) arrivano entrambi all'osservatore di x,
+che aspetta 0x3A1. Un nodo che nomina un attore non legato non suona nulla. Un oggetto riceve passi d'animazione
+solo mentre anima (lo sportello da 3949 a 4084): fino al suo primo play la traccia può tenere l'ultimo clip di
+prima, finito e non interrompibile, e allora il play va in coda.
 
 **Sfumatura d'ingresso del play**: 0 nel nodo vale «non data» (−1); ma un play il cui nodo non ha entrambi i flag
 0x20 e 0x40 passa per il gruppo di sincronizzazione (`FUN_007f3bd0`, poi `FUN_00582650`), e lì una sfumatura
@@ -110,7 +121,10 @@ visti: il gioco chiede 0,0 (`a2o_chairLiving_sit_breathe_loop_x` a 5185 nella re
 script, con gli altri play dell'oggetto e i suoi passi, e confronta ogni play. Le scelte a caso si cercano, prima le
 sequenze più probabili (costo: meno il logaritmo della loro probabilità), fino a una che riproduce la registrazione:
 così un esito che riporta al suo stesso `Random` (in `AED14D45` della macchina `sit` e negli idle) non si segue
-all'infinito. Un clip si carica in un tick. Col formato 8 confronta anche ogni turno dell'attore (tick, stati all'ingresso, attesa) e ogni
+all'infinito. Un clip si carica in un tick, o in nessuno se il gioco lo tiene già (anche questo si cerca: a 3949
+i clip del frigo, mai suonati nella registrazione, escono nello stesso tick del turno). Ogni oggetto che gli script
+legano al driver (`SetActor` con lo stesso handle) ha le sue tracce; se la sua traccia alla priorità della macchina
+tiene ancora un clip di prima è un'altra incognita cercata. Col formato 8 confronta anche ogni turno dell'attore (tick, stati all'ingresso, attesa) e ogni
 aggiornamento del driver.
 
 Un driver acquisito prima della registrazione (i driver del viso e degli idle di un Sim nascono con il Sim) vuole il
@@ -158,8 +172,18 @@ ogni giro sceglie lui l'idle con `SetParamString AnimationName`, che lo stato C9
   andare a velocità data; la sua durata è quella interna divisa per la velocità. Il registratore non vede il
   controllore interno, quindi per il modello dura 0: per l'altro Sim D43300F5E593A6F0 l'attore degli idle aspetta
   nello stato loop (11305–11320) dietro uno di questi, il modello no.
-- **Caricamento**: quanto dura è stato della simulazione (I/O); nelle registrazioni sempre un tick.
+- **Caricamento**: quanto dura è stato della simulazione (I/O e cache): un tick, o nessuno per un clip già
+  tenuto.
+- **Gruppo di sincronizzazione fra oggetti** (scena del frigo, `20261202-092529_fridge.ts3rec`, macchina
+  7E92FB0B2A7DB996): il play dello sportello porta come master il controllore del Sim (argomenti 6 e 7 della
+  richiesta: master e flag d'attesa). In coda (`FUN_00567070`) un clip con flag d'attesa e master prende i flag 6 e
+  si registra presso il master (`FUN_00577560`); il richiamo `FUN_005674b0` gli toglie il flag 4, scarta la coda
+  fino a lui e lo avvia. Né il clip del Sim né quello dello sportello avanzano nel passo del tick 3949 (a 3964
+  valgono 0,5 s, 15 passi), e gli avvisi `started` arrivano dopo i passi di entrambi: il modello li fa avanzare
+  già a 3949 e chiude un tick prima (3982 contro 3983). Da leggere: chi chiama i richiami del registro di
+  sincronia, e quando. `engine/sequence.py` solleva ancora `NotImplementedError` per un clip che aspetta il suo
+  master; la verifica del frigo si ferma lì.
 - Non visti, e quindi `NotImplementedError` o non modellati: macchine sincronizzate (+0x3C), JOIN, nodi
-  `Prop`, `SoDn`, i rami di `Play` e `Stop` per un altro attore o una macchina sincronizzata, operazioni sull'attore diverse dallo specchio, richieste con i flag 0x20, 0x200 o la priorità, la
+  `Prop`, `SoDn`, i rami di `Play` e `Stop` per una macchina sincronizzata, operazioni sull'attore diverse dallo specchio, richieste con i flag 0x20, 0x200 o la priorità, la
   richiesta dello stato in cui l'attore già è, gli eventi dei clip («last needed event»: qui sempre già scattato), lo
-  stato d'attesa 4, 5 e 6, i flag `Rand` 1, i play degli altri attori della macchina.
+  stato d'attesa 4, 5 e 6, i flag `Rand` 1.

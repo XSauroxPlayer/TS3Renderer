@@ -9,9 +9,9 @@ from engine.f32 import F
 CLIP = 0x6B20C4F3
 
 
-def play(instance: int, flags: int = jazz.AT_END, nxt=()) -> NS:
+def play(instance: int, flags: int = jazz.AT_END, nxt=(), actor=None) -> NS:
     return NS(kind='Play', version=0x105, flags=flags, priority=10000, clip=(CLIP, 0, instance), mask=(0, 0, 0),
-              blend_in=0.0, blend_out=0.0, next=list(nxt))
+              blend_in=0.0, blend_out=0.0, next=list(nxt), actor=actor)
 
 
 def state(name: int, flags: int = 0, roots=()) -> NS:
@@ -144,7 +144,7 @@ def test_an_interrupting_request_cuts_what_plays():
 
 
 def test_a_stop_node_fades_the_track_to_the_reset_pose_and_clears_the_interruption():
-    stop = NS(kind='Stop', flags=jazz.AT_END, priority=10000, blend_in=0.1, next=[])
+    stop = NS(kind='Stop', flags=jazz.AT_END, priority=10000, blend_in=0.1, next=[], actor=None)
     m = machine([state(1, jazz.ENTRY | jazz.PUBLIC), state(2, jazz.PUBLIC, [stop])], {1: [2]})
     m.priority = 17500
 
@@ -196,3 +196,22 @@ def test_the_graph_runs_breadth_first_and_a_synchronized_play_takes_no_unset_ble
     assert plays(d) == [(5, 0xA, sq.NOW)] and frames == [5]
     (req, _), = [x for _, what, x in d.log if what == 'play']
     assert req.blend_in == 0.0      # the node's 0 means unset (-1), which the synchronization group makes 0
+
+
+def test_a_play_for_another_actor_goes_to_its_tracks_and_is_not_waited_for():
+    # The fridge machine: the Sim's graph also opens the fridge's door. The door clip goes to the fridge's tracks;
+    # the Sim waits for its own clip only, but its watcher lists both. A node naming an unbound actor plays nothing.
+    fridge, nobody = NS(name=0x8B5521B6), NS(name=0x9B35F2E5)
+    roots = [play(0xA, flags=0), play(0xB, flags=0, actor=fridge), play(0xC, flags=0, actor=nobody)]
+    m = machine([state(1, jazz.ENTRY | jazz.PUBLIC), state(2, jazz.PUBLIC, roots)], {1: [2]})
+    door = sq.Tracks(sim=False)
+
+    def script(frame, d, a):
+        if frame == 1:
+            d.bind(fridge.name, door, sim=False)
+            d.enter_state(a, 2)
+    d, a = run(m, 8, script)
+    assert [x[0].clip[2] for _, what, x in d.log if what == 'play'] == [0xA, 0xB]
+    assert {c.key[2] for c in drv.live(a.tracks).values() if isinstance(c, drv.Watched)} == {0xA}
+    assert {c.key[2] for c in drv.live(door).values() if isinstance(c, drv.Watched)} == {0xB}
+    assert len(a.watcher.entries) == 2 and a.watcher.watched == min(a.watcher.entries)
