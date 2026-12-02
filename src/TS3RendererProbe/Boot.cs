@@ -34,7 +34,7 @@ namespace TS3RendererProbe
             Register("ts3r_mark", "TS3Renderer: ts3r_mark <text> marks the running recording.", OnMark);
             Register("ts3r_stop", "TS3Renderer: ts3r_stop stops the running recording.", OnStop);
             Register("ts3r_clips", "TS3Renderer: ts3r_clips <seconds> <clip> [+clip ...] records the active Sim playing clips (+ = with blend).", OnClips);
-            Register("ts3r_scene", "TS3Renderer: ts3r_scene sit|computer|carry [seconds] records a golden scene.", OnScene);
+            Register("ts3r_scene", "TS3Renderer: ts3r_scene sit|computer|carry|fridge|hug [seconds] records a golden scene.", OnScene);
             Recorder.Info("commands registered");
         }
 
@@ -104,7 +104,7 @@ namespace TS3RendererProbe
                 float seconds = 25f;
                 if (parameters.Length > 1) float.TryParse(parameters[1].ToString(), out seconds);
                 Notify("TS3Renderer: " + (parameters.Length > 0 ? Scenes.Start(parameters[0].ToString(), seconds)
-                    : "ts3r_scene sit|computer|carry [seconds]"));
+                    : "ts3r_scene sit|computer|carry|fridge|hug [seconds]"));
             }
             catch (Exception ex)
             {

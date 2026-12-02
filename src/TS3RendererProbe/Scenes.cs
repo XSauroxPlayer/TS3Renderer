@@ -7,7 +7,9 @@ using Sims3.Gameplay.Autonomy;
 using Sims3.Gameplay.Interactions;
 using Sims3.Gameplay.InteractionsShared;
 using Sims3.Gameplay.Interfaces;
+using Sims3.Gameplay.Objects.Appliances;
 using Sims3.Gameplay.Objects.Electronics;
+using Sims3.Gameplay.Socializing;
 using Sims3.SimIFace;
 
 namespace TS3RendererProbe
@@ -16,6 +18,8 @@ namespace TS3RendererProbe
     //   sit       the active Sim sits on the nearest free seat, stays, stands up
     //   computer  the Sim at the nearest computer (or the active Sim, sent to play games) types, then is cancelled
     //   carry     the active Sim picks a newspaper up from the floor, walks with it and puts it down
+    //   fridge    the active Sim takes a random snack out of the nearest fridge (Sim and door in one machine)
+    //   hug       the active Sim gives the nearest other Sim a friendly hug (two Sims, a2a)
     // Each scene traces the actor and the object and marks its steps ("scene <name> <step>").
     internal static class Scenes
     {
@@ -66,8 +70,38 @@ namespace TS3RendererProbe
                         if (!active.InteractionQueue.AddNext(carry)) return "the queue refused the interaction";
                         return "carry: " + active.FullName;
                     }
+                case "fridge":
+                    {
+                        Fridge fridge = Nearest<Fridge>(active, true);
+                        if (fridge == null) return "no free fridge";
+                        InteractionInstance snack = Fridge_GetRandomSnack.GetRandomSnackSingleton.CreateInstance(fridge, active,
+                            new InteractionPriority(InteractionPriorityLevel.UserDirected), false, true);
+                        if (!active.InteractionQueue.AddNext(snack)) return "the queue refused GetRandomSnack";
+                        Simulator.AddObject(new Director(delegate { RunFridge(active, fridge, seconds); }));
+                        return "fridge: " + active.FullName + " at " + fridge.GetType().Name;
+                    }
+                case "hug":
+                    {
+                        Sim other = NearestOtherSim(active);
+                        if (other == null) return "no other Sim";
+                        // The gameplay checks (conversation, relationship) do not change the animations: skip them.
+                        SocialInteractionA.Definition definition = new SocialInteractionA.Definition("Friendly Hug", new string[0], null, false);
+                        definition.ChecksToSkip = ActionData.ChecksToSkip.SkipAll;
+                        InteractionPriority priority = new InteractionPriority(InteractionPriorityLevel.UserDirected);
+                        InteractionInstance hug = definition.CreateInstance(other, active, priority, false, true);
+                        if (!active.InteractionQueue.AddNext(hug))
+                        {
+                            InteractionInstanceParameters parameters = new InteractionInstanceParameters(
+                                new InteractionObjectPair(definition, other), active, priority, false, true);
+                            GreyedOutTooltipCallback tooltip = null;
+                            return "the queue refused Friendly Hug with " + other.FullName + ": "
+                                + definition.Test(ref parameters, ref tooltip);
+                        }
+                        Simulator.AddObject(new Director(delegate { RunHug(active, other, seconds); }));
+                        return "hug: " + active.FullName + " and " + other.FullName;
+                    }
             }
-            return "unknown scene '" + name + "' (sit, computer, carry)";
+            return "unknown scene '" + name + "' (sit, computer, carry, fridge, hug)";
         }
 
         private static void RunSit(Sim sim, GameObject seat, float seconds)
@@ -106,6 +140,47 @@ namespace TS3RendererProbe
             Wait(alreadyThere ? kHold : kHold * 2f);
             Recorder.Mark("scene computer cancel");
             sim.InteractionQueue.CancelAllInteractions();
+        }
+
+        private static void RunFridge(Sim sim, Fridge fridge, float seconds)
+        {
+            WaitUntil(delegate { return Distance(sim, fridge) < kNear; }, kRouteTimeout);
+            Recorder.Start(seconds + kExit, "fridge", sim.ObjectId, fridge.ObjectId);
+            Recorder.Mark("scene fridge begin");
+            // The snack comes out of the fridge in the Sim's hand: the fridge machine is done a few seconds later.
+            if (!WaitUntil(delegate { return sim.CarryStateMachine != null; }, seconds))
+            {
+                Recorder.Mark("scene fridge never holding");
+                Recorder.Stop();
+                return;
+            }
+            Recorder.Mark("scene fridge holding");
+            Wait(kExit);
+            Recorder.Stop();
+        }
+
+        private static void RunHug(Sim sim, Sim other, float seconds)
+        {
+            WaitUntil(delegate { return Distance(sim, other) < kNear; }, kRouteTimeout);
+            Recorder.Start(seconds, "hug", sim.ObjectId, other.ObjectId);
+            Recorder.Mark("scene hug begin " + other.ObjectId.Value.ToString("X16"));
+        }
+
+        private static Sim NearestOtherSim(Sim sim)
+        {
+            Sim best = null;
+            float bestDistance = float.MaxValue;
+            foreach (Sim obj in Sims3.Gameplay.Queries.GetObjects<Sim>(sim.Position, 30f))
+            {
+                if (obj == sim || !obj.SimDescription.TeenOrAbove) continue;
+                float d = Distance(sim, obj);
+                if (d < bestDistance)
+                {
+                    best = obj;
+                    bestDistance = d;
+                }
+            }
+            return best;
         }
 
         private static GameObject NearestSeat(Sim sim)
