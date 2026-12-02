@@ -178,3 +178,21 @@ def test_an_unknown_parameter_is_chosen_like_chance_and_a_pattern_names_the_clip
     d, _ = run(m, 8, script, choose=lambda kind, w: asked.append((kind, len(w))) or 1)
     assert asked == [('parameter', 3)] and d.params[7] == 0xB      # the two cases, or a value neither names
     assert plays(d) == [(5, 0x3D7F317DED703364, sq.NOW)]          # the pattern's clip, a tick to load
+
+
+def test_the_graph_runs_breadth_first_and_a_synchronized_play_takes_no_unset_blend_in():
+    # Roots: a Select leading to a Random, then a Play not loaded yet. Breadth first, the Play waits before the
+    # Random (behind it in the queue) runs: the choice is made when the play leaves, a tick later.
+    rand = NS(kind='Rand', outcomes=[(1.0, [NS(kind='SNSN', state=NS(name=1))])], flags=0)
+    select = NS(kind='SoPn', parameter=NS(name=7), cases=[(None, [rand])])
+    m = machine([state(1, jazz.ENTRY | jazz.PUBLIC), state(2, jazz.PUBLIC, [select, play(0xA, flags=0)])], {1: [2]})
+    seen, frames = [], []
+
+    def script(frame, d, a):
+        seen[:] = [d]
+        if frame == 3:
+            d.enter_state(a, 2)     # no preload
+    d, _ = run(m, 8, script, choose=lambda kind, w: frames.append(seen[0].frame) or 0)
+    assert plays(d) == [(5, 0xA, sq.NOW)] and frames == [5]
+    (req, _), = [x for _, what, x in d.log if what == 'play']
+    assert req.blend_in == 0.0      # the node's 0 means unset (-1), which the synchronization group makes 0

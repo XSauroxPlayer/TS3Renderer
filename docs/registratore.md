@@ -85,7 +85,7 @@ Definito in `native/recorder/Recorder.h`, letto da `tools/ts3rec.py`: intestazio
   simulazione.
 - `JAZZ` (versione 6): ogni richiesta Jazz degli script, cioè i 17 capi nativi di `ScriptCore.SACS` elencati in
   `kJazzCalls` (acquisizione e rilascio del driver, attori, parametri, `EnterState`, `RequestState`, pausa, rig):
-  nome, argomenti così come sono sullo stack, stringhe (vuote fino al formato 8 compreso: il registratore cercava la
+  nome, argomenti così come sono sullo stack, stringhe (vuote nelle registrazioni fatte prima del 2 dicembre 2026, a parità di formato: il registratore cercava la
   lunghezza a +8 e i caratteri a +0xC, ma le stringhe del gioco non hanno la parola di sincronizzazione e tengono la
   lunghezza a +4 e i caratteri a +8, come le leggono gli slot 0x5C e 0x58 dell'host SACS), risultato, tempo e ultimo fotogramma chiuso all'ingresso e
   al ritorno (una chiamata può aspettare la simulazione). `AcquireDriver` cede il controllo e non rende l'handle in

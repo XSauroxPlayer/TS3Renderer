@@ -7,11 +7,13 @@ animation steps, and compares every play the driver makes with the game's: frame
 A driver acquired before the recording needs its handle (the first argument of the scripts' calls on it); its
 actor starts where its first recorded turn finds it (version 8).
 
-The game's chance (Random nodes, the choice among paths) is not computed: the choices are searched, depth first, for
+The game's chance (Random nodes, the choice among paths) is not computed: the choices are searched, the likeliest first, for
 a sequence that reproduces the recorded plays; the search fails if none does. A clip takes one tick to load. With a
 version 8 recording the actor's turns (frame, states at entry, wait) are compared too."""
 from __future__ import annotations
 
+import heapq
+import math
 import struct
 import sys
 from pathlib import Path
@@ -69,7 +71,10 @@ class Replay:
                       and (j.args[0] | j.args[1] << 32) == obj and (j.args[2] | j.args[3] << 32) == instance), None)
         before = start is None
         if not before:
-            self.handle = calls[start + 1].args[0]
+            # AcquireDriver may finish later and does not return the handle: the first SetActor of the object
+            # names it.
+            self.handle = next(j.args[0] for j in calls[start:]
+                               if j.name == 'SetActor' and (j.args[2] | j.args[3] << 32) == obj)
             self.first = calls[start].frame
         elif handle is None:
             raise SystemExit('the driver was acquired before the recording: give its handle')
@@ -191,7 +196,8 @@ class Replay:
                     d.request_state(actor, e.args[2], e.args[3])
                 watch()
             made = [made_play(f, what, x) for f, what, x in d.log if what in ('play', 'stop')]
-            if self.end is None and actor is not None and finished(actor):
+            if self.end is None and actor is not None and finished(actor) and any(
+                    what == 'turn' for _, what, _ in d.log):
                 self.end = frame
             if check:
                 upto = [w for w in want if w[0] <= frame and (self.end is None or w[0] <= self.end)]
@@ -229,33 +235,29 @@ def same(made, want) -> bool:
 
 
 def search(replay: Replay, limit: int = 20000) -> list[int] | None:
-    """Depth first, the likelier outcomes first."""
-    tried = 0
+    """The likeliest sequences first (cost: minus the log of their chance), so that an outcome that leads back to
+    its own Random node is not followed for ever."""
     replay.best = (-1, [])
-
-    def go(prefix):
-        nonlocal tried
+    heap, tried = [(0.0, [])], 0
+    while heap:
+        cost, prefix = heapq.heappop(heap)
         tried += 1
         if tried > limit:
             raise SystemExit(f'no choices found in {limit} runs')
         try:
             replay.run(prefix)
+            print('runs', tried)
             return prefix
         except Diverged as e:
             if e.args[0] > replay.best[0]:
                 replay.best = (e.args[0], prefix)
-            return None
         except NeedChoice as need:
-            order = sorted(range(len(need.weights)), key=lambda i: -need.weights[i])
-            for i in order:
-                found = go(prefix + [i])
-                if found is not None:
-                    return found
-            return None
-
-    found = go([])
+            total = sum(need.weights)
+            for i, w in enumerate(need.weights):
+                if w > 0:
+                    heapq.heappush(heap, (cost - math.log(w / total), prefix + [i]))
     print('runs', tried)
-    return found
+    return None
 
 
 def inner(replay: Replay, d: drv.Driver) -> int:

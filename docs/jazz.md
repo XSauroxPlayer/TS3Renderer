@@ -72,7 +72,7 @@ esplicito, +0x4C sincronizzato; JOIN toglie il pubblico.
 
 ## Il grafo dello stato
 
-Le radici del grafo sono la lista `parents` del blocco S_DG. I nodi si eseguono in profondità: `Play` chiede il clip,
+Le radici del grafo sono la lista `parents` del blocco S_DG. I nodi si eseguono in ampiezza (`FUN_007f4b50` li prende dal davanti di una coda all'attore +0x7C, e ciò a cui un nodo porta va in fondo): `Play` chiede il clip,
 `Stop` azzera la traccia, `Rand` sceglie un esito (a caso), `SoPn` segue il caso col valore del parametro, `SNSN`
 fissa lo stato prossimo, `AcOp` (operazione 1) accende o spegne lo specchio dell'attore. Al primo `Play` il cui clip non è caricato il resto del
 grafo va in attesa (+0x11C, «SACS/DecisionGraph/pending») e riparte all'aggiornamento in cui il caricamento è finito;
@@ -99,12 +99,18 @@ flag AT_END del nodo; altrimenti subito se l'oggetto è marcato da un'interruzio
 ciò che la traccia suonerà per ultimo sia interrompibile (`FUN_0093ca00` → 0x566400), subito negli altri casi. Una
 priorità senza traccia conta come interrompibile. Il play mette l'attore a 1 e fa del clip quello atteso.
 
+**Sfumatura d'ingresso del play**: 0 nel nodo vale «non data» (−1); ma un play il cui nodo non ha entrambi i flag
+0x20 e 0x40 passa per il gruppo di sincronizzazione (`FUN_007f3bd0`, poi `FUN_00582650`), e lì una sfumatura
+d'ingresso negativa diventa 0. `FUN_007f3da0` è vero per l'attore stesso del grafo, quindi è il caso di tutti i play
+visti: il gioco chiede 0,0 (`a2o_chairLiving_sit_breathe_loop_x` a 5185 nella registrazione del 2 dicembre).
+
 ## Verifica
 
 `python tools/jazzwalk.py <file.ts3rec> <id oggetto> <istanza della macchina>` rifà il driver dalle chiamate degli
-script, con gli altri play dell'oggetto e i suoi passi, e confronta ogni play. Le scelte a caso si cercano (in
-profondità, prima gli esiti più probabili) fino a una sequenza che riproduce la registrazione; un clip si carica in
-un tick. Col formato 8 confronta anche ogni turno dell'attore (tick, stati all'ingresso, attesa) e ogni
+script, con gli altri play dell'oggetto e i suoi passi, e confronta ogni play. Le scelte a caso si cercano, prima le
+sequenze più probabili (costo: meno il logaritmo della loro probabilità), fino a una che riproduce la registrazione:
+così un esito che riporta al suo stesso `Random` (in `AED14D45` della macchina `sit` e negli idle) non si segue
+all'infinito. Un clip si carica in un tick. Col formato 8 confronta anche ogni turno dell'attore (tick, stati all'ingresso, attesa) e ogni
 aggiornamento del driver.
 
 Un driver acquisito prima della registrazione (i driver del viso e degli idle di un Sim nascono con il Sim) vuole il
@@ -114,22 +120,34 @@ turno registrato (formato 8), con tutti i clip della macchina già caricati; i s
 cercano come il caso: la prima volta che un `SoPn` legge un parametro mai impostato, il valore è una scelta tra i
 casi del nodo e un valore che nessun caso nomina.
 
-Scena `sit`, macchina 5C500C0DE441695C, Sim D43300F42DCF7BD0, scelte `[0, 5, 0, 0, 3, 0, 0, 0, 0, 0, 5]` in tutte e
-due:
+Scena `sit`, macchina 5C500C0DE441695C, Sim D43300F42DCF7BD0:
 
 - `20261201-182612_sit.ts3rec` (formato 7): **12 play su 12** uguali (tick, clip, modo, richiesta, specchio);
-- `20261201-185946_sit.ts3rec` (formato 8): **12 play su 12**, **44 turni su 44**, **55 aggiornamenti su 55**.
+- `20261201-185946_sit.ts3rec` (formato 8): **12 play su 12**, **44 turni su 44**, **55 aggiornamenti su 55**;
+- `20261202-090143_sit.ts3rec` (formato 8, stringhe giuste; qui `AcquireDriver` finisce dopo e l'handle si legge dal
+  primo `SetActor` del Sim): **12 play su 12**, **44 turni su 44**, **57 aggiornamenti su 57**. È questa
+  registrazione che mostra l'ordine in ampiezza del grafo: a 5184 il `Play` di `AED14D45` va in attesa prima del
+  `Random` figlio del `Select`, che gira alla ripresa e rimette l'attore in agenda nello stesso tick.
 
 Dopo che l'attore è arrivato nello stato d'uscita (grafo vuoto, niente da fare) il driver non suona più: i play
 successivi dello stesso clip (`a_idle_neutral_loop_1` a 11890) vengono dalla macchina degli idle e non si
 confrontano.
 
-Viso del Sim, macchina F145720134D0738E (priorità 17500), handle 206256A7, nel formato 8: **6 play su 6** (compreso
-lo `Stop` a 11759), **24 turni su 24**, **49 aggiornamenti su 49**. Il suo attore parte da 490F64F3 con attesa −1.
+Viso del Sim, macchina F145720134D0738E (priorità 17500), il suo attore parte da 490F64F3 con attesa −1:
 
-Idle del Sim, macchina E9A2077ED45629FF, handle 20C1DA67: l'attore parte da A0482D0D; lo script chiede 7C345E4E
-(flag 0x1C0) e a ogni giro sceglie lui l'idle con `SetParamString AnimationName`. Nelle registrazioni fino al
-formato 8 le stringhe sono vuote (`docs/registratore.md`), quindi la verifica aspetta una registrazione nuova.
+- `20261201-185946_sit.ts3rec`, handle 206256A7: **6 play su 6** (compreso lo `Stop` a 11759), **24 turni su 24**,
+  **49 aggiornamenti su 49**;
+- `20261202-090143_sit.ts3rec`, handle 20EBC427: **8 play su 8** (`Stop` a 5362), **24 turni su 24**,
+  **46 aggiornamenti su 46**.
+
+Idle del Sim, macchina E9A2077ED45629FF: l'attore parte da A0482D0D; lo script chiede 7C345E4E (flag 0x1C0) e a
+ogni giro sceglie lui l'idle con `SetParamString AnimationName`, che lo stato C9FB4BDD suona dal pattern.
+
+- `20261202-090143_sit.ts3rec`, handle 20C3961C: **1 play su 1** (`a_trait_athletic_x` a 5496, un tick dopo il
+  turno per il caricamento), **4 turni su 4**, **31 aggiornamenti su 31**; i parametri ignoti trovati portano da
+  D1FE865E a C9FB4BDD. La registrazione finisce prima del secondo idle.
+- Nelle registrazioni del 1° dicembre le stringhe sono vuote (`docs/registratore.md`): il pattern non dà un nome e
+  la verifica si ferma (`NotImplementedError`).
 
 ## Ancora fuori
 

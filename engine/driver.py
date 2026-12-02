@@ -34,6 +34,7 @@ BUSY = (QUEUED, STARTED, STARTED_INTERRUPTIBLE, CLOSING)
 ABORT, INTERRUPT, SHORTEST, NO_FREE, WAITS_FOR_END, AGAIN, REENTER, INTERRUPT_IF_BUSY = \
     1, 2, 4, 0x20, 0x40, 0x80, 0x100, 0x800
 NO_FLAGS = WAITS_FOR_END        # what a reached target leaves
+SYNC_BITS = 0x60                # Play flags: unless both are set the play goes through the synchronization group
 MACHINE_MOVES = 4               # machine flag: a clip that moves its object is not waited for to its very end
 # Path modes (FUN_007fc080): through public states and public explicit ones, through public states, through neither.
 ANY, PUBLIC_PASS, PRIVATE = 0, 1, 2
@@ -577,7 +578,8 @@ class Driver:
             self.touch(actor, True)
 
     def run(self, actor: Actor, work: list) -> list:
-        """The graph's nodes, depth first. Returns the work left when a Play waits for its clip."""
+        """The graph's nodes, breadth first (FUN_007f4b50 takes them from the front of a queue at the actor's +0x7C;
+        what a node leads to goes to the back). Returns the work left when a Play waits for its clip."""
         work = list(work)
         while work:
             node = work.pop(0)
@@ -590,20 +592,20 @@ class Driver:
                     self.load(key)
                     return [node] + work
                 self.play(actor, node)
-                work[:0] = node.next
+                work += node.next
             elif kind == 'Stop':
                 self.stop(actor, node)
-                work[:0] = node.next
+                work += node.next
             elif kind == 'AcOp':
                 if node.operation != jazz.SET_MIRROR:
                     raise NotImplementedError(f'actor operation {node.operation}')
                 target = self.actor(node.target.name) if node.target else actor
                 if target is not None:
                     target.mirrored = node.operand != 0
-                work[:0] = node.next
+                work += node.next
             elif kind == 'Rand':
                 weights = [w for w, _ in node.outcomes]
-                work[:0] = node.outcomes[self.choose('random', weights)][1]
+                work += node.outcomes[self.choose('random', weights)][1]
             elif kind == 'SoPn':
                 name = node.parameter.name
                 if name in self.unknown:
@@ -611,7 +613,7 @@ class Driver:
                     values = [v for v, _ in node.cases] + [None]     # None: a value no case names
                     self.params[name] = values[self.choose('parameter', [1.0] * len(values))]
                 value = self.params.get(name)
-                work[:0] = next((refs for v, refs in node.cases if v == value), [])
+                work += next((refs for v, refs in node.cases if v == value), [])
             elif kind == 'SNSN':
                 # Inferred from the recordings: a next state does not turn an actor that heads for a target.
                 if actor.target is None:
@@ -626,6 +628,8 @@ class Driver:
         mirrored = actor.mirrored
         req = jazz.request(node, mirrored, self.machine.priority, actor.sim)
         req.clip = self.clip_key(node)
+        if node.flags & SYNC_BITS != SYNC_BITS and req.blend_in < 0:
+            req.blend_in = 0.0      # the play goes through the synchronization group, which takes no unset blend in
         queue = bool(node.flags & jazz.AT_END)
         if actor.loop is None or actor.heading or actor.left_loop:
             if actor.interrupt:
