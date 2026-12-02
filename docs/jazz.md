@@ -1,0 +1,118 @@
+# Il driver Jazz: quando escono i play (F3)
+
+`engine/driver.py` rifà il driver delle macchine a stati Jazz (StateMachineDriver di TS3W.exe 1.67, VA = RVA +
+0x400000): dati la macchina (`engine/jazz.py`), le chiamate degli script e le tracce dell'attore
+(`engine/sequence.py`), dice in che tick esce ogni play, con quale clip, in che modo e con quale richiesta. Letto in
+Ghidra (`all.c` di `TheSims3AspirationSystem/out/tmp/native_ik`) e nel disassemblato, verificato sui record interni
+del registratore (formato 8, `docs/registratore.md`).
+
+## Il tick
+
+In un tick, su un solo thread: il gestore aggiorna i driver in agenda (`Driver.tick`, `FUN_007fd0c0` →
+`FUN_007fd000`), poi il passo di animazione (le tracce; i clip avvisano l'osservatore dell'attore), poi gli script
+(`set_param`, `enter_state`, `request_state`).
+
+- **Agenda** (`FUN_007fcf80`): un driver chiesto mentre si aggiorna si riaggiorna nello stesso tick (fino a 10
+  aggiornamenti); chiesto «subito» dal ciclo del gestore, o da fuori, va al tick dopo. Il flag del driver +0x146 non
+  torna mai a 0, quindi ogni `FUN_007ffd90` lo rimette in agenda.
+- **Aggiornamento** (`FUN_008040d0`): se il flag +0x147 è acceso lo spegne e rimanda al tick dopo; se non c'è lavoro
+  in attesa e il contesto ha tutte le risorse caricate dà un turno a ogni attore col flag +0x0C; altrimenti si
+  rimette in agenda per il tick dopo. In fondo, se c'è lavoro in attesa e le risorse ci sono, lo esegue
+  (`FUN_00802530`).
+- **Turno** (`FUN_00803500`): l'attore entra nello stato prossimo (+0x1C → +0x10), e ogni ingresso rimette in agenda
+  il driver; entrando nello stato d'arrivo la richiesta è compiuta (`FUN_00802870`: passa alla successiva in coda,
+  o nessuna); entrando in uno stato loop senza arrivo l'attore vi resta (+0x18) e il driver si rimanda di un tick
+  (+0x147). Poi gira il grafo dello stato; se il grafo non ha scelto lo stato prossimo, il prossimo è il primo passo
+  del percorso verso l'arrivo, o verso lo stato loop.
+
+## Quando l'attore può muoversi
+
+L'attore aspetta a +0x6C: 0 libero, 1 clip chiesto, 2 iniziato, 3 iniziato e interrompibile, 7 quasi finito, −1
+interrotto. Si muove solo da libero o interrotto (`FUN_00801e30`); una richiesta col flag 2 (interrompi) interrompe
+l'attesa e marca l'oggetto: il suo prossimo play taglia ciò che suona. In uno stato loop senza arrivo aspetta finché
+alla traccia restano più di 60 fotogrammi (`FUN_00800150`).
+
+L'osservatore dell'attore (vtable 0x1021380) tiene il clip atteso (+0x14), se aspetta la fine (+0x1C, il flag 0x40
+della richiesta) e la lista dei clip; il ClipController (`FUN_00569250`) lo avvisa:
+
+- `started` (0x805120), prima del primo avanzamento: 2, 3 se il clip è interrompibile (e, se aspetta la fine,
+  subito libero), libero se non aspetta la fine e l'attore ha un arrivo;
+- `progress` (0x805250), a ogni aggiornamento salvo per un clip che finisce e ha ancora più di 35 fotogrammi del
+  giro: quando al clip atteso resta meno di 16 fotogrammi (35 se non aspetta la fine; 0 per un clip che sposta
+  l'oggetto, bit 1 dei flag a +0x1C della risorsa, se la macchina non ha il flag 4) l'attore passa a 7 e poi a
+  libero; senza clip atteso lo rifà a ogni aggiornamento, e ogni volta rimette in agenda il driver;
+- `ended` (0x805A10): toglie il clip dalla lista; se era l'atteso, l'attore è libero.
+
+Liberare l'attore (`FUN_008019d0` con 0) dimentica il clip atteso e rimette in agenda il driver: il turno arriva al
+tick dopo. Le soglie sono prodotti float32 (16 × 1/30), confrontati con il resto del giro in float32.
+
+## Percorsi
+
+`paths` (`FUN_007fc080`): tutti i percorsi lungo le transizioni, in profondità e nell'ordine delle transizioni,
+senza ripassare da uno stato; un percorso finisce dove tocca l'arrivo. Gli stati pubblici si attraversano nei modi 0
+e 1, quelli espliciti solo se privati (modo 1) o nel modo 0; il modo 2 (dentro un loop) non attraversa né gli uni né
+gli altri. Fuori dal modo 2 si preferiscono i percorsi senza stati pubblici prima dell'arrivo. Tra più percorsi la
+scelta è a caso; col flag 4 della richiesta a caso tra i più corti (`FUN_007fc3d0`). Uno stato loop che non arriva
+a nulla resta dov'è (e così ripete il suo grafo).
+
+Flag degli stati come li tiene il driver (`FUN_007fd650`): +0x4F pubblico (PUBLIC, ENTRY, EXIT, LOOP, ONE_SHOT,
+ONE_SHOT_HOLD), +0x50 loop, +0x53 one-shot (raggiunto, l'attore torna all'ultimo stato pubblico +0x28), +0x4E
+esplicito, +0x4C sincronizzato; JOIN toglie il pubblico.
+
+## Richieste degli script
+
+- `EnterState` (`FUN_00802950`): lo stato diventa arrivo e prossimo.
+- `RequestState` (`FUN_008029e0`): se l'attore ha già un arrivo la richiesta va in coda; altrimenti diventa l'arrivo
+  e il primo passo del percorso è fissato subito. Flag: 1 svuota la coda e lascia l'arrivo corrente, 2 interrompe,
+  4 percorso più corto, 0x40 aspetta la fine dei clip, 0x800 interrompe se l'attore sta aspettando, 0x200 fa girare
+  il driver subito (non visto), i bit da 12 in su danno la priorità (non visti).
+- Ogni `RequestState` precarica i clip dei grafi di tutti gli stati di tutti i percorsi dallo stato corrente
+  all'arrivo (`FUN_00802190`): quei play non aspettano il caricamento. Il precarico passa dai gestori registrati nel
+  contesto (`FUN_007f3f30`): all'`AcquireDriver` (`FUN_00802d70`) nessun attore è ancora legato e non carica nulla.
+
+## Il grafo dello stato
+
+Le radici del grafo sono la lista `parents` del blocco S_DG. I nodi si eseguono in profondità: `Play` chiede il clip,
+`Rand` sceglie un esito (a caso), `SoPn` segue il caso col valore del parametro, `SNSN` fissa lo stato prossimo,
+`AcOp` (operazione 1) accende o spegne lo specchio dell'attore. Al primo `Play` il cui clip non è caricato il resto del
+grafo va in attesa (+0x11C, «SACS/DecisionGraph/pending») e riparte all'aggiornamento in cui il caricamento è finito;
+il clip resta poi caricato. A fine grafo, uno stato pubblico che lascia l'attore libero rimette in agenda il driver
+(`FUN_00801cf0`).
+
+Dedotto dalle registrazioni, non letto: un `SNSN` non devia un attore che ha un arrivo (a 11758 il grafo di
+55A506B4 sceglierebbe un altro stato, l'attore prosegue verso 22706EE3).
+
+**Modo del play** (`FUN_007f8dc0`): in uno stato loop, senza arrivo da raggiungere, il clip va in coda solo col
+flag AT_END del nodo; altrimenti subito se l'oggetto è marcato da un'interruzione, in coda con AT_END a meno che
+ciò che la traccia suonerà per ultimo sia interrompibile (`FUN_0093ca00` → 0x566400), subito negli altri casi. Una
+priorità senza traccia conta come interrompibile. Il play mette l'attore a 1 e fa del clip quello atteso.
+
+## Verifica
+
+`python tools/jazzwalk.py <file.ts3rec> <id oggetto> <istanza della macchina>` rifà il driver dalle chiamate degli
+script, con gli altri play dell'oggetto e i suoi passi, e confronta ogni play. Le scelte a caso si cercano (in
+profondità, prima gli esiti più probabili) fino a una sequenza che riproduce la registrazione; un clip si carica in
+un tick. Col formato 8 confronta anche ogni turno dell'attore (tick, stati all'ingresso, attesa) e ogni
+aggiornamento del driver.
+
+Scena `sit`, macchina 5C500C0DE441695C, Sim D43300F42DCF7BD0, scelte `[0, 5, 0, 0, 3, 0, 0, 0, 0, 0, 5]` in tutte e
+due:
+
+- `20261201-182612_sit.ts3rec` (formato 7): **12 play su 12** uguali (tick, clip, modo, richiesta, specchio);
+- `20261201-185946_sit.ts3rec` (formato 8): **12 play su 12**, **44 turni su 44**, **55 aggiornamenti su 55**.
+
+Dopo che l'attore è arrivato nello stato d'uscita (grafo vuoto, niente da fare) il driver non suona più: i play
+successivi dello stesso clip (`a_idle_neutral_loop_1` a 11890) vengono dalla macchina degli idle e non si
+confrontano.
+
+## Ancora fuori
+
+- **Aggiornamenti da fuori**: il gioco aggiorna il driver anche senza motivo nella macchina, circa ogni 29–33 tick
+  (11494, 11523, … nella registrazione del formato 8). Nella scena `sit` danno solo turni bloccati; la verifica li
+  forza e li conta. Chi li chiede non è letto.
+- **Caricamento**: quanto dura è stato della simulazione (I/O); nelle registrazioni sempre un tick.
+- Non visti, e quindi `NotImplementedError` o non modellati: macchine sincronizzate (+0x3C), JOIN, nodi `Stop`,
+  `Prop`, `SoDn`, operazioni sull'attore diverse dallo specchio, richieste con i flag 0x20, 0x200 o la priorità, la
+  richiesta dello stato in cui l'attore già è, gli eventi dei clip («last needed event»: qui sempre già scattato), lo
+  stato d'attesa 4, 5 e 6, i flag `Rand` 1, i play degli altri attori della macchina.
+- Le espressioni del viso sulla 17500 e `a_idle_neutral_loop_2` vengono da altre macchine (viso, idle).

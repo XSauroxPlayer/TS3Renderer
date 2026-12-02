@@ -113,6 +113,7 @@ Definito in `native/recorder/Recorder.h`, letto da `tools/ts3rec.py`: intestazio
   stesso un turno, e più turni possono stare nello stesso tick. Quando il grafo di uno stato chiede un clip non
   ancora caricato, la voce resta in attesa (`pending 1`, «SACS/DecisionGraph/pending») e il play esce al tick in
   cui il caricamento è finito: di solito il successivo. Lo stesso clip, la seconda volta, non aspetta.
+  Le regole intere sono in `docs/jazz.md`; `python tools/jazzwalk.py` le confronta con questi record.
 
 Tracciamento: il comando `trace <ObjectId esadecimale>` (o `trace *`) vale fino alla fine della registrazione. La
 sonda lo manda da sola per il Sim attivo a ogni `ts3r_rec` / `ts3r_clips`. Il registratore aggancia la valutazione

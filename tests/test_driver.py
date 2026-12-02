@@ -1,0 +1,143 @@
+"""engine/driver.py on machines built here: paths, when plays leave, what the watcher waits for."""
+from types import SimpleNamespace as NS
+
+from engine import driver as drv
+from engine import jazz
+from engine import sequence as sq
+from engine.f32 import F
+
+CLIP = 0x6B20C4F3
+
+
+def play(instance: int, flags: int = jazz.AT_END, nxt=()) -> NS:
+    return NS(kind='Play', version=0x105, flags=flags, priority=10000, clip=(CLIP, 0, instance), mask=(0, 0, 0),
+              blend_in=0.0, blend_out=0.0, next=list(nxt))
+
+
+def state(name: int, flags: int = 0, roots=()) -> NS:
+    graph = NS(children=list(roots), parents=list(roots)) if roots else None
+    return NS(name=name, flags=flags, graph=graph, transitions=[])
+
+
+def machine(states: list[NS], links: dict[int, list[int]]) -> NS:
+    by = {s.name: s for s in states}
+    for a, bs in links.items():
+        by[a].transitions = [by[b] for b in bs]
+    return NS(states=states, parameters=[], priority=10000, flags=1)
+
+
+def run(m: NS, frames: int, script=None, choose=lambda kind, w: 0, durations=None, moves=()):
+    """Ticks a driver with one Sim actor; script(frame, driver, actor) runs in the script phase."""
+    durations = durations or {}
+    info = lambda key: (F(durations.get(key[2], 1.0)), key[2] in moves)
+    d = drv.Driver(m, info, choose)
+    tracks = sq.Tracks()
+    a = d.bind(0x50C5D67, tracks)
+    for frame in range(frames):
+        d.tick(frame)
+        tracks.update(F(1 / 30))
+        if script:
+            script(frame, d, a)
+    return d, a
+
+
+def plays(d) -> list[tuple[int, int, int]]:
+    return [(f, x[0].clip[2], x[1]) for f, what, x in d.log if what == 'play']
+
+
+def test_paths_follow_the_transitions_and_skip_public_explicit_states():
+    s = {n: drv.State(state(n, f)) for n, f in
+         [(1, 0), (2, 0), (3, jazz.PUBLIC | jazz.EXPLICIT), (4, jazz.PUBLIC), (5, 0)]}
+    for a, bs in {1: [2, 3, 4], 2: [5], 3: [5], 4: [5]}.items():
+        s[a].transitions = [s[b] for b in bs]
+    names = lambda ps: [[x.name for x in p] for p in ps]
+    assert names(drv.paths(s[1], s[5], drv.PUBLIC_PASS)) == [[2, 5], [4, 5]]
+    assert names(drv.paths(s[1], s[5], drv.ANY)) == [[2, 5], [3, 5], [4, 5]]
+    assert names(drv.paths(s[1], s[5], drv.PRIVATE)) == [[2, 5]]
+    assert names(drv.paths(s[1], s[5], drv.PUBLIC_PASS, exclude=(s[2],))) == [[4, 5]]
+
+
+def test_private_paths_are_preferred_and_the_rest_is_chance():
+    m = machine([state(1), state(2), state(3, jazz.PUBLIC), state(4), state(9, jazz.PUBLIC)],
+                {1: [2, 3, 4], 2: [9], 3: [9], 4: [9]})
+    asked = []
+    d = drv.Driver(m, None, lambda kind, w: asked.append((kind, len(w))) or 1)
+    assert d.next_hop(d.states[1], d.states[9], drv.WAITS_FOR_END, drv.PUBLIC_PASS).name == 4
+    assert asked == [('path', 2)]       # 2 and 4: the path through public 3 is left out
+
+
+def test_a_clip_not_loaded_plays_the_tick_after_the_turn():
+    m = machine([state(1, jazz.ENTRY | jazz.PUBLIC), state(2, jazz.PUBLIC, [play(0xA)])], {1: [2]})
+
+    def script(frame, d, a):
+        if frame == 3:
+            d.enter_state(a, 1)
+            d.request_state(a, 2, drv.WAITS_FOR_END)
+    d, a = run(m, 8, script)
+    turns = [(f, x[0] and x[0].name) for f, what, x in d.log if what == 'turn']
+    assert turns[:2] == [(4, None), (4, 1)]     # into the entry state, then on to 2 in the same tick
+    assert plays(d) == [(5, 0xA, sq.NOW)]       # the empty track counts as one that may be cut
+
+
+def test_a_requested_path_is_loaded_before_the_turn():
+    m = machine([state(1, jazz.ENTRY | jazz.PUBLIC), state(2, 0, [play(0xA)]), state(3, jazz.PUBLIC, [play(0xB)])],
+                {1: [2], 2: [3]})
+
+    def script(frame, d, a):
+        if frame == 0:
+            d.enter_state(a, 1)
+        if frame == 3:
+            d.request_state(a, 3, drv.WAITS_FOR_END)
+    d, _ = run(m, 120, script, durations={0xA: 1.0, 0xB: 1.0})
+    # Both clips are on the requested path: neither waits for its load. A starts at frame 4 (one update of 0, then
+    # one of 1/30 per tick); 14 float32 steps leave it less than 16 frames, so it is CLOSING then FREE at frame 17
+    # and B leaves with the turn of frame 18, queued behind A.
+    assert plays(d) == [(4, 0xA, sq.NOW), (18, 0xB, sq.QUEUE)]
+
+
+def test_the_watcher_waits_for_the_end_of_a_clip_that_moves_its_object():
+    m = machine([state(1, jazz.ENTRY | jazz.PUBLIC), state(2, 0, [play(0xA)]), state(3, jazz.PUBLIC, [play(0xB)])],
+                {1: [2], 2: [3]})
+
+    def script(frame, d, a):
+        if frame == 0:
+            d.enter_state(a, 1)
+        if frame == 3:
+            d.request_state(a, 3, drv.WAITS_FOR_END)
+            d.load((CLIP, 0, 0xB))
+    d, _ = run(m, 120, script, moves={0xA})
+    # 30 float32 steps of 1/30 pass 1.0: FREE at frame 33, the turn and B at frame 34.
+    assert plays(d)[1][:2] == (34, 0xB)
+
+
+def test_a_loop_state_without_target_waits_a_tick_and_queues_at_end():
+    loop_play = play(0xB)
+    m = machine([state(1, jazz.ENTRY | jazz.PUBLIC), state(2, jazz.PUBLIC | jazz.LOOP, [loop_play])], {1: [2]})
+
+    def script(frame, d, a):
+        if frame == 0:
+            d.enter_state(a, 1)
+            d.request_state(a, 2, drv.WAITS_FOR_END)
+            d.load((CLIP, 0, 0xB))
+    d, a = run(m, 200, script, durations={0xB: 1.0})
+    assert a.loop is d.states[2]
+    flagged = [f for f, what, x in d.log if what == 'update']
+    assert flagged[:4] == [1, 1, 1, 2]   # the update after entering the loop state only puts off to the next tick
+    assert [p[2] for p in plays(d)][1:] and all(p[2] == sq.QUEUE for p in plays(d)[1:])
+
+
+def test_an_interrupting_request_cuts_what_plays():
+    m = machine([state(1, jazz.ENTRY | jazz.PUBLIC), state(2, jazz.PUBLIC | jazz.LOOP, [play(0xB, jazz.AT_END
+                                                                                              | jazz.LOOPS)]),
+                 state(3, 0, [play(0xC)]), state(4, jazz.PUBLIC)], {1: [2], 2: [3], 3: [4]})
+
+    def script(frame, d, a):
+        if frame == 0:
+            d.enter_state(a, 1)
+            d.request_state(a, 2, drv.WAITS_FOR_END)
+            for k in (0xB, 0xC):
+                d.load((CLIP, 0, k))
+        if frame == 50:
+            d.request_state(a, 4, drv.WAITS_FOR_END | drv.ABORT | drv.INTERRUPT_IF_BUSY)
+    d, _ = run(m, 60, script)
+    assert plays(d)[-1] == (51, 0xC, sq.NOW)

@@ -17,7 +17,8 @@ UNSET = F(-1.0)                         # DAT_00fc2a58: a blend time nobody gave
 FOREVER = F(3.4028234663852886e38)      # DAT_01150594
 ZERO, ONE = F(0.0), F(1.0)
 QUEUE, NEXT, NOW = 0, 1, 2              # play modes
-WAITS, HOLD, FADES = 4, 8, 0x10         # item flags: waits for its sync master, holds its last pose, fades with nothing
+INTERRUPTIBLE, WAITS, HOLD, FADES = 1, 4, 8, 0x10   # item flags: a request may cut it, waits for its sync master,
+                                                    # holds its last pose, fades with nothing
 
 
 @dataclass
@@ -158,8 +159,9 @@ class Sequence:
 
     # ---- requests ----
     def play(self, mode: int, controller, blend_in: float, blend_out: float, hold: bool = False, sync: int = 0,
-             wait: bool = False) -> None:
-        item = Item(controller, sync, self.default | (HOLD if hold else 0), F(blend_in), F(blend_out))
+             wait: bool = False, interruptible: bool = False) -> None:
+        flags = self.default | (HOLD if hold else 0) | (INTERRUPTIBLE if interruptible else 0)
+        item = Item(controller, sync, flags, F(blend_in), F(blend_out))
         if wait and sync and mode != NOW:
             raise NotImplementedError('a controller that waits for its sync master')
         if mode == NEXT:
@@ -263,6 +265,23 @@ class Sequence:
     def moves(self) -> bool:
         return any(getattr(i.controller, 'moves', False) is True for i in (self.previous, self.current))
 
+    def interruptible(self) -> bool:
+        """0x566400: whether what this track will play last may be cut."""
+        last = self.queue[-1] if self.queue else self.current if self.current.controller is not None else None
+        return bool(last and last.flags & INTERRUPTIBLE)
+
+    def left(self) -> F:
+        """0x566720: the seconds this track still has to play, each item counted until its fade out begins."""
+        def less(t: F, item: Item) -> F:
+            return max(t - item.blend_out, ZERO) if item.blend_out > ZERO else t
+        t = ZERO
+        if self.current.controller is not None:
+            t = less(self.current.controller.left(), self.current)
+        for item in self.queue:
+            d = item.controller.duration if isinstance(item.controller, Clip) else FOREVER
+            t = less((ZERO if d == FOREVER else d) + t, item)
+        return t
+
     def idle(self) -> bool:
         return not self.queue and self.previous.controller is None and self.current.controller is None \
             and not self.transition.running()
@@ -286,6 +305,16 @@ class Tracks:
         if priority not in self.tracks:
             self.tracks[priority] = Sequence(fades=not (self.sim and priority == 10000))
         self.tracks[priority].play(mode, controller, blend_in, blend_out, **how)
+
+    def interruptible(self, priority: int) -> bool:
+        """FUN_0093ca00: a priority without a track counts as one that may be cut."""
+        track = self.tracks.get(priority)
+        return track is None or track.interruptible()
+
+    def left(self, priority: int) -> F:
+        """FUN_0093cb30."""
+        track = self.tracks.get(priority)
+        return track.left() if track else ZERO
 
     def stop(self, priority: int | None = None) -> None:
         for p, track in self.tracks.items():

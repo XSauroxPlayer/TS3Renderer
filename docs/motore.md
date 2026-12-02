@@ -17,6 +17,9 @@ pacchetti del gioco (letti dalla cartella di installazione, mai copiati nel repo
   le scrive il registratore: `M[i] = L[i] @ M[genitore]`.
 - `engine/mixer.py`, `engine/blend.py`, `engine/ik.py`, `engine/lookat.py`, `engine/heading.py`: gli altri nodi dell'albero di pose
   (`docs/albero-pose.md`).
+- `engine/sequence.py`: le tracce dell'oggetto (`docs/albero-pose.md`). `engine/jazz.py`: le macchine a stati Jazz e
+  la richiesta di un nodo `Play`. `engine/driver.py`: il driver Jazz, cioè in che tick esce ogni play
+  (`docs/jazz.md`).
 
 ## Albero intero identico al bit (2026-12-01, formato 4)
 

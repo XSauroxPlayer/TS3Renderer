@@ -320,4 +320,4 @@ Reset) non sono clip e non si replicano, si registrano.
 
 Verifica: `python tools/jazzplay.py <file.ts3rec> <id oggetto>`; sulla registrazione «sit» 12 richieste su 12. Gli
 altri clip del Sim (espressioni del viso sulla 17500, idle) non stanno in nessuna macchina: arrivano da altri
-sistemi. Il modo (in coda o subito) dipende anche da cosa sta suonando l'attore e non è ancora nel motore.
+sistemi. Il modo (in coda o subito) e il tick di ogni play li dà il driver (`engine/driver.py`, `docs/jazz.md`).
