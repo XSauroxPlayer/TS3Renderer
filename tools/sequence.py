@@ -105,8 +105,12 @@ def check(rec: ts3rec.Recording, obj: int, first: int = 0, last: int = 1 << 31, 
     trees: dict[int, dict] = {}
     for (who, frame), root in timeline.frames(rec).items():
         trees.setdefault(who, {})[frame] = root
-    by_frame = trees[tree_owner] if tree_owner is not None else next(frames for frames in trees.values() for root in frames.values() if root for n in root.walk()
-                    if n.type == tree.CLIP and any(t[0] == obj for chain in n.body['ik'] for t in chain))
+    # The object's trees: the owner with the most frames whose clips have IK targets naming it (in a hug the other
+    # Sim's clip names it too, in fewer frames).
+    names = lambda root: root and any(n.type == tree.CLIP and any(t[0] == obj for chain in n.body['ik'] for t in chain)
+                                      for n in root.walk())
+    by_frame = trees[tree_owner] if tree_owner is not None else max(
+        trees.values(), key=lambda frames: sum(1 for root in frames.values() if names(root)))
     # A request or a step made after frame N closed acts on the tree of frame N + 1.
     events = sorted([(a.qpc, 0, a) for a in anims] + [(s.qpc, 1, s) for s in rec.steps if s.comp in comps],
                     key=lambda e: e[:2])

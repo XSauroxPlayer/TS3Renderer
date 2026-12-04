@@ -254,3 +254,56 @@ def test_a_master_that_starts_at_once_starts_its_slaves_now():
             d.enter_state(a, 2)
     d, _ = run(m, 4, script)
     assert plays(d) == [(2, 0xA, sq.NOW), (2, 0xB, sq.NOW)]
+
+
+def hug(bridge_at: int):
+    """The hug's social machine (559FB38B089A635E): x waits in the JOIN state for y, which waits for its bridge."""
+    x, y = NS(name=0x50C5D67), NS(name=0x50C5D66)
+    roots = [play(0xA, flags=1, actor=y), play(0xB, flags=1, actor=x)]
+    m = machine([state(1, jazz.ENTRY | jazz.PUBLIC), state(2, jazz.JOIN),
+                 state(3, jazz.PUBLIC | jazz.SYNCHRONIZED, roots)], {1: [2], 2: [3]})
+    m.flags = 0
+    other = []
+
+    def script(frame, d, a):
+        if frame == 1:
+            other.append(d.bind(y.name, sq.Tracks(sync=a.tracks.sync)))
+            d.load((CLIP, 0, 0xA))
+            d.load((CLIP, 0, 0xB))
+            d.enter_state(a, 1)
+            d.enter_state(other[0], 1)
+            d.request_state(a, 3, drv.WAITS_FOR_END)
+            d.request_state(other[0], 3, drv.WAITS_FOR_END | drv.BRIDGE_WAIT | drv.INTERRUPT)
+        if frame == bridge_at:
+            d.unbridge(other[0])
+    d, a = run(m, bridge_at + 3, script)
+    return d, a, other[0]
+
+
+def test_a_join_state_waits_for_the_actor_held_by_its_bridge():
+    d, x, y = hug(bridge_at=20)
+    assert plays(d) == [(21, 0xA, sq.NOW), (21, 0xB, sq.NOW)]     # y's clip first: it is the main actor
+    assert d.synced and d.main is y
+    assert x.current.name == y.current.name == 3
+    turns = [(f, x[5] & 0xFF, x[0] and x[0].name, x[4]) for f, what, x in d.log if what == 'turn' and f <= 2]
+    assert turns[-2:] == [(2, 0x66, 1, drv.BRIDGED), (2, 0x67, 2, drv.JOINING)]
+
+
+def test_a_bridge_that_goes_off_before_the_wait_drops_the_flag_of_the_queued_request():
+    d = drv.Driver(machine([state(1)], {}), None, lambda kind, w: 0)
+    a = d.bind(0x50C5D66, sq.Tracks())
+    a.requests.append((drv.BRIDGE_WAIT | drv.WAITS_FOR_END, d.states[1]))
+    d.unbridge(a)
+    assert list(a.requests) == [(drv.WAITS_FOR_END, d.states[1])]
+
+
+def test_a_bridge_goes_off_when_the_requesting_actor_enters_the_state():
+    m = machine([state(1, jazz.ENTRY | jazz.PUBLIC), state(2, jazz.PUBLIC)], {1: [2]})
+    fired = []
+
+    def script(frame, d, a):
+        if frame == 1:
+            d.enter_state(a, 1)
+            d.request_state(a, 2, drv.WAITS_FOR_END, drv.Bridge(2, lambda: fired.append(d.frame)))
+    d, a = run(m, 6, script)
+    assert fired == [2] and a.bridges == []

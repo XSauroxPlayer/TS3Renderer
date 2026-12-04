@@ -28,7 +28,8 @@ In un tick, su un solo thread: il gestore aggiorna i driver in agenda (`Driver.t
 ## Quando l'attore può muoversi
 
 L'attore aspetta a +0x6C: 0 libero, 1 clip chiesto, 2 iniziato, 3 iniziato e interrompibile, 7 quasi finito, −1
-interrotto. Si muove solo da libero o interrotto (`FUN_00801e30`); una richiesta col flag 2 (interrompi) interrompe
+interrotto, 4 in uno stato JOIN ad aspettare gli altri, 5 ad aspettare il suo ponte, 6 in pausa (`Pause`/`Continue`,
+non visto). Si muove solo da libero o interrotto (`FUN_00801e30`); una richiesta col flag 2 (interrompi) interrompe
 l'attesa e marca l'oggetto: il suo prossimo play taglia ciò che suona. In uno stato loop senza arrivo aspetta finché
 alla traccia restano più di 60 fotogrammi (`FUN_00800150`).
 
@@ -62,7 +63,7 @@ a nulla resta dov'è (e così ripete il suo grafo).
 
 Flag degli stati come li tiene il driver (`FUN_007fd650`): +0x4F pubblico (PUBLIC, ENTRY, EXIT, LOOP, ONE_SHOT,
 ONE_SHOT_HOLD), +0x50 loop, +0x53 one-shot (raggiunto, l'attore torna all'ultimo stato pubblico +0x28), +0x4E
-esplicito, +0x4C sincronizzato; JOIN toglie il pubblico.
+esplicito, +0x4C sincronizzato, +0x4D JOIN; JOIN toglie il pubblico, il one-shot e il sincronizzato.
 
 ## Richieste degli script
 
@@ -70,7 +71,17 @@ esplicito, +0x4C sincronizzato; JOIN toglie il pubblico.
 - `RequestState` (`FUN_008029e0`): se l'attore ha già un arrivo la richiesta va in coda; altrimenti diventa l'arrivo
   e il primo passo del percorso è fissato subito. Flag: 1 svuota la coda e lascia l'arrivo corrente, 2 interrompe,
   4 percorso più corto, 0x40 aspetta la fine dei clip, 0x800 interrompe se l'attore sta aspettando, 0x200 fa girare
-  il driver subito (non visto), i bit da 12 in su danno la priorità (non visti).
+  il driver subito (non visto), i bit da 12 in su danno la priorità (non visti). 0x20 mette l'attore in attesa 5
+  (salvo che sia già a 4) finché un ponte non lo libera (`FUN_00802690`).
+- Gli ultimi due argomenti di `RequestState` sono un ponte: un altro driver e un suo attore. La richiesta lascia
+  sull'attore che chiede (+0x58, `FUN_00801150`) un oggetto che, quando quell'attore è nello stato chiesto
+  (`FUN_00800640` → 0x769320, al turno in cui ci entra o subito se c'è già), libera l'attore dell'altro driver
+  (0x7691E0 → `FUN_00801bd0`): se aspetta a 5 torna libero e in agenda; se non aspetta ancora, la sua prima richiesta
+  in coda col flag 0x20 lo perde. In uno stato one-shot il ponte passa allo stato pubblico a cui l'attore torna.
+  Nell'abbraccio il driver degli idle di Pablo chiede A0482D0D (flag 0x845) con ponte verso y del sociale: y parte
+  solo quando Pablo ha lasciato l'idle (3706).
+- Una richiesta per lo stato in cui l'attore già è (senza 0x100) non cambia l'arrivo: tiene il ponte, lo avvisa e
+  precarica.
 - Ogni `RequestState` precarica i clip dei grafi di tutti gli stati di tutti i percorsi dallo stato corrente
   all'arrivo (`FUN_00802190`): quei play non aspettano il caricamento. Il precarico passa dai gestori registrati nel
   contesto (`FUN_007f3f30`): all'`AcquireDriver` (`FUN_00802d70`) nessun attore è ancora legato e non carica nulla.
@@ -147,6 +158,28 @@ primo di essi e lo avvia subito (sfumato dalla sua sfumatura d'ingresso, se posi
 (l'avviso `started`); per un master andato via 0x566930 toglie solo il flag 4. Così a 3949 il clip del Sim parte
 nel passo del Sim senza avanzare, lo sportello parte dopo i passi, e tutti e due avanzano da 3950.
 
+## JOIN e driver sincronizzato
+
+Uno stato JOIN (`0x8022F0`, ramo +0x4D) aspetta tutti gli attori legati: chi arriva prima va in attesa 4 (e il suo
+grafo gira); quando arriva l'ultimo tutti tornano liberi e in agenda, nessun grafo gira, e il driver diventa
+sincronizzato (+0x3C) con quell'attore come principale (+0x40). Lo stesso fa `EnterState` su uno stato
+sincronizzato; uno stato non sincronizzato lo scioglie.
+
+Nel driver sincronizzato:
+
+- l'aggiornamento (`FUN_008040d0`) dà il turno solo al principale; gli altri girano solo se quel turno scioglie la
+  sincronia, e un JOIN che la crea ferma il giro;
+- alla fine del turno del principale gli altri ne prendono lo stato corrente e l'ultimo pubblico (`FUN_008010b0`),
+  e perdono il prossimo e il loop se vanno dove va lui; quando il principale arriva al suo arrivo sincronizzato ci
+  arrivano anche loro;
+- nei play del gruppo di sincronia (`FUN_007f3b50`) il master è il play sull'oggetto del principale, gli altri
+  sono schiavi; i play per altri attori sono ammessi (`FUN_007f3da0`) e il grafo non aspetta gli schiavi né i play
+  col doppio flag (`FUN_007f3d00`, come nelle macchine col flag 1);
+- un attore esce verso uno stato non sincronizzato solo se ogni attore ha un arrivo e nessuno aspetta a 5 o 6.
+
+Il driver tiene gli attori in ordine di nome (nell'abbraccio 0x50C5D66 gira prima di 0x50C5D67). Un `Play` per un
+attore non legato (la macchina sociale ne ha quattro, due usati) non carica e non suona nulla.
+
 ## Verifica
 
 `python tools/jazzwalk.py <file.ts3rec> <id oggetto> <istanza della macchina>` rifà il driver dalle chiamate degli
@@ -161,6 +194,13 @@ frigo, 4059) e non si confronta. Ogni oggetto che gli script
 legano al driver (`SetActor` con lo stesso handle) ha le sue tracce; se la sua traccia alla priorità della macchina
 tiene ancora un clip di prima è un'altra incognita cercata. Col formato 8 confronta anche ogni turno dell'attore (tick, stati all'ingresso, attesa) e ogni
 aggiornamento del driver.
+
+Il driver del gioco è il primo il cui attore va verso lo stato chiesto dopo la prima chiamata sull'handle (per qpc:
+lo stato d'ingresso 8D31B469 è comune a più macchine, e nello stesso tick un altro driver ci va prima). Gli attori
+del gioco che hanno uno stato, nell'ordine in cui girano, sono i nomi a cui gli script chiedono stati, in ordine;
+i turni di ognuno si confrontano. Un ponte che un altro driver punta su questo handle scatta al primo turno
+registrato in cui l'attore di quel driver parte dallo stato chiesto (quale driver del gioco abbia quell'handle non
+è registrato: il primo attore di un altro driver che va lì dopo la chiamata).
 
 Un driver acquisito prima della registrazione (i driver del viso e degli idle di un Sim nascono con il Sim) vuole il
 suo handle come quarto argomento, il primo argomento delle chiamate degli script su di lui; il driver del gioco è
@@ -205,6 +245,18 @@ aggiornamenti su 14**. Le tracce, rigiocate dalle richieste registrate (`tools/s
 l'albero del gioco: lo sportello in 124 fotogrammi su 124 (`tree=4007D3F0`), il Sim da 3948 a 4077; dopo, il
 controllore che riscala il tempo (sotto) e prima la camminata, non replicati.
 
+Abbraccio, macchina sociale 559FB38B089A635E, `20261202-093221_hug.ts3rec`:
+
+- Pablo D43300F42DCF7BD0 (x, flag 0x40) abbraccia Samuel D43300F4DB5BEE60 (y, flag 0x62, col ponte dall'idle di
+  Pablo): x arriva nel JOIN DC402D65 a 3690 e aspetta a 4, y aspetta a 5; il ponte scatta a 3706, a 3707 y raggiunge
+  il JOIN, il driver diventa sincronizzato con y principale, e a 3708 escono `..._y` (master, su Samuel) e `..._x`
+  (schiavo, subito): **2 play su 2**, **4 turni su 4** di x, **7 su 7** di y, **14 aggiornamenti su 14**;
+- il pettegolezzo che Samuel avvia a 4182 (stessa macchina, due ponti, entrambi gli attori a 0x62): **2 play su 2**,
+  **4 + 3 turni**, **6 aggiornamenti su 6**;
+- le tracce (`tools/sequence.py`, 3706–3800): Pablo 95 fotogrammi su 95, Samuel 94 su 95 (3706, un idle a peso 0
+  scelto prima). L'albero di un oggetto è quello del proprietario con più fotogrammi i cui clip lo nominano negli IK:
+  il clip di Pablo nomina anche Samuel.
+
 ## Ancora fuori
 
 - **Aggiornamenti da fuori**: il gioco aggiorna tutti i driver di un Sim insieme, senza motivo nella macchina, ogni
@@ -216,11 +268,13 @@ controllore che riscala il tempo (sotto) e prima la camminata, non replicati.
   nello stato loop (11305–11320) dietro uno di questi, il modello no.
 - **Caricamento**: quanto dura è stato della simulazione (I/O e cache): un tick, o nessuno per un clip già
   tenuto.
-- **Sincronia, casi non visti**: il driver sincronizzato (+0x3C del driver, `FUN_007f3b50`) che sceglie lo schiavo
-  dall'oggetto del suo attore principale; l'ordine in cui la mappa dei master avvisa più master nello stesso passo
+- **Sincronia, casi non visti**: l'ordine in cui la mappa dei master avvisa più master nello stesso passo
   (qui in ordine d'inserimento, nel gioco per bucket); un `Stop` suona subito, non a fine grafo, quindi un grafo con
   `Stop` dopo un `Play` registrerebbe i due in ordine inverso: non visto.
-- Non visti, e quindi `NotImplementedError` o non modellati: macchine sincronizzate (+0x3C), JOIN, nodi
-  `Prop`, `SoDn`, i rami di `Play` e `Stop` per una macchina sincronizzata, operazioni sull'attore diverse dallo specchio, richieste con i flag 0x20, 0x200 o la priorità, la
-  richiesta dello stato in cui l'attore già è, gli eventi dei clip («last needed event»: qui sempre già scattato), lo
-  stato d'attesa 4, 5 e 6, i flag `Rand` 1.
+- **Driver sincronizzato, parti non lette**: una `RequestState` mentre è sincronizzato (`FUN_008028e0` la mette in
+  una coda a +0x44 per il principale: `NotImplementedError`), cosa fa 0x7691E0 con `FUN_007fd450` e col segno
+  d'interruzione che sposta sull'oggetto liberato, gli eventi che l'aggiornamento manda per gli attori fuori agenda.
+- Non visti, e quindi `NotImplementedError` o non modellati: nodi `Prop`, `SoDn`, operazioni sull'attore diverse
+  dallo specchio, richieste con i flag 0x200 o la priorità, gli eventi dei clip («last needed event»: qui sempre già
+  scattato), la pausa (attesa 6), i flag `Rand` 1, un play per un altro attore che ha uno stato in una macchina
+  senza flag 1 e non sincronizzata (`FUN_007f3da0`: non suona).

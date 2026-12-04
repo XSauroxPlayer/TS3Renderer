@@ -17,6 +17,7 @@ import heapq
 import math
 import struct
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -56,6 +57,12 @@ def clip_info(lib):
             cache[key] = (F(F(c.frame_count - 1) * F(c.frame_duration)), moves)
         return cache[key]
     return info
+
+
+@dataclass
+class _Bridge:
+    frame: int
+    actor: int
 
 
 class Replay:
@@ -103,9 +110,19 @@ class Replay:
         names = {c.name for c in self.machine.states}
         ask = next(j for j in calls if j.args and j.args[0] == self.handle and j.name in ('EnterState', 'RequestState'))
         self.actor_name = ask.args[1]
-        turn = next((i for i in rec.inside if i.kind == 'actor' and i.frame is not None and i.frame >= ask.frame and i.states[3] == ask.args[2]
-                     and all(h in names for h in i.states if h)), None)
-        self.sim_actor, self.driver = (turn.actor, turn.self) if turn else (None, None)
+        turn = next((i for i in rec.inside if i.kind == 'actor' and i.frame is not None and i.qpc >= ask.qpc
+                     and i.states[3] == ask.args[2] and all(h in names for h in i.states if h)), None)
+        self.driver = turn.self if turn else None
+        # The game's actors that ever have a state, in the order the driver turns them, which is the order of their
+        # names; the scripts name those actors in EnterState and RequestState.
+        seen = []
+        for i in rec.inside:
+            if i.kind == 'actor' and i.self == self.driver and any(i.states) and i.actor not in seen:
+                seen.append(i.actor)
+        named = sorted({j.args[1] for j in calls[start:] if j.args and j.args[0] == self.handle
+                        and j.name in ('EnterState', 'RequestState')})
+        self.game_actor = dict(zip(named, seen)) if len(named) == len(seen) else {self.actor_name: turn.actor} if turn else {}
+        self.sim_actor = self.game_actor.get(self.actor_name)
         self.game_updates = {i.frame for i in rec.inside if i.kind == 'driver' and i.self == self.driver}
         # A Stop node plays the reset controller on the track of the machine or of its node.
         resets = {c.priority if c.flags & jazz.OWN_PRIORITY else self.machine.priority
@@ -119,6 +136,7 @@ class Replay:
         events = [(a.qpc, 'anim', a) for a in mine if id(a) not in ours]
         events += [(s.qpc, 'step', s) for s in rec.steps if s.comp in self.comps and s.frame is not None]
         events += [(j.qpc, 'call', j) for j in calls if j.args and j.args[0] == self.handle]
+        events += [(qpc, 'bridge', j) for qpc, j in self.bridges(calls)]
         self.events = sorted((e for e in events if e[2].frame <= self.last), key=lambda e: e[0])
         self.clip_info = clip_info(pkg.game())
         self.initial = None
@@ -127,6 +145,27 @@ class Replay:
                 raise SystemExit('the driver was acquired before the recording and has no recorded turn')
             first = next(i for i in rec.inside if i.kind == 'actor' and i.actor == turn.actor)
             self.initial = first.states[0], first.states[1], first.wait[0]
+
+    def bridges(self, calls: list) -> list:
+        """A RequestState of another driver with this handle as its bridge frees the bridged actor here when that
+        driver's actor enters the requested state: at the first recorded turn of that actor that starts there."""
+        found, used = [], set()
+        for j in calls:
+            if j.name != 'RequestState' or len(j.args) < 7 or j.args[5] != self.handle or j.args[0] == self.handle:
+                continue
+            # Which game driver has that handle is not recorded: the first actor of another driver, not taken by an
+            # earlier bridge, that heads there after the call (two bridges at once may come out swapped).
+            heads = next((i for i in self.rec.inside if i.kind == 'actor' and i.frame is not None
+                          and i.qpc >= j.qpc and i.states[3] == j.args[2] and i.self != self.driver
+                          and i.actor not in used), None)
+            if heads:
+                used.add(heads.actor)
+            there = heads and next((i for i in self.rec.inside if i.kind == 'actor' and i.actor == heads.actor
+                                    and i.qpc >= heads.qpc and i.states[0] == j.args[2]), None)
+            if there is None:
+                raise SystemExit(f'the bridge of {j.args[0]:08X} never goes off')
+            found.append((there.qpc, _Bridge(there.frame, j.args[6])))
+        return found
 
     def recorded(self, a: ts3rec.Anim) -> tuple:
         if a.clip is None:
@@ -211,6 +250,9 @@ class Replay:
                                hold=bool(e.args[8]))
                     else:
                         t.stop(None if e.kind == 'stop_all' else e.args[0])
+                elif kind == 'bridge':
+                    if d.actor(e.actor) is not None:
+                        d.unbridge(d.actor(e.actor))
                 elif e.name == 'SetActor':
                     o = e.args[2] | e.args[3] << 32
                     if d.actor(e.args[1]) is None:
@@ -303,18 +345,23 @@ def inner(replay: Replay, d: drv.Driver) -> int:
     """Version 8: the actor's turns and the driver's updates against the game's. Returns the differences."""
     if replay.driver is None:
         return 0
-    actor, me = replay.sim_actor, replay.driver
+    me = replay.driver
     print('driver updates from outside the machine:', ' '.join(map(str, replay.forced)) or 'none')
     end = replay.end if replay.end is not None else replay.last
-    game_turns = [(i.frame, tuple(i.states), i.wait[0]) for i in replay.rec.inside
-                  if i.kind == 'actor' and i.actor == actor and i.frame is not None and i.frame <= end]
     game_updates = [i.frame for i in replay.rec.inside
                     if i.kind == 'driver' and i.self == me and i.frame is not None and i.frame <= end]
     hashes = lambda t: tuple(0 if s is None else s.name for s in t)
-    my_turns = [(f, hashes(x[:4]), x[4]) for f, what, x in d.log if what == 'turn' and f <= end]
+    compared = []
+    for name, actor in replay.game_actor.items():
+        game_turns = [(i.frame, tuple(i.states), i.wait[0]) for i in replay.rec.inside
+                      if i.kind == 'actor' and i.actor == actor and i.frame is not None and i.frame <= end]
+        my_turns = [(f, hashes(x[:4]), x[4]) for f, what, x in d.log if what == 'turn' and f <= end
+                    and x[5] == name]
+        label = 'turns' if name == replay.actor_name else f'turns of {name:08X}'
+        compared.append((label, my_turns, game_turns))
     my_updates = [f for f, what, _ in d.log if what == 'update' and f <= end]
     differences = 0
-    for label, mine, game in (('turns', my_turns, game_turns), ('updates', my_updates, game_updates)):
+    for label, mine, game in compared + [('updates', my_updates, game_updates)]:
         equal = mine == game
         differences += not equal
         print(label, len(mine), 'equal' if equal else f'DIFFERENT from the game, {len(game)}')

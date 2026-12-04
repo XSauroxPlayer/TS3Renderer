@@ -30,9 +30,10 @@ TICK = F(1.0 / 30)              # DAT_00fc2b9c
 LONG, NEAR_TARGET, NEAR = 60, 16, 35    # frames: the animation manager's +0x3C, +0x40 and +0x44 (DAT_011d9d40)
 MAX_UPDATES = 10                # FUN_007fd000
 FREE, QUEUED, STARTED, STARTED_INTERRUPTIBLE, CLOSING, ABORTED = 0, 1, 2, 3, 7, -1
+JOINING, BRIDGED, PAUSED = 4, 5, 6  # waits in a JOIN state for the others, for a bridge (request flag 0x20), paused
 BUSY = (QUEUED, STARTED, STARTED_INTERRUPTIBLE, CLOSING)
 # Request flags (actor +0x20).
-ABORT, INTERRUPT, SHORTEST, NO_FREE, WAITS_FOR_END, AGAIN, REENTER, INTERRUPT_IF_BUSY = \
+ABORT, INTERRUPT, SHORTEST, BRIDGE_WAIT, WAITS_FOR_END, AGAIN, REENTER, INTERRUPT_IF_BUSY = \
     1, 2, 4, 0x20, 0x40, 0x80, 0x100, 0x800
 NO_FLAGS = WAITS_FOR_END        # what a reached target leaves
 SYNC_BITS = 0x60                # Play flags: unless both are set the play goes through the synchronization group
@@ -56,7 +57,8 @@ class State:
         self.one_shot = bool(f & jazz.ONE_SHOT) and not join                                              # +0x53
         self.one_shot_hold = bool(f & jazz.ONE_SHOT_HOLD) and not join                                    # +0x54
         self.explicit = bool(f & jazz.EXPLICIT)                                                           # +0x4E
-        self.synchronized = bool(f & jazz.SYNCHRONIZED)                                                   # +0x4C
+        self.synchronized = bool(f & jazz.SYNCHRONIZED) and not join                                      # +0x4C
+        self.join = join                                                                                  # +0x4D
         self.transitions: list[State] = []
 
     def __repr__(self) -> str:
@@ -223,6 +225,16 @@ class Actor:
     mirrored: bool = False
     requests: deque = field(default_factory=deque)      # +0x34..+0x44, (flags, target) after the current target
     watcher: Watcher | None = None
+    bridges: list = field(default_factory=list)         # +0x58: Bridge, told when the actor is in their state
+
+
+@dataclass
+class Bridge:
+    """What a RequestState with a bridge driver and actor leaves on the requesting actor (FUN_00767220, vtable
+    0x1007DFC): once that actor is in `state` (FUN_00800640 -> 0x769320) it frees the bridged actor
+    (`Driver.unbridge`, 0x7691E0). `release` is called with no argument."""
+    state: int
+    release: Callable[[], None]
 
 
 class Driver:
@@ -253,12 +265,15 @@ class Driver:
         self.slaves: list[tuple] = []
         self.sequenced: list[tuple] = []
         self.has_master = False
+        self.synced = False                     # +0x3C: the actors move together, as the main one (+0x40) does
+        self.main: Actor | None = None
 
     # ---- scripts ----
     def bind(self, name: int, tracks: sq.Tracks, sim: bool = True) -> Actor:
         a = Actor(name, tracks, sim)
         a.watcher = Watcher(self, a)
         self.actors.append(a)
+        self.actors.sort(key=lambda x: x.name)     # the game's order (hug: 0x50C5D66 before 0x50C5D67)
         return a
 
     def actor(self, name: int) -> Actor | None:
@@ -280,21 +295,31 @@ class Driver:
         return key
 
     def enter_state(self, actor: Actor, state: int) -> None:
-        """FUN_00802950."""
+        """FUN_00802950: entering a synchronized state makes the driver synchronized, the actor its main one."""
         s = self.states[state]
+        if not s.synchronized:
+            self.synced, self.main = False, None
+        elif not self.synced:
+            self.synced, self.main = True, actor
         self.request(actor, NO_FLAGS, s)
         actor.last_public = s
         self.set_next(actor, s)
 
-    def request_state(self, actor: Actor, state: int, flags: int) -> None:
+    def request_state(self, actor: Actor, state: int, flags: int, bridge: Bridge | None = None) -> None:
         """FUN_008029e0 (RequestState): the first step of the path is set at once, and the clips of every state on
-        every path there start loading."""
+        every path there start loading. A bridge stays on the actor (FUN_00801150) unless the request is dropped
+        before it."""
         target = self.states[state]
         if actor.current is None and actor.next is None:
             return
+        if self.synced:
+            raise NotImplementedError('a request to a synchronized driver')
+        keep = (lambda: actor.bridges.append(bridge)) if bridge is not None else (lambda: None)
         if target is actor.loop and actor.target is None:
+            keep()
             return
         if not flags & AGAIN and target is actor.target:
+            keep()
             return
         if flags >> 12 or flags & 0x200:
             raise NotImplementedError('a request that names the track priority or runs the driver at once')
@@ -306,13 +331,17 @@ class Driver:
         hop = None
         if start is not None:
             if not flags & REENTER and start is target:
-                raise NotImplementedError('a request for the state the actor is in')
+                keep()
+                self.check_bridges(actor)       # there already: the bridge is told now (FUN_00800640)
+                self.preload(actor.current, actor.target)
+                return
             hop = self.next_hop(start, target, flags, PUBLIC_PASS)
             if hop is None:
                 return
         if flags & ABORT:
             actor.requests.clear()      # FUN_008005e0
             actor.target, actor.flags = None, NO_FLAGS
+        keep()
         if flags & INTERRUPT_IF_BUSY:
             flags &= ~INTERRUPT_IF_BUSY
             if actor.wait in BUSY:
@@ -358,9 +387,17 @@ class Driver:
             self.schedule(True)
             return
         if not self.pending and self.loaded():
-            for a in self.actors:
-                if a.scheduled:
-                    self.turn(a)
+            # FUN_008040d0: a synchronized driver turns its main actor only (the others follow it); if that ends the
+            # synchronization the others turn too, and a JOIN that makes the driver synchronized stops the loop.
+            main = self.main if self.synced else None
+            if main is not None and main.scheduled:
+                self.turn(main)
+            if not self.synced and (main is None or not self.pending and self.loaded()):
+                for a in self.actors:
+                    if a is not main and a.scheduled:
+                        self.turn(a)
+                        if self.synced:
+                            break
         else:
             self.schedule(True)
         if self.pending and self.loaded():
@@ -412,9 +449,10 @@ class Driver:
         """FUN_00802690."""
         actor.flags, actor.target = flags, target
         self.touch(actor, target is not None)
-        if flags & NO_FREE:
-            raise NotImplementedError('a request with flag 0x20')
-        if actor.wait == STARTED_INTERRUPTIBLE and (not actor.watcher.pending() or self.loop_may_move(actor)):
+        if flags & BRIDGE_WAIT:
+            if actor.wait != JOINING:
+                actor.wait = BRIDGED    # until its bridge frees it
+        elif actor.wait == STARTED_INTERRUPTIBLE and (not actor.watcher.pending() or self.loop_may_move(actor)):
             actor.wait = FREE
             actor.watcher.watched = None
             actor.scheduled = True
@@ -469,6 +507,10 @@ class Driver:
             self.schedule(False)
         if actor.wait > 0:
             return False
+        if self.synced and actor.target is not None and not actor.target.synchronized:
+            # Out of a synchronized driver only when every actor has somewhere to go and none waits.
+            if any((a.current or a.next) and (a.target is None or a.wait in (BRIDGED, PAUSED)) for a in self.actors):
+                return False
         if not actor.flags & INTERRUPT:
             return self.loop_may_move(actor)
         return True
@@ -499,15 +541,20 @@ class Driver:
 
     def turn(self, actor: Actor) -> None:
         """FUN_00803500."""
-        self.log.append((self.frame, 'turn', (actor.current, actor.loop, actor.next, actor.target, actor.wait)))
+        self.log.append((self.frame, 'turn', (actor.current, actor.loop, actor.next, actor.target, actor.wait,
+                                              actor.name)))
         if not self.may_move(actor):
             return
         if actor.flags & INTERRUPT:
-            actor.interrupt = True
+            for a in self.actors if self.synced else [actor]:
+                if a is actor or a.current or a.next:
+                    a.interrupt = True
             actor.flags &= ~INTERRUPT
         actor.scheduled = False
         if actor.next is not None:
-            actor.current = actor.next
+            if actor.next is not actor.current:
+                actor.current = actor.next
+                self.check_bridges(actor)
             actor.next = None
             self.touch(actor, False)
             actor.entering = True
@@ -528,9 +575,16 @@ class Driver:
                 actor.left_loop = True
             if cur is actor.target:
                 one_shot = cur.one_shot
+                together = self.synced and cur.synchronized
                 self.reached(actor)
                 if one_shot:
                     self.request(actor, NO_FLAGS, actor.last_public)
+                if together:        # the others that headed there with it are there too
+                    for a in self.actors:
+                        if a is not actor and (a.current or a.next) and a.target is cur:
+                            self.reached(a)
+                            if one_shot:
+                                self.request(a, NO_FLAGS, a.last_public)
             if cur.loop:
                 if actor.target is None:
                     actor.loop = cur
@@ -559,11 +613,76 @@ class Driver:
                         self.reached(actor)
                 else:
                     self.set_next(actor, hop)
+        if self.synced:
+            self.follow(actor)
+
+    def follow(self, main: Actor) -> None:
+        """FUN_008010b0: in a synchronized driver the other actors are where the main one is."""
+        for a in self.actors:
+            if a is main or not (a.current or a.next):
+                continue
+            if a.current is not main.current:
+                a.current = main.current
+                self.check_bridges(a)
+            a.last_public = main.last_public
+            if a.target is None or a.target is main.target:
+                if a.next is not None:
+                    a.next = None
+                    self.touch(a, False)
+                a.loop = None
+                self.touch(a, False)
+
+    # ---- bridges ----
+    def check_bridges(self, actor: Actor) -> None:
+        """FUN_00800640 -> 0x769320: the bridges of an actor in their state go off (a one-shot state hands them on
+        to the state the actor goes back to)."""
+        for b in list(actor.bridges):
+            if actor.current is None or actor.current.name != b.state:
+                continue
+            if actor.current.one_shot and actor.last_public is not None:
+                b.state = actor.last_public.name
+                continue
+            actor.bridges.remove(b)
+            b.release()
+
+    def unbridge(self, actor: Actor) -> None:
+        """FUN_00801bd0: a bridge frees an actor that waits for it; one that does not wait yet loses the flag from
+        its first queued request that has it."""
+        if actor.wait == BRIDGED:
+            if not (actor.wait > 0 and actor.watcher.pending() and not self.loop_may_move(actor)):
+                actor.wait = FREE
+                actor.watcher.watched = None
+                actor.scheduled = True
+                self.schedule(False)
+            return
+        for i, (flags, target) in enumerate(actor.requests):
+            if flags & BRIDGE_WAIT:
+                actor.requests[i] = (flags & ~BRIDGE_WAIT, target)
+                return
 
     # ---- graphs ----
     def run_graph(self, actor: Actor, state: State) -> None:
         """Slot 1 of the driver (0x8022F0): the graph runs now, or waits in the pending list from the first Play
-        whose clip is not loaded yet, with everything after it."""
+        whose clip is not loaded yet, with everything after it.
+
+        A JOIN state waits for every actor: the first ones in wait (JOINING) and run its graph; when the last one
+        arrives all are freed, the driver becomes synchronized with that one as its main actor, and no graph runs.
+        A state that is not synchronized ends a synchronized driver."""
+        if state.join:
+            if all(a.current is state for a in self.actors if a.current or a.next):
+                for a in self.actors:
+                    if (a.current or a.next) and not (a.wait > 0 and a.watcher.pending()
+                                                      and not self.loop_may_move(a)):
+                        a.wait = FREE
+                        a.watcher.watched = None
+                        a.scheduled = True
+                        self.schedule(False)
+                self.synced, self.main = True, actor
+                return
+            if actor.wait != JOINING:
+                actor.wait = JOINING
+        elif self.synced and not state.synchronized:
+            self.synced, self.main = False, None
         if state.graph is None:
             return
         left = self.run(actor, list(state.graph.parents))
@@ -603,6 +722,9 @@ class Driver:
                 continue
             kind = node.kind
             if kind == 'Play':
+                if self.node_actor(actor, node) is None:
+                    work += node.next       # an unbound actor: its pattern names no clip, nothing to load or play
+                    continue
                 key = self.clip_key(node)
                 if not self.loaded(key):
                     self.load(key)      # a clip the game already holds loads in no time and does not wait
@@ -657,7 +779,7 @@ class Driver:
         if target is None:
             return
         machine_sync = bool(self.machine.flags & MACHINE_SYNC)
-        if node.actor is not None and target is not actor and not machine_sync:
+        if node.actor is not None and target is not actor and not (machine_sync or self.synced):
             raise NotImplementedError('a play for another actor in a machine without flag 1')     # FUN_007f3da0
         bits = node.flags & SYNC_BITS
         grouped, slave = bits != SYNC_BITS, self.has_master
@@ -670,6 +792,8 @@ class Driver:
             grouped, slave = True, True
         elif not grouped:
             slave = False
+        elif self.synced and self.main is not None:
+            slave = target.tracks is not self.main.tracks   # FUN_007f3b50: synchronized, the main actor's object is master
         req = jazz.request(node, target.mirrored, self.machine.priority, target.sim)
         req.clip = self.clip_key(node)
         if grouped and req.blend_in < 0:
@@ -687,7 +811,7 @@ class Driver:
         clip = Watched(self.ids, actor.watcher, req.clip, duration, req.loops, req.mirrored, req.mask, moves,
                        req.interruptible)
         actor.watcher.entries[clip.ident] = Entry(own=req.priority == self.machine.priority and target is actor)
-        if not (machine_sync and (slave or bits == SYNC_BITS)):     # FUN_007f3d00
+        if not ((machine_sync or self.synced) and (slave or bits == SYNC_BITS)):     # FUN_007f3d00
             self.set_wait(actor, QUEUED)
             actor.watcher.watched = clip.ident
         item = (target, req, mode, clip)
