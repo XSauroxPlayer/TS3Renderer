@@ -13,6 +13,7 @@ the game already held it (searched too). With a version 8 recording the actor's 
 are compared too."""
 from __future__ import annotations
 
+import bisect
 import heapq
 from collections import Counter
 import math
@@ -69,6 +70,32 @@ LOAD_TICKS, LOAD_WEIGHTS = (1, 0, 2), [3.0, 1.0, 0.25]
 class _Bridge:
     frame: int
     actor: int
+
+
+def game_drivers(rec: ts3rec.Recording, calls: list) -> dict[int, int]:
+    """Handle -> game driver. In the order the scripts first enter or ask a state of each handle, the first driver not
+    yet taken that turns an actor heading to that state after the call. Two bridges requested in the same tick are
+    told apart this way (the social driver of `20261204-102424_hug`): the drivers do not turn in the order of the
+    requests."""
+    key = id(rec)
+    if key in _drivers:
+        return _drivers[key]
+    first = {}
+    for j in calls:
+        if j.args and j.name in ('EnterState', 'RequestState') and j.args[0] not in first:
+            first[j.args[0]] = j
+    turns = [i for i in rec.inside if i.kind == 'actor' and i.frame is not None]
+    found, taken = {}, set()
+    for handle, j in sorted(first.items(), key=lambda kv: kv[1].qpc):
+        i = next((i for i in turns if i.qpc >= j.qpc and i.states[3] == j.args[2] and i.self not in taken), None)
+        if i:
+            taken.add(i.self)
+            found[handle] = i.self
+    _drivers[key] = found
+    return found
+
+
+_drivers: dict[int, dict[int, int]] = {}
 
 
 class Replay:
@@ -128,6 +155,10 @@ class Replay:
         names = {c.name for c in self.machine.states}
         ask = next(j for j in calls if j.args and j.args[0] == self.handle and j.name in ('EnterState', 'RequestState'))
         self.actor_name = ask.args[1]
+        # An exit state left before the scripts' last request is not the end (an idle driver enters A0482D0D, then
+        # is asked for its loop).
+        self.last_ask = max(j.frame for j in calls if j.args and j.args[0] == self.handle
+                            and j.name in ('EnterState', 'RequestState'))
         turn = next((i for i in rec.inside if i.kind == 'actor' and i.frame is not None and i.qpc >= ask.qpc
                      and i.states[3] == ask.args[2] and all(h in names for h in i.states if h)), None)
         self.driver = turn.self if turn else None
@@ -148,29 +179,57 @@ class Replay:
         # A Stop node plays the reset controller on the track of the machine or of its node.
         resets = {c.priority if c.flags & jazz.OWN_PRIORITY else self.machine.priority
                   for c in self.machine.chunks if c.kind == 'Stop'}
+        # A driver from before the recording is replayed from its first turn at or after its object's first play
+        # (below); what it played before that turn came from a graph run before it and is not compared (the elder
+        # Samuel's e_idle_neutral_loop_2, chosen at 3683 and played at 3684 in `20261202-093221_hug`).
+        start = None
+        if before and turn is not None:
+            turns = [i for i in rec.inside if i.kind == 'actor' and i.actor == turn.actor and i.frame is not None]
+            start = next((i for i in turns if i.frame >= self.first), turns[0])
         self.ours = [a for a in mine if a.kind == 'play' and self.first <= a.frame <= self.last
-                     and (a.clip in clips or a.controller_vtable == RESET_VTABLE and a.args[0] in resets)
-                     and (self.driver is None or a.frame in self.game_updates)]
-        # (Version 8: a driver plays only in its updates; a clip of this machine played in another tick comes from
-        # another machine that has it too, such as the carry machine after the fridge.)
+                     and (start is None or a.qpc >= start.qpc)
+                     and (a.clip in clips or adult(a.clip, clips) in clips
+                          or a.controller_vtable == RESET_VTABLE and a.args[0] in resets)
+                     and (self.driver is None or self.updating(a.qpc) == self.driver)]
+        # (Version 8: a driver plays only in its updates; a clip of this machine played outside them comes from
+        # another driver that has it too, such as the carry machine after the fridge, or Pablo's routing driver in
+        # the same tick as Samuel's at 46363 in `20261204-102424_hug`.)
         ours = {id(a) for a in self.ours}
         events = [(a.qpc, 'anim', a) for a in mine if id(a) not in ours]
         events += [(s.qpc, 'step', s) for s in rec.steps if s.comp in self.comps and s.frame is not None]
         events += [(j.qpc, 'call', j) for j in calls if j.args and j.args[0] == self.handle]
         events += [(qpc, 'bridge', j) for qpc, j in self.bridges(calls)]
         self.events = sorted((e for e in events if e[2].frame <= self.last), key=lambda e: e[0])
-        self.clip_info = clip_info(pkg.game())
+        # A bridge that went off in a tick before the driver's update there frees its actor before that update (the
+        # first of the two bridges of the social driver at 46720 in `20261204-102424_hug`).
+        updated = {}
+        for i in rec.inside:
+            if i.kind == 'driver' and i.self == self.driver:
+                updated.setdefault(i.frame, i.qpc)
+        self.early = {}
+        for e in [e for e in self.events if e[1] == 'bridge' and e[0] < updated.get(e[2].frame, 0)]:
+            self.events.remove(e)
+            self.early.setdefault(e[2].frame, []).append(e[2])
+        self.lib = pkg.game()
+        self.clip_info = clip_info(self.lib)
         self.initial = None
         if before:
             if turn is None:
                 raise SystemExit('the driver was acquired before the recording and has no recorded turn')
             # Where it is when the replay starts: its first turn from then on (the actor may have turned before).
-            turns = [i for i in rec.inside if i.kind == 'actor' and i.actor == turn.actor and i.frame is not None]
-            first = next((i for i in turns if i.frame >= self.first), turns[0])
+            first = start
             self.initial = first.states[0], first.states[1], first.states[2], first.wait[0]
             self.initial_frame = first.frame
             if not first.states[0]:     # not in a state yet: the scripts bind it and enter its first state
                 self.initial = None
+
+    def updating(self, qpc: int) -> int | None:
+        """The driver whose update was the last to start before this time."""
+        if not hasattr(self, '_updates'):
+            self._updates = sorted((i.qpc, i.self) for i in self.rec.inside if i.kind == 'driver')
+            self._update_qpcs = [q for q, _ in self._updates]
+        at = bisect.bisect_right(self._update_qpcs, qpc)
+        return self._updates[at - 1][1] if at else None
 
     def bridges(self, calls: list) -> list:
         """A RequestState of another driver with this handle as its bridge frees the bridged actor here when that
@@ -179,11 +238,12 @@ class Replay:
         for j in calls:
             if j.name != 'RequestState' or len(j.args) < 7 or j.args[5] != self.handle or j.args[0] == self.handle:
                 continue
-            # Which game driver has that handle is not recorded: the first actor of another driver, not taken by an
-            # earlier bridge, that heads there after the call (two bridges at once may come out swapped).
+            # Which game driver has that handle is not recorded: the one game_drivers gives it, else the first actor
+            # of another driver, not taken by an earlier bridge, that heads there after the call.
+            owner = game_drivers(self.rec, calls).get(j.args[0])
             heads = next((i for i in self.rec.inside if i.kind == 'actor' and i.frame is not None
                           and i.qpc >= j.qpc and i.states[3] == j.args[2] and i.self != self.driver
-                          and i.actor not in used), None)
+                          and (i.self == owner if owner else i.actor not in used)), None)
             if heads:
                 used.add(heads.actor)
             there = heads and next((i for i in self.rec.inside if i.kind == 'actor' and i.actor == heads.actor
@@ -213,7 +273,8 @@ class Replay:
             return choice
 
         # How long a clip takes to load is not recorded: searched (LOAD_TICKS).
-        d = drv.Driver(self.machine, self.clip_info, choose, lambda clip: LOAD_TICKS[choose('load', LOAD_WEIGHTS)])
+        d = drv.Driver(self.machine, self.clip_info, choose, lambda clip: LOAD_TICKS[choose('load', LOAD_WEIGHTS)],
+                       has=lambda key: (key[0], key[2]) in self.lib.by_key)
         self.end = None
         # One sync registry for every object: a request may wait for a master on another object. The game tells
         # the waiting tracks after the animation step of all components: here after each run of steps.
@@ -264,6 +325,10 @@ class Replay:
             if self.initial and frame == held:
                 tracks[self.obj].play(self.machine.priority, sq.NOW, sq.Clip(None, F(drv.LONG) * drv.TICK), 0.0,
                                       sq.UNSET)
+            for e in self.early.get(frame, ()):
+                if d.actor(e.actor) is not None:
+                    d.unbridge(d.actor(e.actor))
+            pushed = []
             if frame in self.game_updates and not d.scheduled:
                 d.scheduled = True
                 self.forced.append(frame)
@@ -272,16 +337,21 @@ class Replay:
                 for a in d.actors:
                     if not a.watcher.entries and frame >= self.first and frame in self.game_turns.get(a.name, ()):
                         a.scheduled = True
+                        pushed.append(a)
             d.tick(frame)
-            # A forced update: as many as the game made in this tick, turning nobody (two at 3684 for the idle of the
+            # Updates from outside the machine may also come in a tick the driver updates anyway: as many more as the
+            # game made in this tick (two at 46295 for an idle of `20261204-102424_hug`). They turn the actors the
+            # model has scheduled, not those it turns only because the game did (two at 3684 for the idle of the
             # hug's Samuel, one turn).
-            while self.forced and self.forced[-1] == frame and                     sum(1 for f, what, _ in d.log if f == frame and what == 'update') < self.update_counts[frame]:
-                waiting = [a for a in d.actors if a.scheduled]
-                for a in waiting:
+            while frame >= self.first and                     sum(1 for f, what, _ in d.log if f == frame and what == 'update') < self.update_counts[frame]:
+                if not self.forced or self.forced[-1] != frame:
+                    self.forced.append(frame)
+                pushed = [a for a in pushed if a.scheduled]
+                for a in pushed:
                     a.scheduled = False
                 d.scheduled = True
                 d.tick(frame)
-                for a in waiting:
+                for a in pushed:
                     a.scheduled = True
             sweep()
             watch()
@@ -335,7 +405,7 @@ class Replay:
                 watch()
                 stepped = False
             made = [made_play(f, what, x) for f, what, x in d.log if what in ('play', 'stop')]
-            if self.end is None and actor is not None and finished(actor) and any(
+            if self.end is None and actor is not None and frame >= self.last_ask and finished(actor) and any(
                     what == 'turn' for _, what, _ in d.log):
                 self.end = frame
             if check:
@@ -344,6 +414,17 @@ class Replay:
                     raise Diverged(frame)
             frame += 1
         return d, made, want
+
+
+def adult(key: tuple | None, clips: set) -> tuple | None:
+    """The clip of `clips` whose one-actor age variant (jazz.age_variant) `key` is, else `key`."""
+    if key is None or not key[2] >> 63:
+        return key
+    for mask in jazz.AGE_MASKS.values():
+        k = key[0], key[1], (key[2] ^ mask << 56) & ~(1 << 63)
+        if mask and k in clips:
+            return k
+    return key
 
 
 def made_play(frame: int, what: str, x) -> tuple:

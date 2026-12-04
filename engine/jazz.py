@@ -24,6 +24,21 @@ AT_END, LOOPS, OWN_PRIORITY, INTERRUPTIBLE, BLEND_OUT, HOLD_POSE = 1, 2, 4, 0x80
 FLAGS_IN_NODE = 0x104   # Play version from which LOOPS is the node's and not the clip's
 SET_MIRROR = 1          # actor operation: the actor's clips are mirrored while the operand is not 0
 PATTERN = 0x02D5DF12    # low word of the clip instance of a Play node whose clip its pattern names
+BOTH_AGES = 0x800       # Play flag: the clip's variant follows the ages of both x and y (FUN_007f5b30, not modelled)
+
+# Age variants of a clip (FUN_007f5b30, FUN_00579b50): the machine parameters x:Age, x:Species, y:Age, y:Species hold
+# FNV32 hashes; an age's mask goes into the instance's top byte (the node's actor) and second byte, and any mask sets
+# the top bit (FUN_00579bd0, the masks of SimsModdingKnowledge sources/simswiki/0x6b20c4f3.md).
+X_AGE, X_SPECIES, Y_AGE, Y_SPECIES = 0x1DC85DFC, 0xC141335B, 0x7C3E1811, 0x22E379C2
+ACTOR_Y = 0x050C5D66
+ADULT, CHILD = 0xA4135FF7, 0xFFF75A95
+AGE_MASKS = {ADULT: 0, 0x5BF9CDE9: 1, 0x9F4202B7: 2, CHILD: 3, 0xC62C1B35: 4, 0x9994B2AE: 5, 0x3A256B2B: 6,
+             0x260A22B4: 8, 0x435695E1: 9, 0x126D9995: 0xA, 0x2410DB06: 0xD, 0x76ECBD50: 0xE, 0x17E230A1: 0x10,
+             0x85B7E893: 0x11, 0x940E366E: 0x12, 0xCBAFD7FD: 0x13}
+# FUN_007f5a90: a pet's age is its species' (young one, grown one); others are as they are.
+_SPECIES_AGES = {0x20953C2D: (0x435695E1, 0x260A22B4), 0x94BF68A1: (0x435695E1, 0x126D9995),
+                 0x3A97A3BB: (0x76ECBD50, 0x2410DB06), 0xE5C44E60: (0x85B7E893, 0x17E230A1),
+                 0x75D5B2B9: (0x940E366E, 0x940E366E), 0x06F93328: (0xCBAFD7FD, 0xCBAFD7FD)}
 
 
 class _Stream:
@@ -155,6 +170,32 @@ def clip_key(play: SimpleNamespace, strings: dict[int, str]) -> tuple | None:
         return play.clip
     name = re.sub(r'\{([^{}]*)\}', lambda m: strings.get(pkg.fnv32(m.group(1).rstrip('?')), ''), play.pattern)
     return (pkg.CLIP, 0, pkg.clip_instance(name)) if name else None
+
+
+def age_mask(age: int | None, species: int | None) -> int:
+    """FUN_007f5a90 then FUN_00579b50: an unknown age has no mask."""
+    young, grown = _SPECIES_AGES.get(species, (None, None))
+    if young is not None:
+        age = young if age == CHILD else grown
+    return AGE_MASKS.get(age, 0)
+
+
+def age_variant(key: tuple, mask: int) -> tuple:
+    """The instance of a one-actor clip's variant for an age mask (FUN_00579b90, FUN_00579bd0)."""
+    return (key[0], key[1], key[2] ^ mask << 56 | 1 << 63) if mask else key
+
+
+def age_variants(play: SimpleNamespace, key: tuple, params: dict[int, int]) -> list[tuple]:
+    """The clips FUN_007f83c0 tries in turn until the game has one (FUN_007f5b30): the variant for the age of the
+    node's actor (y for actor 050C5D66, x otherwise), then the adult clip. Seen in `20261204-102424_hug`: the elder
+    Samuel plays e_idle_neutral_loop_3, and a_soc_idle_neutral_handSwinging_x, which has no elder variant. Not here:
+    a clip of both actors' ages (BOTH_AGES), a pet's further tries, the second round in another group."""
+    if play.flags & BOTH_AGES:
+        return [key]
+    y = play.actor is not None and play.actor.name == ACTOR_Y
+    age, species = (params.get(Y_AGE), params.get(Y_SPECIES)) if y else (params.get(X_AGE), params.get(X_SPECIES))
+    tries = [age_variant(key, age_mask(age, species)), key]
+    return tries[1:] if tries[0] == key else tries
 
 
 def request(play: SimpleNamespace, mirrored: bool = False, priority: int = 10000, sim: bool = True,

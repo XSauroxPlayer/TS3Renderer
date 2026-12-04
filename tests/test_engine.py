@@ -208,3 +208,18 @@ def test_the_last_needed_event_is_the_latest_one_with_flag_4():
     assert abs(clipmod.last_needed_event(bytes(data)) - 1.6) < 1e-6
     struct.pack_into('<I', data, 24, 0)
     assert clipmod.last_needed_event(bytes(data)) is None
+
+
+def test_a_clip_is_tried_first_in_the_age_variant_of_the_node_actor():
+    from types import SimpleNamespace
+    from engine import jazz
+    key = (pkg.CLIP, 0, pkg.clip_instance('a_idle_neutral_loop_3'))
+    elder, human = 0x3A256B2B, 0xE7B516CC
+    x = SimpleNamespace(flags=1, actor=SimpleNamespace(name=0x050C5D67))
+    # The elder Samuel of 20261204-102424_hug: the instance the game played, mask 6 in the top byte.
+    assert jazz.age_variants(x, key, {jazz.X_AGE: elder, jazz.X_SPECIES: human}) == [
+        (pkg.CLIP, 0, 0xBB7F317DED703366), key]
+    assert jazz.age_variants(x, key, {jazz.X_AGE: jazz.ADULT, jazz.X_SPECIES: human}) == [key]
+    y = SimpleNamespace(flags=1, actor=SimpleNamespace(name=jazz.ACTOR_Y))
+    assert jazz.age_variants(y, key, {jazz.X_AGE: elder, jazz.Y_AGE: jazz.ADULT}) == [key]
+    assert jazz.age_variants(SimpleNamespace(flags=jazz.BOTH_AGES, actor=None), key, {jazz.X_AGE: elder}) == [key]

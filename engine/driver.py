@@ -248,8 +248,9 @@ class Driver:
     with the actor's states at entry and its wait, 'play' with the request."""
 
     def __init__(self, machine: SimpleNamespace, clip_info: Callable, choose: Callable,
-                 load_ticks: Callable[[tuple], int] = lambda clip: 1):
+                 load_ticks: Callable[[tuple], int] = lambda clip: 1, has: Callable[[tuple], bool] | None = None):
         self.machine, self.clip_info, self.choose, self.load_ticks = machine, clip_info, choose, load_ticks
+        self.has = has      # whether the game has a clip, for the age variants; None: only the node's clip
         self.states = {c.name: State(c) for c in machine.states}
         for s in self.states.values():
             s.transitions = [self.states[t.name] for t in s.chunk.transitions]
@@ -296,10 +297,17 @@ class Driver:
     def clip_key(self, node: SimpleNamespace) -> tuple:
         """The clip of a Play node with the parameters as they are now (FUN_007f8b40 to play, FUN_007f8cd0 to
         load)."""
-        key = jazz.clip_key(node, self.strings)
+        key = self.variant(node)
         if key is None:
             raise NotImplementedError('a Play whose pattern names no clip')
         return key
+
+    def variant(self, node: SimpleNamespace) -> tuple | None:
+        """The node's clip, or the first of its age variants the game has (FUN_007f83c0)."""
+        key = jazz.clip_key(node, self.strings)
+        if key is None or self.has is None:
+            return key
+        return next((k for k in jazz.age_variants(node, key, self.params) if self.has(k)), key)
 
     def enter_state(self, actor: Actor, state: int) -> None:
         """FUN_00802950: entering a synchronized state makes the driver synchronized, the actor its main one."""
@@ -433,7 +441,7 @@ class Driver:
             for s in path:
                 for node in s.graph.children if s.graph else ():
                     if node.kind == 'Play':
-                        key = jazz.clip_key(node, self.strings)
+                        key = self.variant(node)
                         if key is not None and key not in self.ready_at and key not in self.preloads:
                             self.preloads[key] = self.frame + self.load_ticks(key)
 

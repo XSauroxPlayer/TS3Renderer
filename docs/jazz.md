@@ -119,8 +119,18 @@ Dedotto dalle registrazioni, non letto: un `SNSN` non devia un attore che ha un 
 `FUN_007f8cd0`): un nodo la cui istanza finisce in `0x02D5DF12` prende il nome del clip dal suo pattern, ogni
 `{Nome}` sostituito dal parametro stringa Nome (`SetParamString`; un `?` finale lo rende facoltativo,
 `FUN_00800d20`), e la chiave è `(CLIP, 0, FNV64 del nome senza il bit alto)`. Così la macchina degli idle
-(E9A2077ED45629FF, stato C9FB4BDD, `{AnimationName}`) suona il clip che lo script ha scelto. Non modellata: la
-ricerca tra le varianti d'età di un clip (`FUN_007f5b30`, fino a 5 tentativi), che per un adulto non serve.
+(E9A2077ED45629FF, stato C9FB4BDD, `{AnimationName}`) suona il clip che lo script ha scelto.
+
+**Varianti d'età** (`FUN_007f83c0` prova fino a 5 chiavi di `FUN_007f5b30` finché il gioco non ha la risorsa,
+`FUN_007f8120`): i parametri `x:Age`, `x:Species`, `y:Age`, `y:Species` (gli script li impostano con `SetParam`, i
+valori sono FNV32 come `Elder` 3A256B2B) danno una maschera (`FUN_007f5a90`, poi la tabella di `FUN_00579b50` a
+0x11506B8: adulto 0, anziano 6, …; un animale prende quella della sua specie, cucciolo o adulto). Per un nodo il cui
+attore è y (050C5D66) contano i parametri di y, per gli altri quelli di x; la maschera va nel byte alto
+dell'istanza e, se non è 0, accende il bit alto (`FUN_00579bd0`). Per un umano si prova la variante dell'età, poi
+il clip adulto. In `20261204-102424_hug` Samuel è anziano: suona `e_idle_neutral_loop_3` (0xBB7F…, cioè 0xBD7F… ^
+6 nel byte alto) e `a_soc_idle_neutral_handSwinging_x`, che una variante da anziano non ce l'ha. Non modellati: il
+flag 0x800 del nodo (variante con l'età di entrambi gli attori, nel secondo byte), i tentativi in più di un animale
+e il secondo giro in un altro gruppo.
 
 **Stop** (0x7F6530): suona sulla traccia del nodo (`OWN_PRIORITY`) o della macchina il controllore d'azzeramento
 (vtable 0xFC35B0: non avanza, ogni tempo vale 0, scrive il nodo 33E02B1D), con la sfumatura d'ingresso del nodo così
@@ -219,7 +229,13 @@ gli oggetti che aspettano un master degli oggetti legati: un master che qualcuno
 parte (lo sportello del frigo per `openDoor` del Sim, visto dal trasporto). I clip dei pattern si riconoscono dalle
 stringhe impostate nel tempo (`a2o_{model}_carry_x` con `model` = `iceCreamCarton`). Col formato 8 un clip della macchina suonato in un tick
 in cui il driver non si aggiorna viene da un'altra macchina che ha lo stesso clip (il trasporto del cartone dopo il
-frigo, 4059) e non si confronta. Ogni oggetto che gli script
+frigo, 4059) e non si confronta; più in generale un play è del driver il cui aggiornamento è cominciato per
+ultimo prima di lui (nello stesso tick il driver di Pablo suona dopo quello di Samuel, 46363 in
+`20261204-102424_hug`). Un clip registrato che è una variante d'età di un clip della macchina è della macchina. Di
+un driver nato prima della registrazione non si confrontano i play precedenti al turno da cui parte la replica:
+vengono da un grafo girato prima (`e_idle_neutral_loop_2` di Samuel, scelto a 3683 e suonato a 3684 in
+`20261202-093221_hug`).
+Ogni oggetto che gli script
 legano al driver (`SetActor` con lo stesso handle) ha le sue tracce; se la sua traccia alla priorità della macchina
 tiene ancora un clip di prima è un'altra incognita cercata. Col formato 8 confronta anche ogni turno dell'attore (tick, stati all'ingresso, attesa) e ogni
 aggiornamento del driver.
@@ -228,8 +244,12 @@ Il driver del gioco è il primo il cui attore va verso lo stato chiesto dopo la 
 lo stato d'ingresso 8D31B469 è comune a più macchine, e nello stesso tick un altro driver ci va prima). Gli attori
 del gioco che hanno uno stato, nell'ordine in cui girano, sono i nomi a cui gli script chiedono stati, in ordine;
 i turni di ognuno si confrontano. Un ponte che un altro driver punta su questo handle scatta al primo turno
-registrato in cui l'attore di quel driver parte dallo stato chiesto (quale driver del gioco abbia quell'handle non
-è registrato: il primo attore di un altro driver che va lì dopo la chiamata).
+registrato in cui l'attore di quel driver parte dallo stato chiesto. Quale driver del gioco abbia quell'handle non
+è registrato: nell'ordine in cui gli script entrano o chiedono il primo stato di ogni handle, il primo driver non
+ancora preso il cui attore va verso quello stato dopo la chiamata (due ponti chiesti nello stesso tick dal sociale
+9AB805D0837A5F20 di `20261204-102424_hug`: i driver non girano nell'ordine delle richieste). Un ponte scattato in
+un tick prima dell'aggiornamento del driver libera l'attore prima di quell'aggiornamento (lì, a 46720, x entra nel
+JOIN e aspetta a 4, y aspetta il suo ponte a 5).
 
 Un driver acquisito prima della registrazione (i driver del viso e degli idle di un Sim nascono con il Sim) vuole il
 suo handle come quarto argomento, il primo argomento delle chiamate degli script su di lui; il driver del gioco è
@@ -241,8 +261,12 @@ casi del nodo e un valore che nessun caso nomina. Finché non ha un clip nostro,
 fatto girare (lo muovono gli eventi del clip di prima, che non conosciamo). La sua traccia può ancora suonare quel
 clip, da non tagliare: si cerca, e se c'è ha 60 fotogrammi da finire al primo turno (uno stato loop rigioca quando
 la traccia ne ha al più 60, `FUN_00800150`; il viso del terzo Sim dell'abbraccio mette in coda a 3732 e aspetta
-ancora quando a 3747 un play «subito» taglia). Un aggiornamento forzato si ripete quante volte il gioco ha
-aggiornato il driver in quel tick, senza turni (due a 3684 per gli idle di Samuel nell'abbraccio).
+ancora quando a 3747 un play «subito» taglia). In ogni tick il driver si aggiorna quante volte l'ha fatto il
+gioco: gli aggiornamenti in più girano gli attori che il modello ha in agenda, non quelli che gira solo perché li
+ha girati il gioco (due a 3684 per gli idle di Samuel nell'abbraccio, un turno; due a 46295 per un idle di
+`20261204-102424_hug`, due turni: lì il cancello del loop alza il byte +0x146 del driver, `FUN_00800150`, e il
+gestore lo riaggiorna). La replica finisce in uno stato d'uscita solo dopo l'ultima richiesta degli script (un idle
+entra in A0482D0D e poi gli si chiede il loop).
 
 Un esito a caso può decidere solo lo stato prossimo, e il clip di prima solo le attese, senza un play che lo
 dica: trovata una sequenza che riproduce i play, se i turni differiscono si cambia una scelta alla volta,
@@ -321,6 +345,18 @@ Abbraccio, macchina sociale 559FB38B089A635E, `20261202-093221_hug.ts3rec`:
   scelto prima). L'albero di un oggetto è quello del proprietario con più fotogrammi i cui clip lo nominano negli IK:
   il clip di Pablo nomina anche Samuel.
 
+Abbraccio rifatto, `20261204-102424_hug.ts3rec` (registratore con il controllore a velocità; Samuel è anziano):
+
+- driver di passaggio 5ED9E290F977D5A1 di Pablo (handle 2025A99E): **5/5**, **34/34**, **45/45**; di Samuel
+  (20F807C8, con le varianti d'età): **5/5**, **34/34**, **47/47**;
+- sociale 559FB38B089A635E (Pablo, e Samuel con l'handle 20069E3E): **2/2**, **6 + 3 turni**, **13/13**;
+- sociale 9AB805D0837A5F20 (complimento, Samuel e Pablo con due ponti nello stesso tick): **4/4**, **4 + 8 turni**,
+  **12/12**;
+- idle E9A2077ED45629FF di tre Sim di passaggio dietro il controllore a velocità: D43300F5FB4A6D20 (209B84E9)
+  **6/6**, **51/51**, **59/59**; D43300F5FB4A6E60 (205BDC5E) **4/4**, **42/42**, **46/46**; D43300F5FB4A6ED0
+  (20B5B195) **2/2**, **21/21**, **23/23**;
+- viso F145720134D0738E di D43300F5FB4A6D20: nessun play, **2/2** turni, **19/19** aggiornamenti.
+
 ## Ancora fuori
 
 - **Aggiornamenti da fuori**: il gioco aggiorna tutti i driver di un Sim insieme, senza motivo nella macchina, ogni
@@ -328,13 +364,13 @@ Abbraccio, macchina sociale 559FB38B089A635E, `20261202-093221_hug.ts3rec`:
   bloccati; la verifica li forza e li conta. Chi li chiede non è letto.
 - **Controllore che riscala il tempo** (vtable 0xFC3140, costruito a 0x56FAD0): avvolge un altro controllore (+0x2C)
   e lo fa andare a velocità data (+0x30: l'aggiornamento passa velocità × dt; i tempi sono quelli interni per la
-  velocità, 0x56F960 e 0x56F980). Le registrazioni fatte finora non vedono il controllore interno, quindi per il
-  modello dura 0: per l'altro Sim D43300F5E593A6F0 l'attore degli idle aspetta nello stato loop (11305–11320)
-  dietro uno di questi, il modello no; lo stesso per gli idle dell'altro Sim dell'abbraccio (D43300F5EA941770,
-  handle 2059BDD2: il gioco suona a 3795, il modello a 3782) e di `20261202-090143_sit` (D43300F5EA672C50, handle
-  20CB9D6B: 4818 contro 4809). Dal 4 dicembre il registratore salva il clip interno nei campi del clip e la velocità
-  a `raw + 0x7C` (`Anim.speed`), e il modello lo suona con `sequence.Scaled`: da provare con una registrazione
-  nuova (va installato il TS3Rec.asi ricompilato). Il nodo della posa del controllore non è letto.
+  velocità, 0x56F960 e 0x56F980). Il modello lo suona con `sequence.Scaled`; dal 4 dicembre il registratore salva
+  il clip interno nei campi del clip e la velocità a `raw + 0x7C` (`Anim.speed`). In `20261204-102424_hug` tre Sim
+  di passaggio suonano `a_idle_neutral_loop_1` così (velocità 1), e i loro idle coincidono (sotto). Nelle
+  registrazioni precedenti il clip interno manca e per il modello dura 0: gli idle di D43300F5EA941770
+  (`20261202-093221_hug`, handle 2059BDD2: il gioco suona a 3795, il modello a 3782) e di D43300F5EA672C50
+  (`20261202-090143_sit`, handle 20CB9D6B: 4818 contro 4809) restano diversi. Il nodo della posa del controllore
+  non è letto.
 - **Caricamento**: quanto dura è stato della simulazione (I/O e cache): un tick, nessuno per un clip già
   tenuto, raramente due (il precarico del trasporto a 4132).
 - **Sincronia, casi non visti**: l'ordine in cui la mappa dei master avvisa più master nello stesso passo
