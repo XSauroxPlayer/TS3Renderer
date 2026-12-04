@@ -259,9 +259,16 @@ i turni di ognuno si confrontano. Un ponte che un altro driver punta su questo h
 registrato in cui l'attore di quel driver parte dallo stato chiesto. Quale driver del gioco abbia quell'handle non
 è registrato: nell'ordine in cui gli script entrano o chiedono il primo stato di ogni handle, il primo driver non
 ancora preso il cui attore va verso quello stato dopo la chiamata (due ponti chiesti nello stesso tick dal sociale
-9AB805D0837A5F20 di `20261204-102424_hug`: i driver non girano nell'ordine delle richieste). Un ponte scattato in
-un tick prima dell'aggiornamento del driver libera l'attore prima di quell'aggiornamento (lì, a 46720, x entra nel
-JOIN e aspetta a 4, y aspetta il suo ponte a 5).
+9AB805D0837A5F20 di `20261204-102424_hug`: i driver non girano nell'ordine delle richieste).
+
+Dentro un tick, di solito il gioco aggiorna i driver, poi fa il passo d'animazione, e dopo arrivano le chiamate degli
+script: il replay aggiorna il driver e poi passa agli eventi del tick. Non sempre però. Gli eventi che il gioco ha
+registrato prima del primo aggiornamento del driver in quel tick (per qpc) vengono prima dell'aggiornamento:
+
+- un ponte: a 46720 libera l'attore prima dell'aggiornamento, poi x entra nel JOIN e aspetta a 4, e y aspetta il suo
+  ponte a 5;
+- le chiamate di un driver acquisito e messo in moto nel tick in cui si aggiorna per la prima volta: 20FB8E7D a 3992
+  in `20261202-093221_hug` (`AcquireDriverNoYield`, poi tre aggiornamenti dopo le chiamate).
 
 Un driver acquisito prima della registrazione (i driver del viso e degli idle di un Sim nascono con il Sim) vuole il
 suo handle come quarto argomento, il primo argomento delle chiamate degli script su di lui; il driver del gioco è
@@ -269,7 +276,10 @@ quello il cui attore per primo va verso lo stato che l'handle chiede. Il suo att
 turno registrato dal primo play dell'oggetto in poi (formato 8: stato, loop, prossimo, attesa), con tutti i clip
 della macchina già caricati, e turni e aggiornamenti si confrontano da lì; i suoi parametri sono ignoti e si
 cercano come il caso: la prima volta che un `SoPn` legge un parametro mai impostato, il valore è una scelta tra i
-casi del nodo e un valore che nessun caso nomina. Finché non ha un clip nostro, l'attore gira quando il gioco l'ha
+casi del nodo e un valore che nessun caso nomina. Fanno eccezione età e specie del suo attore: sono quelle che gli
+script danno a un altro driver dello stesso oggetto (`sim_ages`). Cercata, l'età dell'idle di Samuel in
+`20261204-102424_hug` usciva bambino, e il modello suonava la variante da bambino di `a_idleBlend_16frames_x`.
+Finché non ha un clip nostro, l'attore gira quando il gioco l'ha
 fatto girare (lo muovono gli eventi del clip di prima, che non conosciamo). La sua traccia può ancora suonare quel
 clip, da non tagliare: si cerca, e se c'è ha 60 fotogrammi da finire al primo turno (uno stato loop rigioca quando
 la traccia ne ha al più 60, `FUN_00800150`; il viso del terzo Sim dell'abbraccio mette in coda a 3732 e aspetta
@@ -350,6 +360,19 @@ Nel `20261202-093221_hug` restano così una sola macchina per ogni driver che su
 - 20298B6A: 1029 macchine.
 
 20AB1072 con AABA59F2493823FE dà 0 play, 2 turni e 23 aggiornamenti uguali.
+
+Macchina E637D3101B3522DE: suona su un oggetto il clip che `{AnimationName}` nomina (`o_s_walk_base_loop`). È
+acquisita con `AcquireDriverNoYield` e, nello stesso tick, aggiornata tre volte dopo le chiamate. Quattro oggetti:
+
+| Registrazione | Oggetto | Play | Turni | Aggiornamenti |
+|---|---|---|---|---|
+| `20261202-093221_hug` | D43300F5EA941660 | 1/1 | 2/2 | 3/3 |
+| `20261202-092529_fridge` | D43300F5EA89E430 | 1/1 | 2/2 | 3/3 |
+| `20261202-090143_sit` | D43300F5EA6723E0 | 1/1 | 3/3 | 19/19 |
+| `20261204-102424_hug` | D43300F5FB4A6980 | 1/1 | 2/2 | 3/3 |
+
+Nel `sit` l'oggetto rilascia il driver a 5267 e nello stesso tick ne acquisisce un altro: il pool gli ridà lo stesso
+driver del gioco. Per questo i play dopo il qpc di `ReleaseDriver` non sono del replay.
 
 Trasporto del cartone, macchina BA400594848FC039 (flag 0x9), stessa registrazione del frigo, handle 203377C3
 acquisito a 4056: **8 play su 8** (4059 idle, `carry_x` a 30000 e `carry_iceCreamCarton`; 4121 `putDown` di Sim e

@@ -98,6 +98,31 @@ def game_drivers(rec: ts3rec.Recording, calls: list) -> dict[int, int]:
 _drivers: dict[int, dict[int, int]] = {}
 
 
+AGE_PARAMS = {jazz.ACTOR_X: (jazz.X_AGE, jazz.X_SPECIES), jazz.ACTOR_Y: (jazz.Y_AGE, jazz.Y_SPECIES)}
+
+
+def sim_ages(calls: list, obj: int, actor: int) -> dict[int, int]:
+    """The age and species parameters of the driver's actor, as the scripts set them on any driver of the same object
+    (the Sim's age is the Sim's): a driver acquired before the recording has its own set before it, unknown. The
+    elder Samuel of `20261204-102424_hug` is set Elder on his routing driver; searched, his idle took the child's
+    variant of a_idleBlend_16frames_x."""
+    bound = {}
+    for j in calls:
+        if j.name == 'SetActor' and (j.args[2] | j.args[3] << 32) == obj and j.args[1] in AGE_PARAMS:
+            bound.setdefault(j.args[0], j.args[1])
+    found = {}
+    for j in calls:
+        if j.name == 'SetParam' and j.args[0] in bound:
+            age, species = AGE_PARAMS[bound[j.args[0]]]
+            if j.args[1] in (age, species):
+                found.setdefault((j.args[1] == species, j.args[2]), None)
+    mine = AGE_PARAMS.get(actor, AGE_PARAMS[jazz.ACTOR_X])
+    out = {}
+    for (is_species, value) in found:
+        out.setdefault(mine[is_species], value)
+    return out
+
+
 class Replay:
     """The recording cut to what one driver needs."""
 
@@ -146,9 +171,8 @@ class Replay:
                 strings[j.args[1]] = j.strings[0]
                 clips |= {k for c in self.machine.chunks if c.kind == 'Play'
                           if (k := jazz.clip_key(c, strings)) is not None}
-        release = next((j.frame for j in calls[start:] if j.name == 'ReleaseDriver' and j.args[0] == self.handle),
-                       None)
-        self.last = release if release is not None else max(a.frame for a in mine if owner(a) == obj)
+        release = next((j for j in calls[start:] if j.name == 'ReleaseDriver' and j.args[0] == self.handle), None)
+        self.last = release.frame if release is not None else max(a.frame for a in mine if owner(a) == obj)
         # Version 8: the game's driver is the one whose actor first heads for the state this handle first asks
         # for; the frames the game updated it. An update the model does not schedule comes from outside the
         # machine (it is forced, and counted).
@@ -188,6 +212,9 @@ class Replay:
             start = next((i for i in turns if i.frame >= self.first), turns[0])
         self.ours = [a for a in mine if a.kind == 'play' and self.first <= a.frame <= self.last
                      and (start is None or a.qpc >= start.qpc)
+                     # The pool may give the released driver to the next one in the same tick (EA6723E0 at 5267 in
+                     # `20261202-090143_sit`).
+                     and (release is None or a.qpc < release.qpc)
                      and (a.clip in clips or adult(a.clip, clips) in clips
                           or a.controller_vtable == RESET_VTABLE and a.args[0] in resets)
                      and (self.driver is None or self.updating(a.qpc) == self.driver)]
@@ -200,16 +227,14 @@ class Replay:
         events += [(j.qpc, 'call', j) for j in calls if j.args and j.args[0] == self.handle]
         events += [(qpc, 'bridge', j) for qpc, j in self.bridges(calls)]
         self.events = sorted((e for e in events if e[2].frame <= self.last), key=lambda e: e[0])
-        # A bridge that went off in a tick before the driver's update there frees its actor before that update (the
-        # first of the two bridges of the social driver at 46720 in `20261204-102424_hug`).
-        updated = {}
+        # Events of a tick that the game logged before the driver's first update there come before that update: a
+        # bridge that frees its actor (the first of the two bridges of the social driver at 46720 in
+        # `20261204-102424_hug`), the scripts' calls of a driver acquired and asked in the tick it first updates
+        # (20FB8E7D at 3992 in `20261202-093221_hug`).
+        self.first_update = {}
         for i in rec.inside:
             if i.kind == 'driver' and i.self == self.driver:
-                updated.setdefault(i.frame, i.qpc)
-        self.early = {}
-        for e in [e for e in self.events if e[1] == 'bridge' and e[0] < updated.get(e[2].frame, 0)]:
-            self.events.remove(e)
-            self.early.setdefault(e[2].frame, []).append(e[2])
+                self.first_update.setdefault(i.frame, i.qpc)
         self.lib = pkg.game()
         self.clip_info = clip_info(self.lib)
         self.initial = None
@@ -222,6 +247,7 @@ class Replay:
             self.initial_frame = first.frame
             if not first.states[0]:     # not in a state yet: the scripts bind it and enter its first state
                 self.initial = None
+        self.ages = sim_ages(calls, obj, self.actor_name)
 
     def updating(self, qpc: int) -> int | None:
         """The driver whose update was the last to start before this time."""
@@ -315,47 +341,18 @@ class Replay:
             # What it loaded before is unknown: taken as all of its clips. Its parameters are unknown: searched.
             d.ready_at = {c.clip: 0 for c in self.machine.chunks if c.kind == 'Play'}
             d.unknown = set(d.params)
+            for name, value in self.ages.items():
+                if name in d.params:
+                    d.set_param(name, value)
             # Its track may still play the clip it played before, not to be cut: searched. A loop state plays again
             # once its track has LONG frames left (FUN_00800150), so at its first turn that clip has that much left
             # (the face of the third Sim of the hug: queued at 3732, still waiting when cut at 3747).
             held = self.initial_frame if choose('held', [1.0, 1.0]) else None
-        at, frame = 0, self.events[0][2].frame
-        self.forced = []
-        while frame <= self.last:
-            if self.initial and frame == held:
-                tracks[self.obj].play(self.machine.priority, sq.NOW, sq.Clip(None, F(drv.LONG) * drv.TICK), 0.0,
-                                      sq.UNSET)
-            for e in self.early.get(frame, ()):
-                if d.actor(e.actor) is not None:
-                    d.unbridge(d.actor(e.actor))
-            pushed = []
-            if frame in self.game_updates and not d.scheduled:
-                d.scheduled = True
-                self.forced.append(frame)
-                # An actor with no clip of ours yet plays what it played before the replay: the events of that clip
-                # turn it when the game did.
-                for a in d.actors:
-                    if not a.watcher.entries and frame >= self.first and frame in self.game_turns.get(a.name, ()):
-                        a.scheduled = True
-                        pushed.append(a)
-            d.tick(frame)
-            # Updates from outside the machine may also come in a tick the driver updates anyway: as many more as the
-            # game made in this tick (two at 46295 for an idle of `20261204-102424_hug`). They turn the actors the
-            # model has scheduled, not those it turns only because the game did (two at 3684 for the idle of the
-            # hug's Samuel, one turn).
-            while frame >= self.first and                     sum(1 for f, what, _ in d.log if f == frame and what == 'update') < self.update_counts[frame]:
-                if not self.forced or self.forced[-1] != frame:
-                    self.forced.append(frame)
-                pushed = [a for a in pushed if a.scheduled]
-                for a in pushed:
-                    a.scheduled = False
-                d.scheduled = True
-                d.tick(frame)
-                for a in pushed:
-                    a.scheduled = True
-            sweep()
-            watch()
-            while at < len(self.events) and self.events[at][2].frame <= frame:
+        def drain(frame: int, before: int | None = None):
+            """Handles the events up to this tick, or only those the game logged before `before` in it."""
+            nonlocal at, stepped, actor
+            while at < len(self.events) and self.events[at][2].frame <= frame and (
+                    before is None or self.events[at][0] < before):
                 _, kind, e = self.events[at]
                 at += 1
                 if stepped and kind != 'step':
@@ -400,6 +397,44 @@ class Replay:
                 elif e.name == 'RequestState' and d.actor(e.args[1]) is not None:
                     d.request_state(d.actor(e.args[1]), e.args[2], e.args[3])
                 watch()
+
+        at, frame = 0, self.events[0][2].frame
+        self.forced = []
+        while frame <= self.last:
+            if self.initial and frame == held:
+                tracks[self.obj].play(self.machine.priority, sq.NOW, sq.Clip(None, F(drv.LONG) * drv.TICK), 0.0,
+                                      sq.UNSET)
+            if frame in self.first_update:
+                drain(frame, self.first_update[frame])
+            pushed = []
+            if frame in self.game_updates and not d.scheduled:
+                d.scheduled = True
+                self.forced.append(frame)
+                # An actor with no clip of ours yet plays what it played before the replay: the events of that clip
+                # turn it when the game did.
+                for a in d.actors:
+                    if not a.watcher.entries and frame >= self.first and frame in self.game_turns.get(a.name, ()):
+                        a.scheduled = True
+                        pushed.append(a)
+            d.tick(frame)
+            # Updates from outside the machine may also come in a tick the driver updates anyway: as many more as the
+            # game made in this tick (two at 46295 for an idle of `20261204-102424_hug`). They turn the actors the
+            # model has scheduled, not those it turns only because the game did (two at 3684 for the idle of the
+            # hug's Samuel, one turn).
+            while frame >= self.first and sum(
+                    1 for f, what, _ in d.log if f == frame and what == 'update') < self.update_counts[frame]:
+                if not self.forced or self.forced[-1] != frame:
+                    self.forced.append(frame)
+                pushed = [a for a in pushed if a.scheduled]
+                for a in pushed:
+                    a.scheduled = False
+                d.scheduled = True
+                d.tick(frame)
+                for a in pushed:
+                    a.scheduled = True
+            sweep()
+            watch()
+            drain(frame)
             if stepped:
                 sync.flush()
                 watch()
