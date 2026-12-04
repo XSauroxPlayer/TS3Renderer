@@ -36,6 +36,8 @@ ABORT, INTERRUPT, SHORTEST, NO_FREE, WAITS_FOR_END, AGAIN, REENTER, INTERRUPT_IF
     1, 2, 4, 0x20, 0x40, 0x80, 0x100, 0x800
 NO_FLAGS = WAITS_FOR_END        # what a reached target leaves
 SYNC_BITS = 0x60                # Play flags: unless both are set the play goes through the synchronization group
+SYNC_MASTER, SYNC_SLAVE = 0x20, 0x40    # ... as its master unless it has one already, as a slave
+MACHINE_SYNC = 1                # machine flag (+0x3C bit 0): plays for the other actors are slaves of the group
 MACHINE_MOVES = 4               # machine flag: a clip that moves its object is not waited for to its very end
 # Path modes (FUN_007fc080): through public states and public explicit ones, through public states, through neither.
 ANY, PUBLIC_PASS, PRIVATE = 0, 1, 2
@@ -94,7 +96,9 @@ def paths(start: State, target: State, mode: int, exclude=()) -> list[list[State
 
 @dataclass
 class Entry:
-    """A clip in the watcher's list (0x18 bytes): whether its last needed event has fired, whether it is over."""
+    """A clip in the watcher's list (0x18 bytes, made by FUN_007f6360): +0xD whether it plays on the actor's own
+    object at the machine's priority, +0xF whether its last needed event has fired; whether it is over."""
+    own: bool = False
     fired: bool = True
     ended: bool = False
 
@@ -133,8 +137,8 @@ class Watcher:
         self.entries: dict[int, Entry] = {}
 
     def pending(self) -> bool:
-        """FUN_00804fb0."""
-        return self.watched is not None and self.watched in self.entries
+        """FUN_00804fb0: a clip of the actor's own track is still listed, or the clip it waits for."""
+        return any(e.own for e in self.entries.values()) or self.watched in self.entries
 
     def started(self, clip: Watched) -> None:
         """0x805120."""
@@ -243,6 +247,12 @@ class Driver:
         self.defer = False                      # +0x147
         self.ids = 0
         self.log: list[tuple[int, str, object]] = []
+        self.sent: list = []                    # the controller of each 'play' and 'stop' in the log
+        # The plays of the graph that runs wait until it stops (the context's +0xCC, +0xD0, +0xD4).
+        self.master: tuple | None = None
+        self.slaves: list[tuple] = []
+        self.sequenced: list[tuple] = []
+        self.has_master = False
 
     # ---- scripts ----
     def bind(self, name: int, tracks: sq.Tracks, sim: bool = True) -> Actor:
@@ -580,8 +590,13 @@ class Driver:
 
     def run(self, actor: Actor, work: list) -> list:
         """The graph's nodes, breadth first (FUN_007f4b50 takes them from the front of a queue at the actor's +0x7C;
-        what a node leads to goes to the back). Returns the work left when a Play waits for its clip."""
-        work = list(work)
+        what a node leads to goes to the back), then the plays they asked for (FUN_007f45e0). Returns the work left
+        when a Play waits for its clip."""
+        left = self.run_nodes(actor, list(work))
+        self.commit()
+        return left
+
+    def run_nodes(self, actor: Actor, work: list) -> list:
         while work:
             node = work.pop(0)
             if node is None:
@@ -590,8 +605,9 @@ class Driver:
             if kind == 'Play':
                 key = self.clip_key(node)
                 if not self.loaded(key):
-                    self.load(key)
-                    return [node] + work
+                    self.load(key)      # a clip the game already holds loads in no time and does not wait
+                    if not self.loaded(key):
+                        return [node] + work
                 self.play(actor, node)
                 work += node.next
             elif kind == 'Stop':
@@ -631,14 +647,33 @@ class Driver:
         """FUN_007f8dc0: in a loop state the clip waits for what plays only if the node says so (AT_END); elsewhere
         an interrupting request cuts what plays, and AT_END waits unless what the track will play last may be cut.
         A node may name another actor of the machine: the clip goes to that actor's tracks, and the actor whose
-        graph runs watches it without waiting for it (seen in the fridge recording)."""
+        graph runs watches it without waiting for it (seen in the fridge recording).
+
+        The clip does not play yet: it joins one of two groups that play when the graph stops (`commit`). Unless the
+        node has both SYNC_BITS, the synchronization group (FUN_007f3bd0): its first play is the master, the rest
+        are its slaves, and in a machine with MACHINE_SYNC so is every play for another actor; a slave is queued
+        and only the master is waited for. The others go to the sequenced group (FUN_007f3c20) as they are."""
         target = self.node_actor(actor, node)
         if target is None:
             return
+        machine_sync = bool(self.machine.flags & MACHINE_SYNC)
+        if node.actor is not None and target is not actor and not machine_sync:
+            raise NotImplementedError('a play for another actor in a machine without flag 1')     # FUN_007f3da0
+        bits = node.flags & SYNC_BITS
+        grouped, slave = bits != SYNC_BITS, self.has_master
+        if node.actor is not None and machine_sync and target is not actor:
+            slave = True
+        if bits == SYNC_MASTER:
+            if not self.has_master:
+                grouped, slave = True, False
+        elif bits == SYNC_SLAVE:
+            grouped, slave = True, True
+        elif not grouped:
+            slave = False
         req = jazz.request(node, target.mirrored, self.machine.priority, target.sim)
         req.clip = self.clip_key(node)
-        if node.flags & SYNC_BITS != SYNC_BITS and req.blend_in < 0:
-            req.blend_in = 0.0      # the play goes through the synchronization group, which takes no unset blend in
+        if grouped and req.blend_in < 0:
+            req.blend_in = 0.0      # the synchronization group takes no unset blend in
         queue = bool(node.flags & jazz.AT_END)
         if actor.loop is None or actor.heading or actor.left_loop:
             if target.interrupt:
@@ -651,13 +686,44 @@ class Driver:
         self.ids += 1
         clip = Watched(self.ids, actor.watcher, req.clip, duration, req.loops, req.mirrored, req.mask, moves,
                        req.interruptible)
-        actor.watcher.entries[clip.ident] = Entry()
-        if target is actor:
+        actor.watcher.entries[clip.ident] = Entry(own=req.priority == self.machine.priority and target is actor)
+        if not (machine_sync and (slave or bits == SYNC_BITS)):     # FUN_007f3d00
             self.set_wait(actor, QUEUED)
             actor.watcher.watched = clip.ident
+        item = (target, req, mode, clip)
+        if not grouped:
+            self.sequenced.append(item)
+        elif slave:
+            self.slaves.append((target, req, sq.QUEUE, clip))
+        else:
+            self.has_master = True
+            if self.master is None:
+                self.master = item
+            else:
+                self.slaves.append(item)
+
+    def commit(self) -> None:
+        """FUN_007f45e0: the master plays first, as its own sync master (FUN_00582760). If it started at once its
+        slaves start now; otherwise they queue and wait for it. Then the sequenced group (FUN_00582700)."""
+        started, master = False, None
+        if self.master is not None:
+            target, req, mode, clip = self.master
+            master = clip
+            started = self.send(target, req, mode, clip, sync=clip)
+        for target, req, mode, clip in self.slaves:
+            if started:
+                self.send(target, req, sq.NOW, clip)
+            else:
+                self.send(target, req, mode, clip, sync=master, wait=True)
+        for target, req, mode, clip in self.sequenced:
+            self.send(target, req, mode, clip)
+        self.master, self.slaves, self.sequenced, self.has_master = None, [], [], False
+
+    def send(self, target: Actor, req, mode: int, clip, sync=None, wait: bool = False) -> bool:
         self.log.append((self.frame, 'play', (req, mode)))
-        target.tracks.play(req.priority, mode, clip, req.blend_in, req.blend_out, hold=req.hold,
-                           interruptible=req.interruptible)
+        self.sent.append(clip)
+        return target.tracks.play(req.priority, mode, clip, req.blend_in, req.blend_out, hold=req.hold,
+                                  interruptible=req.interruptible, sync=sync, wait=wait)
 
     def stop(self, actor: Actor, node: SimpleNamespace) -> None:
         """0x7F6530: a Stop node fades its track to the reset pose, with its own blend in and no blend out. It waits
@@ -670,7 +736,9 @@ class Driver:
         priority = node.priority if node.flags & jazz.OWN_PRIORITY else self.machine.priority
         mode = sq.QUEUE if node.flags & jazz.AT_END and not interrupted else sq.NOW
         self.log.append((self.frame, 'stop', (priority, F(node.blend_in), mode)))
-        target.tracks.play(priority, mode, sq.Reset(), node.blend_in, sq.UNSET)
+        reset = sq.Reset()
+        self.sent.append(reset)
+        target.tracks.play(priority, mode, reset, node.blend_in, sq.UNSET)
 
 
 def live(tracks: sq.Tracks) -> dict:

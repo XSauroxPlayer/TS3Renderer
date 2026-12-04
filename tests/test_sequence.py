@@ -118,3 +118,54 @@ def test_tracks_drop_the_idle_ones_and_a_moving_clip_writes_its_step():
     tracks.play(10000, sq.NOW, sq.Clip(C, 1.0, moves=True), 0.0, -1.0)
     tracks.update(DT)
     assert tracks.nodes()[10000].step == sq.ZERO    # the step has already written the tree
+
+
+def test_a_request_waits_for_its_master_on_another_track_and_starts_with_it():
+    # The fridge: the door's clip waits for the Sim's. The Sim's track still plays something, so its clip is queued;
+    # it starts in the step (marking its master started) and does not advance in it. After the step of every
+    # object the registry starts the door's clip, hard, cutting what its track holds. Both advance from the next
+    # step on, together.
+    sync = sq.SyncRegistry()
+    sim, door = sq.Sequence(fades=False, sync=sync), sq.Sequence(fades=False, sync=sync)
+    sim.play(sq.QUEUE, sq.Clip(C, 0.02), 0.0, -1.0)
+    sim.update(DT)                                      # over, but still on the track until its next step
+    door.play(sq.NOW, sq.Clip(C, 5.0), 0.0, -1.0)       # an old clip on the door
+    master, slave = sq.Clip(A, 1.0), sq.Clip(B, 1.0)
+    assert not sim.play(sq.QUEUE, master, 0.0, -1.0, sync=master)
+    assert not door.play(sq.QUEUE, slave, 0.0, -1.0, sync=master, wait=True)
+    assert door.queue[0].flags & (sq.SLAVE | sq.WAITS) == sq.SLAVE | sq.WAITS
+    sim.update(DT)
+    door.update(DT)
+    assert sim.node().key == A and master.local == sq.ZERO      # started, not advanced
+    assert door.node().key == C                                 # still waiting
+    sync.flush()
+    assert door.node().key == B and slave.local == sq.ZERO and not door.queue and not sync.entries
+    sim.update(DT)
+    door.update(DT)
+    assert master.local == slave.local == DT
+
+
+def test_a_master_that_starts_at_once_frees_nobody_and_a_wait_without_master_still_queues():
+    sync = sq.SyncRegistry()
+    seq = sq.Sequence(fades=False, sync=sync)
+    a = sq.Clip(A, 1.0)
+    assert seq.play(sq.QUEUE, a, 0.0, -1.0, sync=a)             # idle track: it starts, nothing is registered
+    assert not sync.entries
+    other = sq.Sequence(fades=False, sync=sync)
+    assert not other.play(sq.QUEUE, sq.Clip(B, 1.0), 0.0, -1.0, wait=True)
+    assert other.queue and not other.queue[0].flags & sq.WAITS
+    other.update(DT)
+    assert other.node().key == B                                # it plays at the next step
+
+
+def test_a_master_that_goes_away_lets_its_slaves_play_in_turn():
+    sync = sq.SyncRegistry()
+    sim, door = sq.Sequence(fades=False, sync=sync), sq.Sequence(fades=False, sync=sync)
+    sim.play(sq.NOW, sq.Clip(C, 5.0), 0.0, -1.0)
+    door.play(sq.NOW, sq.Clip(C, 0.5), 0.0, -1.0)
+    master = sq.Clip(A, 1.0)
+    sim.play(sq.QUEUE, master, 0.0, -1.0, sync=master)
+    door.play(sq.QUEUE, sq.Clip(B, 1.0), 0.0, -1.0, sync=master, wait=True)
+    sim.play(sq.NEXT, sq.Clip(C, 1.0), 0.0, -1.0)              # drops the master
+    sync.flush()
+    assert not door.queue[0].flags & sq.WAITS and not sync.entries

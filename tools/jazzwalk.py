@@ -97,17 +97,6 @@ class Replay:
         release = next((j.frame for j in calls[start:] if j.name == 'ReleaseDriver' and j.args[0] == self.handle),
                        None)
         self.last = release if release is not None else max(a.frame for a in mine if owner(a) == obj)
-        # A Stop node plays the reset controller on the track of the machine or of its node.
-        resets = {c.priority if c.flags & jazz.OWN_PRIORITY else self.machine.priority
-                  for c in self.machine.chunks if c.kind == 'Stop'}
-        self.ours = [a for a in mine if a.kind == 'play' and self.first <= a.frame <= self.last
-                     and (a.clip in clips or a.controller_vtable == RESET_VTABLE and a.args[0] in resets)]
-        ours = {id(a) for a in self.ours}
-        events = [(a.qpc, 'anim', a) for a in mine if id(a) not in ours]
-        events += [(s.qpc, 'step', s) for s in rec.steps if s.comp in self.comps and s.frame is not None]
-        events += [(j.qpc, 'call', j) for j in calls if j.args and j.args[0] == self.handle]
-        self.events = sorted((e for e in events if e[2].frame <= self.last), key=lambda e: e[0])
-        self.clip_info = clip_info(pkg.game())
         # Version 8: the game's driver is the one whose actor first heads for the state this handle first asks
         # for; the frames the game updated it. An update the model does not schedule comes from outside the
         # machine (it is forced, and counted).
@@ -118,6 +107,20 @@ class Replay:
                      and all(h in names for h in i.states if h)), None)
         self.sim_actor, self.driver = (turn.actor, turn.self) if turn else (None, None)
         self.game_updates = {i.frame for i in rec.inside if i.kind == 'driver' and i.self == self.driver}
+        # A Stop node plays the reset controller on the track of the machine or of its node.
+        resets = {c.priority if c.flags & jazz.OWN_PRIORITY else self.machine.priority
+                  for c in self.machine.chunks if c.kind == 'Stop'}
+        self.ours = [a for a in mine if a.kind == 'play' and self.first <= a.frame <= self.last
+                     and (a.clip in clips or a.controller_vtable == RESET_VTABLE and a.args[0] in resets)
+                     and (self.driver is None or a.frame in self.game_updates)]
+        # (Version 8: a driver plays only in its updates; a clip of this machine played in another tick comes from
+        # another machine that has it too, such as the carry machine after the fridge.)
+        ours = {id(a) for a in self.ours}
+        events = [(a.qpc, 'anim', a) for a in mine if id(a) not in ours]
+        events += [(s.qpc, 'step', s) for s in rec.steps if s.comp in self.comps and s.frame is not None]
+        events += [(j.qpc, 'call', j) for j in calls if j.args and j.args[0] == self.handle]
+        self.events = sorted((e for e in events if e[2].frame <= self.last), key=lambda e: e[0])
+        self.clip_info = clip_info(pkg.game())
         self.initial = None
         if before:
             if turn is None:
@@ -144,7 +147,11 @@ class Replay:
         # Whether a clip is already in memory is not recorded: one tick to load it, or none if it is.
         d = drv.Driver(self.machine, self.clip_info, choose, lambda clip: 1 - choose('load', [3.0, 1.0]))
         self.end = None
-        tracks = {o: sq.Tracks(sim=sim) for o, sim in self.sims.items()}
+        # One sync registry for every object: a request may wait for a master on another object. The game tells
+        # the waiting tracks after the animation step of all components: here after each run of steps.
+        sync = sq.SyncRegistry()
+        tracks = {o: sq.Tracks(sim=sim, sync=sync) for o, sim in self.sims.items()}
+        stepped = False
         owner = lambda a: struct.unpack_from('<Q', a.raw, OWNER_ID_AT)[0]
         actor, live = None, {}
         want = [self.recorded(a) for a in self.ours]
@@ -179,6 +186,10 @@ class Replay:
             while at < len(self.events) and self.events[at][2].frame <= frame:
                 _, kind, e = self.events[at]
                 at += 1
+                if stepped and kind != 'step':
+                    sync.flush()
+                    watch()
+                stepped = kind == 'step'
                 if kind == 'step':
                     watch()
                     tracks[self.comps[e.comp]].update(e.dt)
@@ -192,9 +203,12 @@ class Replay:
                 elif kind == 'anim':
                     t = tracks[owner(e)]
                     if e.kind == 'play':
+                        # A master the driver played is known by the address the game gave its controller.
+                        made_by = {self.ours[i].controller: c for i, c in enumerate(d.sent[:len(self.ours)])}
                         f = e.floats()
-                        t.play(e.args[0], e.args[2], controller(e), f[3], f[4], hold=bool(e.args[8]),
-                                    sync=e.args[6], wait=e.args[7] == 1)
+                        t.play(e.args[0], e.args[2], controller(e), f[3], f[4], interruptible=bool(e.args[5]),
+                               sync=made_by.get(e.args[6], e.args[6] or None), wait=e.args[7] == 1,
+                               hold=bool(e.args[8]))
                     else:
                         t.stop(None if e.kind == 'stop_all' else e.args[0])
                 elif e.name == 'SetActor':
@@ -216,6 +230,10 @@ class Replay:
                 elif e.name == 'RequestState' and d.actor(e.args[1]) is not None:
                     d.request_state(d.actor(e.args[1]), e.args[2], e.args[3])
                 watch()
+            if stepped:
+                sync.flush()
+                watch()
+                stepped = False
             made = [made_play(f, what, x) for f, what, x in d.log if what in ('play', 'stop')]
             if self.end is None and actor is not None and finished(actor) and any(
                     what == 'turn' for _, what, _ in d.log):

@@ -215,3 +215,42 @@ def test_a_play_for_another_actor_goes_to_its_tracks_and_is_not_waited_for():
     assert {c.key[2] for c in drv.live(a.tracks).values() if isinstance(c, drv.Watched)} == {0xA}
     assert {c.key[2] for c in drv.live(door).values() if isinstance(c, drv.Watched)} == {0xB}
     assert len(a.watcher.entries) == 2 and a.watcher.watched == min(a.watcher.entries)
+
+
+def test_the_plays_of_a_graph_leave_together_when_it_stops_and_the_door_waits_for_the_sim():
+    # The Sim's play is the master of the synchronization group, the door's a slave. Both leave after the graph,
+    # master first. The Sim's track still plays a clip that may not be cut, so the master queues and the door's
+    # clip queues waiting for it. Only the Sim's own clip counts for the watcher's pending (+0xD).
+    fridge = NS(name=0x8B5521B6)
+    roots = [play(0xA), play(0xB, flags=0, actor=fridge)]
+    m = machine([state(1, jazz.ENTRY | jazz.PUBLIC), state(2, jazz.PUBLIC, roots)], {1: [2]})
+    door = []
+
+    def script(frame, d, a):
+        if frame == 1:
+            door.append(sq.Tracks(sim=False, sync=a.tracks.sync))
+            d.bind(fridge.name, door[0], sim=False)
+            a.tracks.play(10000, sq.NOW, sq.Clip((CLIP, 0, 0xC), 5.0), 0.0, -1.0)
+            d.load((CLIP, 0, 0xA))
+            d.load((CLIP, 0, 0xB))
+            d.enter_state(a, 2)
+    d, a = run(m, 4, script)
+    assert plays(d) == [(2, 0xA, sq.QUEUE), (2, 0xB, sq.QUEUE)]
+    item = door[0].tracks[10000].queue[0]
+    assert item.sync is a.tracks.tracks[10000].queue[0].controller and item.flags & sq.WAITS
+    assert [e.own for e in a.watcher.entries.values()] == [True, False]
+
+
+def test_a_master_that_starts_at_once_starts_its_slaves_now():
+    fridge = NS(name=0x8B5521B6)
+    roots = [play(0xA, flags=0), play(0xB, flags=0, actor=fridge)]
+    m = machine([state(1, jazz.ENTRY | jazz.PUBLIC), state(2, jazz.PUBLIC, roots)], {1: [2]})
+
+    def script(frame, d, a):
+        if frame == 1:
+            d.bind(fridge.name, sq.Tracks(sim=False, sync=a.tracks.sync), sim=False)
+            d.load((CLIP, 0, 0xA))
+            d.load((CLIP, 0, 0xB))
+            d.enter_state(a, 2)
+    d, _ = run(m, 4, script)
+    assert plays(d) == [(2, 0xA, sq.NOW), (2, 0xB, sq.NOW)]

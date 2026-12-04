@@ -32,6 +32,11 @@ interrotto. Si muove solo da libero o interrotto (`FUN_00801e30`); una richiesta
 l'attesa e marca l'oggetto: il suo prossimo play taglia ciò che suona. In uno stato loop senza arrivo aspetta finché
 alla traccia restano più di 60 fotogrammi (`FUN_00800150`).
 
+L'osservatore ha «clip in sospeso» (`FUN_00804fb0`) se nella sua lista c'è il clip atteso, o un clip suonato
+sull'oggetto dell'attore stesso alla priorità della macchina (byte +0xD dell'elemento, scritto da `FUN_007f6360`):
+finché il clip vecchio del Sim resta in lista, i suoi avvisi possono portare l'attore a 7 e poi a libero anche
+senza clip atteso, e così rimetterlo in agenda (frigo, 3984: è il turno bloccato di 3986).
+
 L'osservatore dell'attore (vtable 0x1021380) tiene il clip atteso (+0x14), se aspetta la fine (+0x1C, il flag 0x40
 della richiesta) e la lista dei clip; il ClipController (`FUN_00569250`) lo avvisa:
 
@@ -76,7 +81,8 @@ Le radici del grafo sono la lista `parents` del blocco S_DG. I nodi si eseguono 
 `Stop` azzera la traccia, `Rand` sceglie un esito (a caso), `SoPn` segue il caso col valore del parametro, `SNSN`
 fissa lo stato prossimo, `AcOp` (operazione 1) accende o spegne lo specchio dell'attore. Al primo `Play` il cui clip non è caricato il resto del
 grafo va in attesa (+0x11C, «SACS/DecisionGraph/pending») e riparte all'aggiornamento in cui il caricamento è finito;
-il clip resta poi caricato. A fine grafo, uno stato pubblico che lascia l'attore libero rimette in agenda il driver
+il clip resta poi caricato. Un clip che il gioco tiene già in memoria non fa attendere: il grafo prosegue nello
+stesso giro. A fine grafo, uno stato pubblico che lascia l'attore libero rimette in agenda il driver
 (`FUN_00801cf0`).
 
 Dedotto dalle registrazioni, non letto: un `SNSN` non devia un attore che ha un arrivo (a 11758 il grafo di
@@ -115,6 +121,32 @@ prima, finito e non interrompibile, e allora il play va in coda.
 d'ingresso negativa diventa 0. `FUN_007f3da0` è vero per l'attore stesso del grafo, quindi è il caso di tutti i play
 visti: il gioco chiede 0,0 (`a2o_chairLiving_sit_breathe_loop_x` a 5185 nella registrazione del 2 dicembre).
 
+**I play escono a fine grafo, in due gruppi.** `FUN_007f8dc0` non suona: mette il clip nel gruppo di
+sincronizzazione del contesto (+0xCC, `SynchronizedControllerGroup`) o, se il nodo ha entrambi i flag 0x60, nel
+gruppo in sequenza (+0xD0, `SequencedControllerGroup`). Quando la coda del grafo si svuota (anche perché il resto
+va in attesa di un caricamento) `FUN_007f45e0` li suona: prima il gruppo di sincronizzazione (`FUN_00582760`), poi
+quello in sequenza (`FUN_00582700`, ognuno col suo modo, senza master). Nel gruppo di sincronizzazione il primo
+play che non è schiavo diventa il master (`FUN_00582650`; il contesto +0xD4 dice che c'è) e tutti i successivi
+sono schiavi, aggiunti in coda (modo 0, `FUN_005825a0`). Schiavo è anche, in una macchina col flag 1 (+0x3C bit 0,
+che hanno frigo, sit e viso ma non gli idle), ogni play per un altro attore; il flag 0x20 del nodo fa master se
+non ce n'è ancora uno, 0x40 fa schiavo. Il master suona per primo con sé stesso come master e senza attesa; se è
+partito subito (traccia vuota, o modo «subito»: `FUN_00567db0` rende sempre 1) gli schiavi partono «subito» senza
+master, altrimenti vanno in coda col master e l'attesa. In una macchina col flag 1 l'attesa (1) e il clip atteso
+cambiano solo per un play che non è schiavo e non ha i flag 0x60 (`FUN_007f3d00`). Un play per un altro attore in
+una macchina senza il flag 1 passa per `FUN_007f3da0`, non letto fino in fondo: `NotImplementedError`.
+
+**Sincronia sulle tracce** (`engine/sequence.py`). Il play della componente (0x93EBB0) prende priorità,
+controllore, modo, sfumature, interrompibile, master, attesa, tenuta della posa. In coda o come prossimo, una
+richiesta con attesa resta in coda anche su una traccia vuota; con un master prende i flag 2|4 e si registra nella
+mappa dei master (0x1150690, `FUN_00577560`). Un elemento che parte (subito, `FUN_005770f0`, o dalla coda nel
+passo, `FUN_005673c0`) segna il suo master come partito se qualcuno lo aspetta; partito dalla coda, in quel passo
+non avanza. Un elemento che lascia la traccia senza il flag 2 segna il suo master come andato via (`FUN_00577140`,
+dentro `FUN_00566a10`). Dopo il passo di tutte le componenti (`FUN_00571c90` → `FUN_005774a0`) la mappa avvisa chi
+aspetta: per un master partito `FUN_005674b0` toglie il flag 4 agli elementi di quel master, scarta la coda fino al
+primo di essi e lo avvia subito (sfumato dalla sua sfumatura d'ingresso, se positiva), con un aggiornamento di 0
+(l'avviso `started`); per un master andato via 0x566930 toglie solo il flag 4. Così a 3949 il clip del Sim parte
+nel passo del Sim senza avanzare, lo sportello parte dopo i passi, e tutti e due avanzano da 3950.
+
 ## Verifica
 
 `python tools/jazzwalk.py <file.ts3rec> <id oggetto> <istanza della macchina>` rifà il driver dalle chiamate degli
@@ -122,7 +154,10 @@ script, con gli altri play dell'oggetto e i suoi passi, e confronta ogni play. L
 sequenze più probabili (costo: meno il logaritmo della loro probabilità), fino a una che riproduce la registrazione:
 così un esito che riporta al suo stesso `Random` (in `AED14D45` della macchina `sit` e negli idle) non si segue
 all'infinito. Un clip si carica in un tick, o in nessuno se il gioco lo tiene già (anche questo si cerca: a 3949
-i clip del frigo, mai suonati nella registrazione, escono nello stesso tick del turno). Ogni oggetto che gli script
+i clip del frigo, mai suonati nella registrazione, escono nello stesso tick del turno). Gli oggetti hanno un solo
+registro di sincronia, avvisato dopo ogni serie di passi. Col formato 8 un clip della macchina suonato in un tick
+in cui il driver non si aggiorna viene da un'altra macchina che ha lo stesso clip (il trasporto del cartone dopo il
+frigo, 4059) e non si confronta. Ogni oggetto che gli script
 legano al driver (`SetActor` con lo stesso handle) ha le sue tracce; se la sua traccia alla priorità della macchina
 tiene ancora un clip di prima è un'altra incognita cercata. Col formato 8 confronta anche ogni turno dell'attore (tick, stati all'ingresso, attesa) e ogni
 aggiornamento del driver.
@@ -163,6 +198,13 @@ ogni giro sceglie lui l'idle con `SetParamString AnimationName`, che lo stato C9
 - Nelle registrazioni del 1° dicembre le stringhe sono vuote (`docs/registratore.md`): il pattern non dà un nome e
   la verifica si ferma (`NotImplementedError`).
 
+Frigo, macchina 7E92FB0B2A7DB996, `20261202-092529_fridge.ts3rec`, Sim D43300F42DCF7BD0 con lo sportello
+(D43300F3E452CC10) e il cartone (D43300F5EA89ED50): **5 play su 5** (3949 sportello aperto, Sim master e sportello
+schiavo; 3985 cartone tirato fuori, Sim master, cartone e sportello schiavi), **11 turni su 11**, **14
+aggiornamenti su 14**. Le tracce, rigiocate dalle richieste registrate (`tools/sequence.py`), coincidono con
+l'albero del gioco: lo sportello in 124 fotogrammi su 124 (`tree=4007D3F0`), il Sim da 3948 a 4077; dopo, il
+controllore che riscala il tempo (sotto) e prima la camminata, non replicati.
+
 ## Ancora fuori
 
 - **Aggiornamenti da fuori**: il gioco aggiorna tutti i driver di un Sim insieme, senza motivo nella macchina, ogni
@@ -174,15 +216,10 @@ ogni giro sceglie lui l'idle con `SetParamString AnimationName`, che lo stato C9
   nello stato loop (11305–11320) dietro uno di questi, il modello no.
 - **Caricamento**: quanto dura è stato della simulazione (I/O e cache): un tick, o nessuno per un clip già
   tenuto.
-- **Gruppo di sincronizzazione fra oggetti** (scena del frigo, `20261202-092529_fridge.ts3rec`, macchina
-  7E92FB0B2A7DB996): il play dello sportello porta come master il controllore del Sim (argomenti 6 e 7 della
-  richiesta: master e flag d'attesa). In coda (`FUN_00567070`) un clip con flag d'attesa e master prende i flag 6 e
-  si registra presso il master (`FUN_00577560`); il richiamo `FUN_005674b0` gli toglie il flag 4, scarta la coda
-  fino a lui e lo avvia. Né il clip del Sim né quello dello sportello avanzano nel passo del tick 3949 (a 3964
-  valgono 0,5 s, 15 passi), e gli avvisi `started` arrivano dopo i passi di entrambi: il modello li fa avanzare
-  già a 3949 e chiude un tick prima (3982 contro 3983). Da leggere: chi chiama i richiami del registro di
-  sincronia, e quando. `engine/sequence.py` solleva ancora `NotImplementedError` per un clip che aspetta il suo
-  master; la verifica del frigo si ferma lì.
+- **Sincronia, casi non visti**: il driver sincronizzato (+0x3C del driver, `FUN_007f3b50`) che sceglie lo schiavo
+  dall'oggetto del suo attore principale; l'ordine in cui la mappa dei master avvisa più master nello stesso passo
+  (qui in ordine d'inserimento, nel gioco per bucket); un `Stop` suona subito, non a fine grafo, quindi un grafo con
+  `Stop` dopo un `Play` registrerebbe i due in ordine inverso: non visto.
 - Non visti, e quindi `NotImplementedError` o non modellati: macchine sincronizzate (+0x3C), JOIN, nodi
   `Prop`, `SoDn`, i rami di `Play` e `Stop` per una macchina sincronizzata, operazioni sull'attore diverse dallo specchio, richieste con i flag 0x20, 0x200 o la priorità, la
   richiesta dello stato in cui l'attore già è, gli eventi dei clip («last needed event»: qui sempre già scattato), lo

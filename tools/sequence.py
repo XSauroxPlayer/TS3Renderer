@@ -3,9 +3,15 @@ game recorded for one object and compares, frame by frame and track by track, wh
 pose tree: the nodes, each clip's key, time, step, mirror flag and mask, and every weight, bit for bit.
 
     python tools/sequence.py <file.ts3rec> <object id, hex> [first simulation frame] [last] [frames to print]
+                             [tree=<tree owner, hex>]
+
+The object's pose trees are found by the IK targets that name it; an object no IK target names (the fridge) needs
+the owner its trees are recorded under (`tools/timeline.py` lists them).
 
 The controllers that are not clips (routing, reset) are not replicated: the frames they are in count as different
-only for what stands around them."""
+only for what stands around them. Every object's tracks are replayed, with one sync registry, because a request
+may wait for a master on another object; the registry is flushed after each run of steps (the game's animation
+step of all components)."""
 from __future__ import annotations
 
 import struct
@@ -79,38 +85,61 @@ def show(o: sq.Out, name) -> str:
     return f'{o.kind}{w} (' + ', '.join(show(c, name) for c in o.children) + ')'
 
 
-def check(rec: ts3rec.Recording, obj: int, first: int = 0, last: int = 1 << 31, prints: int = 0) -> tuple[int, int]:
+def play(tracks: sq.Tracks, a: ts3rec.Anim) -> None:
+    """A recorded request: (priority, controller, mode, blend in, blend out, interruptible, sync master, wait,
+    hold), the component's 0x93EBB0."""
+    if a.kind == 'play':
+        f = a.floats()
+        tracks.play(a.args[0], a.args[2], controller(a), f[3], f[4], interruptible=bool(a.args[5]),
+                    sync=a.args[6] or None, wait=a.args[7] == 1, hold=bool(a.args[8]))
+    else:
+        tracks.stop(None if a.kind == 'stop_all' else a.args[0])
+
+
+def check(rec: ts3rec.Recording, obj: int, first: int = 0, last: int = 1 << 31, prints: int = 0,
+          tree_owner: int | None = None) -> tuple[int, int]:
     """(frames equal, frames different) between `first` and `last`."""
-    mine = [a for a in rec.anims if not a.kind.startswith('seq')
-            and struct.unpack_from('<Q', a.raw, OWNER_ID_AT)[0] == obj]
-    comps = {a.self for a in mine}
+    owner = lambda a: struct.unpack_from('<Q', a.raw, OWNER_ID_AT)[0]
+    anims = [a for a in rec.anims if not a.kind.startswith('seq')]
+    comps = {a.self: owner(a) for a in anims}
     trees: dict[int, dict] = {}
     for (who, frame), root in timeline.frames(rec).items():
         trees.setdefault(who, {})[frame] = root
-    by_frame = next(frames for frames in trees.values() for root in frames.values() if root for n in root.walk()
+    by_frame = trees[tree_owner] if tree_owner is not None else next(frames for frames in trees.values() for root in frames.values() if root for n in root.walk()
                     if n.type == tree.CLIP and any(t[0] == obj for chain in n.body['ik'] for t in chain))
     # A request or a step made after frame N closed acts on the tree of frame N + 1.
-    events = sorted([(a.qpc, 0, a) for a in mine] + [(s.qpc, 1, s) for s in rec.steps if s.comp in comps],
+    events = sorted([(a.qpc, 0, a) for a in anims] + [(s.qpc, 1, s) for s in rec.steps if s.comp in comps],
                     key=lambda e: e[:2])
-    tracks, name, at, equal, different = sq.Tracks(), timeline.Namer(), 0, 0, 0
+    sims = {m.object_id for m in ts3rec.manifest(rec) if m.cls.endswith('.Sim')}
+    sync = sq.SyncRegistry()
+    objects: dict[int, sq.Tracks] = {}
+    name, at, equal, different = timeline.Namer(), 0, 0, 0
     for frame in sorted(by_frame):
+        stepped = False
         while at < len(events) and (-1 if events[at][2].frame is None else events[at][2].frame) < frame:
             e = events[at][2]
             at += 1
-            if isinstance(e, ts3rec.Step):
-                tracks.update(e.dt)
-            elif e.kind == 'play':
-                f = e.floats()
-                tracks.play(e.args[0], e.args[2], controller(e), f[3], f[4], hold=bool(e.args[8]), sync=e.args[6],
-                            wait=e.args[7] == 1)
+            stepping = isinstance(e, ts3rec.Step)
+            if stepped and not stepping:
+                sync.flush()
+            stepped = stepping
+            o = comps[e.comp] if stepping else owner(e)
+            t = objects.setdefault(o, sq.Tracks(sim=o in sims, sync=sync))
+            if stepping:
+                t.update(e.dt)
             else:
-                tracks.stop(None if e.kind == 'stop_all' else e.args[0])
+                play(t, e)
+        if stepped:
+            sync.flush()
+        tracks = objects.get(obj, sq.Tracks())
         root = by_frame[frame]
-        if not first <= frame <= last or not root:
+        if not root:
+            continue
+        got = tracks.nodes()        # written in every frame the game writes, so that each clip's step is right
+        if not first <= frame <= last:
             continue
         mixer = next((n for n in root.walk() if n.type == tree.MIXER), None)
         want = dict(zip(mixer.priorities, mixer.children)) if mixer else {}
-        got = tracks.nodes()
         if set(got) == set(want) and all(same(got[p], want[p]) for p in got):
             equal += 1
             continue
@@ -125,9 +154,10 @@ def main() -> int:
     if len(sys.argv) < 3:
         print(__doc__)
         return 2
-    numbers = [int(a) for a in sys.argv[3:]]
+    numbers = [int(a) for a in sys.argv[3:] if not a.startswith('tree=')]
+    owner = next((int(a[5:], 16) for a in sys.argv[3:] if a.startswith('tree=')), None)
     first, last, prints = (numbers + [0, 1 << 31, 6][len(numbers):])[:3]
-    equal, different = check(ts3rec.read(sys.argv[1]), int(sys.argv[2], 16), first, last, prints)
+    equal, different = check(ts3rec.read(sys.argv[1]), int(sys.argv[2], 16), first, last, prints, owner)
     print('equal', equal, 'different', different)
     return 1 if different else 0
 
