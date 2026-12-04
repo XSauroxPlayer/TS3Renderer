@@ -297,6 +297,12 @@ Altri driver delle stesse registrazioni, trovati dagli stati che gli script chie
   dura 0 (`a_expression_happy_x`, un fotogramma): su un percorso sbagliato uno stato loop lo rigioca all'infinito,
   e quei percorsi si scartano.
 
+Un driver del pool, acquisito prima della registrazione ma legato dopo (primo turno registrato senza stato), parte
+slegato come uno nuovo. Le macchine degli altri handle delle stesse registrazioni non sono certe (gli stati chiesti
+sono solo quello d'ingresso comune, o pochi): 20AB1072 con AABA59F2493823FE dà 0 play, 2 turni e 23 aggiornamenti
+uguali, gli altri tentativi (5ED9E290F977D5A1 per 20B813C9, 205D838C, 20B08FAF; AABA59F2493823FE e
+3190C43F353F438F per 20298B6A) non riproducono i play.
+
 Trasporto del cartone, macchina BA400594848FC039 (flag 0x9), stessa registrazione del frigo, handle 203377C3
 acquisito a 4056: **8 play su 8** (4059 idle, `carry_x` a 30000 e `carry_iceCreamCarton`; 4121 `putDown` di Sim e
 cartone, poi lo `Stop` a 30000; 4134 `a_idle_JazzUtility` a 6000 e lo `Stop` a 10000), **12 turni su 12**, **22
@@ -320,18 +326,22 @@ Abbraccio, macchina sociale 559FB38B089A635E, `20261202-093221_hug.ts3rec`:
 - **Aggiornamenti da fuori**: il gioco aggiorna tutti i driver di un Sim insieme, senza motivo nella macchina, ogni
   27–32 tick (0,9–1,07 s; 11494, 11523, … nella registrazione del formato 8). Nelle scene viste danno solo turni
   bloccati; la verifica li forza e li conta. Chi li chiede non è letto.
-- **Controllore che riscala il tempo** (vtable 0xFC3140, costruito a 0x56FAD0): avvolge un altro controllore e lo fa
-  andare a velocità data; la sua durata è quella interna divisa per la velocità. Il registratore non vede il
-  controllore interno, quindi per il modello dura 0: per l'altro Sim D43300F5E593A6F0 l'attore degli idle aspetta
-  nello stato loop (11305–11320) dietro uno di questi, il modello no.
-- **Caricamento**: quanto dura è stato della simulazione (I/O e cache): un tick, o nessuno per un clip già
-  tenuto.
+- **Controllore che riscala il tempo** (vtable 0xFC3140, costruito a 0x56FAD0): avvolge un altro controllore (+0x2C)
+  e lo fa andare a velocità data (+0x30: l'aggiornamento passa velocità × dt; i tempi sono quelli interni per la
+  velocità, 0x56F960 e 0x56F980). Le registrazioni fatte finora non vedono il controllore interno, quindi per il
+  modello dura 0: per l'altro Sim D43300F5E593A6F0 l'attore degli idle aspetta nello stato loop (11305–11320)
+  dietro uno di questi, il modello no; lo stesso per gli idle dell'altro Sim dell'abbraccio (D43300F5EA941770,
+  handle 2059BDD2: il gioco suona a 3795, il modello a 3782) e di `20261202-090143_sit` (D43300F5EA672C50, handle
+  20CB9D6B: 4818 contro 4809). Dal 4 dicembre il registratore salva il clip interno nei campi del clip e la velocità
+  a `raw + 0x7C` (`Anim.speed`), e il modello lo suona con `sequence.Scaled`: da provare con una registrazione
+  nuova (va installato il TS3Rec.asi ricompilato). Il nodo della posa del controllore non è letto.
+- **Caricamento**: quanto dura è stato della simulazione (I/O e cache): un tick, nessuno per un clip già
+  tenuto, raramente due (il precarico del trasporto a 4132).
 - **Sincronia, casi non visti**: l'ordine in cui la mappa dei master avvisa più master nello stesso passo
   (qui in ordine d'inserimento, nel gioco per bucket).
 - **Driver sincronizzato, parti non lette**: una `RequestState` mentre è sincronizzato (`FUN_008028e0` la mette in
   una coda a +0x44 per il principale: `NotImplementedError`), cosa fa 0x7691E0 con `FUN_007fd450` e col segno
   d'interruzione che sposta sull'oggetto liberato, gli eventi che l'aggiornamento manda per gli attori fuori agenda.
 - Non visti, e quindi `NotImplementedError` o non modellati: nodi `Prop`, `SoDn`, operazioni sull'attore diverse
-  dallo specchio, richieste con i flag 0x200 o la priorità, gli eventi dei clip («last needed event»: qui sempre già
-  scattato), la pausa (attesa 6), i flag `Rand` 1, un play per un altro attore che ha uno stato in una macchina
+  dallo specchio, richieste con i flag 0x200 o la priorità, la pausa (attesa 6), i flag `Rand` 1, un play per un altro attore che ha uno stato in una macchina
   senza flag 1 e non sincronizzata (`FUN_007f3da0`: non suona).

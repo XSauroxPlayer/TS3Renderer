@@ -100,6 +100,28 @@ class Hold:
         return Out('leaving', children=[inner]) if inner else None
 
 
+class Scaled:
+    """A controller played at a speed (vtable 0xFC3140, FUN_0056fad0; routing plays one before an idle): its
+    update advances the inner one by speed * dt (FUN_0056fb60), and its times are the inner one's times the speed
+    (0x56F960, 0x56F980), as the game has them. Its pose node is not read yet: the inner one's."""
+
+    def __init__(self, inner, speed: float):
+        self.inner, self.speed = inner, F(speed)
+        self.moves = getattr(inner, 'moves', False)
+
+    def update(self, dt: F) -> None:
+        self.inner.update(F(self.speed * dt))
+
+    def remaining(self) -> F:
+        r = self.inner.remaining()
+        return r if r == FOREVER else F(r * self.speed)
+
+    left = remaining
+
+    def node(self) -> Out | None:
+        return self.inner.node()
+
+
 class Reset:
     """The controller of a Jazz Stop node (vtable 0xFC35B0, made at 0x571040): it plays for no time and writes the
     node that resets the pose (33E02B1D)."""

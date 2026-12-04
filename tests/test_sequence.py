@@ -169,3 +169,11 @@ def test_a_master_that_goes_away_lets_its_slaves_play_in_turn():
     sim.play(sq.NEXT, sq.Clip(C, 1.0), 0.0, -1.0)              # drops the master
     sync.flush()
     assert not door.queue[0].flags & sq.WAITS and not sync.entries
+
+
+def test_a_scaled_controller_advances_its_clip_by_the_speed_and_scales_its_times():
+    clip = sq.Clip((1, 0, 2), 1.0)
+    scaled = sq.Scaled(clip, 0.5)
+    scaled.update(sq.F(0.25))
+    assert clip.local == sq.F(0.125)
+    assert scaled.remaining() == sq.F(sq.F(1.0 - 0.125) * sq.F(0.5)) == scaled.left()

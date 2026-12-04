@@ -169,6 +169,8 @@ class Replay:
             first = next((i for i in turns if i.frame >= self.first), turns[0])
             self.initial = first.states[0], first.states[1], first.states[2], first.wait[0]
             self.initial_frame = first.frame
+            if not first.states[0]:     # not in a state yet: the scripts bind it and enter its first state
+                self.initial = None
 
     def bridges(self, calls: list) -> list:
         """A RequestState of another driver with this handle as its bridge frees the bridged actor here when that

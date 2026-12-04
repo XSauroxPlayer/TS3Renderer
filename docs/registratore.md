@@ -95,7 +95,9 @@ Definito in `native/recorder/Recorder.h`, letto da `tools/ts3rec.py`: intestazio
   sfumatura d'ingresso e d'uscita in secondi, sincronia e tenuta della posa; `stop_track` `0x93CA40`; `stop_all`
   `0x93CA90`) e quattro dalla sequenza di una traccia (`seq_queue` `0x567070`, `seq_next` `0x567C40`, `seq_now`
   `0x567DB0`, `seq_stop` `0x567AC0`). Con gli argomenti ci sono il controllore, la sua vtable, se è un
-  `ClipController` (vtable `0xFC2BB0`) la chiave del clip e i suoi tempi (0x30 byte da `+0x5D0`), e 0x80 byte
+  `ClipController` (vtable `0xFC2BB0`) la chiave del clip e i suoi tempi (0x30 byte da `+0x5D0`; per un controllore
+  a velocità, vtable `0xFC3140`, quelli del `ClipController` che avvolge a `+0x2C`, e la velocità, `+0x30`, nei byte
+  grezzi a `+0x7C`, liberi in entrambi i casi: dal 4 dicembre 2026, stesso formato), e 0x80 byte
   grezzi: per la componente i suoi primi 0x30, i primi 0x40 dell'oggetto proprietario (l'ObjectId è a `+8`) e il
   gestore delle tracce; per la sequenza i suoi 0x70 byte (priorità a `+0x68`).
 - `STEP` (versione 7): ogni passo d'animazione di una componente (`FUN_0093ee60`): componente, proprietario, `dt`.

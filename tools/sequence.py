@@ -57,9 +57,10 @@ def controller(a: ts3rec.Anim):
         return sq.Reset() if a.controller_vtable == RESET_VTABLE else Foreign(a.controller_vtable)
     s = a.clip_state
     length, loops = struct.unpack_from('<fI', s, LENGTH_AT)
-    return sq.Clip(a.clip, length, loops, mirrored=bool(s[MIRRORED_AT]),
+    clip = sq.Clip(a.clip, length, loops, mirrored=bool(s[MIRRORED_AT]),
                    mask=struct.unpack_from('<I', s, MASK_AT)[0] or None, backwards=bool(s[BACKWARDS_AT]),
                    moves=bool(s[MOVES_AT]))
+    return clip if a.speed is None else sq.Scaled(clip, a.speed)
 
 
 def bits(x) -> bytes:

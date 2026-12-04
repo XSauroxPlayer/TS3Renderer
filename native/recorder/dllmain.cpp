@@ -697,6 +697,12 @@ static_assert(sizeof(kJazzHooks) / sizeof(JazzFn) == kJazzCallCount, "one detour
 // ---- simulation side: what reaches the animation tracks ----
 BYTE* gExe = NULL;
 
+uint32_t Dword(const void* base, uint32_t at) {
+    uint32_t v = 0;
+    if (base) SafeCopy(&v, (const BYTE*)base + at, 4);
+    return v;
+}
+
 void RecordAnim(uint32_t kind, void* self, const uint32_t* args, uint32_t nArgs, uint32_t controller) {
     AnimHeader h = {};
     h.qpc = Qpc(); h.thread = GetCurrentThreadId(); h.frame = (uint32_t)gSimFrame; h.kind = kind;
@@ -709,9 +715,14 @@ void RecordAnim(uint32_t kind, void* self, const uint32_t* args, uint32_t nArgs,
         if (owner) SafeCopy(h.raw + 0x30, (void*)(uintptr_t)owner, 0x40);
         if (runtime) SafeCopy(h.raw + 0x70, (BYTE*)(uintptr_t)runtime + kRuntimeTracks, 4);
     } else SafeCopy(h.raw, self, 0x70);
+    uint32_t clipController = controller;
     if (controller && SafeCopy(&h.controllerVt, (void*)(uintptr_t)controller, 4) &&
-        h.controllerVt == (uint32_t)(uintptr_t)(gExe + kRvaClipControllerVt) &&
-        SafeCopy(h.clipState, (BYTE*)(uintptr_t)controller + kClipControllerClip, sizeof(h.clipState))) {
+        h.controllerVt == (uint32_t)(uintptr_t)(gExe + kRvaScaledControllerVt)) {
+        clipController = Dword((void*)(uintptr_t)controller, kScaledInner);
+        SafeCopy(h.raw + kAnimSpeedAt, (BYTE*)(uintptr_t)controller + kScaledSpeed, 4);
+    }
+    if (clipController && Dword((void*)(uintptr_t)clipController, 0) == (uint32_t)(uintptr_t)(gExe + kRvaClipControllerVt) &&
+        SafeCopy(h.clipState, (BYTE*)(uintptr_t)clipController + kClipControllerClip, sizeof(h.clipState))) {
         memcpy(&h.clip, h.clipState, 4);
         if (h.clip) SafeCopy(h.clipKey, (BYTE*)(uintptr_t)h.clip + kClipKey, sizeof(h.clipKey));
     }
@@ -773,12 +784,6 @@ uint32_t __fastcall HookSeqStop(void* self, void* edx) {
     return gOrigSeqStop(self, edx);
 }
 // ---- inside the Jazz driver ----
-uint32_t Dword(const void* base, uint32_t at) {
-    uint32_t v = 0;
-    if (base) SafeCopy(&v, (const BYTE*)base + at, 4);
-    return v;
-}
-
 InsideHeader InsideEnter(uint32_t kind, void* self, void* actor) {
     InsideHeader h = { Qpc(), GetCurrentThreadId(), (uint32_t)gSimFrame, kind, (uint32_t)(uintptr_t)self,
                        (uint32_t)(uintptr_t)actor };

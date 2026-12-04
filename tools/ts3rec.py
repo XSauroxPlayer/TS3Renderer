@@ -40,6 +40,7 @@ ANIM_HEADER = struct.Struct('<QIIIII9IIIIQII48s128s')
 INSIDE_HEADER = struct.Struct('<QIIIIIii4I6I')   # version 8, see Inside
 INSIDE_KINDS = ('set_state', 'driver', 'actor', 'started', 'progress', 'ended')
 STEP_HEADER = struct.Struct('<QIIIIf')       # version 7: qpc, thread, frame, component, owner, dt
+SCALED_VTABLE = 0xFC3140     # a controller played at a speed
 ANIM_KINDS = ('play', 'stop_track', 'stop_all', 'seq_queue', 'seq_next', 'seq_now', 'seq_stop')
 TARGET_BOX = struct.Struct('<8f')            # version 5: the object's bounding box, min and max
 RIG_HEAD_BYTES, BONE_ENTRY = 0x40, 0x70
@@ -224,6 +225,14 @@ class Anim:
     clip_state: bytes       # ClipController + 0x5D0
     raw: bytes              # component: its first 0x30 bytes, 0x40 of its owner, the track manager pointer;
                             # SequenceController: its 0x70 bytes
+
+    @property
+    def speed(self) -> float | None:
+        """Of a controller that plays a ClipController at a speed (vtable 0xFC3140, recorded from 2026-12-04 with
+        the inner clip in clip and clip_state): that speed, kept at raw + 0x7C."""
+        if self.controller_vtable != SCALED_VTABLE or self.clip is None:
+            return None
+        return struct.unpack_from('<f', self.raw, 0x7C)[0]
 
     @property
     def owner(self) -> int:

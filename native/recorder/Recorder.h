@@ -107,6 +107,10 @@ constexpr uint32_t kRvaSeqQueue = 0x167070, kRvaSeqNext = 0x167C40, kRvaSeqNow =
 constexpr uint32_t kRvaCompStep = 0x53EE60;
 constexpr uint32_t kCompInterface = 8, kCompOwner = 4, kCompRuntime = 0x24, kRuntimeTracks = 0xB0;
 constexpr uint32_t kRvaClipControllerVt = 0xBC2BB0, kClipControllerClip = 0x5D0, kClipKey = 8;
+// A controller that plays another one at a speed (vtable 0xFC3140, FUN_0056fad0: +0x2C the inner controller, +0x30
+// the speed; routing plays it, e.g. before an idle). Of one whose inner controller is a ClipController the record
+// keeps that clip in clip/clipKey/clipState and the speed at raw + kAnimSpeedAt (free in both kinds of raw).
+constexpr uint32_t kRvaScaledControllerVt = 0xBC3140, kScaledInner = 0x2C, kScaledSpeed = 0x30, kAnimSpeedAt = 0x7C;
 enum AnimKind : uint32_t { kAnimPlay, kAnimStopTrack, kAnimStopAll, kAnimSeqQueue, kAnimSeqNext, kAnimSeqNow,
                            kAnimSeqStop };
 
