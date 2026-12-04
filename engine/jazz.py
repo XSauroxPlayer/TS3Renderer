@@ -24,14 +24,18 @@ AT_END, LOOPS, OWN_PRIORITY, INTERRUPTIBLE, BLEND_OUT, HOLD_POSE = 1, 2, 4, 0x80
 FLAGS_IN_NODE = 0x104   # Play version from which LOOPS is the node's and not the clip's
 SET_MIRROR = 1          # actor operation: the actor's clips are mirrored while the operand is not 0
 PATTERN = 0x02D5DF12    # low word of the clip instance of a Play node whose clip its pattern names
-BOTH_AGES = 0x800       # Play flag: the clip's variant follows the ages of both x and y (FUN_007f5b30, not modelled)
+# Play flags of the clip's age variants (FUN_007f83c0; 0x1000 and 0x4000 are the same for the additive clip): a clip of
+# two actors follows the ages of both x and y, an object's clip the age of x.
+TWO_ACTORS, OBJECT_CLIP = 0x800, 0x2000
 
 # Age variants of a clip (FUN_007f5b30, FUN_00579b50): the machine parameters x:Age, x:Species, y:Age, y:Species hold
-# FNV32 hashes; an age's mask goes into the instance's top byte (the node's actor) and second byte, and any mask sets
-# the top bit (FUN_00579bd0, the masks of SimsModdingKnowledge sources/simswiki/0x6b20c4f3.md).
+# FNV32 hashes; the masks of two ages go into the instance's top byte (x, or the node's actor) and second byte (y), and
+# any mask sets the top bit (FUN_00579b90, FUN_00579bd0, the masks of SimsModdingKnowledge
+# sources/simswiki/0x6b20c4f3.md).
 X_AGE, X_SPECIES, Y_AGE, Y_SPECIES = 0x1DC85DFC, 0xC141335B, 0x7C3E1811, 0x22E379C2
-ACTOR_Y = 0x050C5D66
+ACTOR_X, ACTOR_Y, ACTOR_Z, ACTOR_W = 0x050C5D67, 0x050C5D66, 0x050C5D65, 0x050C5D68   # FNV32 of x, y, z, w
 ADULT, CHILD = 0xA4135FF7, 0xFFF75A95
+DOG, CAT, HORSE = 0x06F93328, 0x3A97A3BB, 0xE5C44E60
 AGE_MASKS = {ADULT: 0, 0x5BF9CDE9: 1, 0x9F4202B7: 2, CHILD: 3, 0xC62C1B35: 4, 0x9994B2AE: 5, 0x3A256B2B: 6,
              0x260A22B4: 8, 0x435695E1: 9, 0x126D9995: 0xA, 0x2410DB06: 0xD, 0x76ECBD50: 0xE, 0x17E230A1: 0x10,
              0x85B7E893: 0x11, 0x940E366E: 0x12, 0xCBAFD7FD: 0x13}
@@ -161,14 +165,21 @@ def _chunk(kind: str, data: bytes) -> SimpleNamespace:
     return c
 
 
-def clip_key(play: SimpleNamespace, strings: dict[int, str]) -> tuple | None:
-    """The clip a Play node asks for (FUN_007f83c0), with the machine's string parameters by name hash. A node whose
-    clip instance ends in PATTERN names its clip by its pattern, every `{Name}` (a trailing `?` makes it optional)
-    replaced by the string parameter Name (FUN_00800d20). None when that leaves no name. Not here: the search among
-    the age variants of a clip, which an adult's clip does not need."""
+def clip_name(play: SimpleNamespace, strings: dict[int, str]) -> str | None:
+    """The clip name a Play node's pattern makes, every `{Name}` (a trailing `?` makes it optional) replaced by the
+    machine's string parameter Name (FUN_00800d20); None for a node that names its clip by instance."""
     if play.clip[2] & 0xFFFFFFFF != PATTERN:
+        return None
+    return re.sub(r'\{([^{}]*)\}', lambda m: strings.get(pkg.fnv32(m.group(1).rstrip('?')), ''), play.pattern)
+
+
+def clip_key(play: SimpleNamespace, strings: dict[int, str]) -> tuple | None:
+    """The clip a Play node asks for (FUN_007f83c0), with the machine's string parameters by name hash: its instance,
+    or the one its pattern names (a node whose clip instance ends in PATTERN). None when the pattern leaves no name.
+    Not here: the search among the clip's age variants (age_variants)."""
+    name = clip_name(play, strings)
+    if name is None:
         return play.clip
-    name = re.sub(r'\{([^{}]*)\}', lambda m: strings.get(pkg.fnv32(m.group(1).rstrip('?')), ''), play.pattern)
     return (pkg.CLIP, 0, pkg.clip_instance(name)) if name else None
 
 
@@ -181,21 +192,77 @@ def age_mask(age: int | None, species: int | None) -> int:
 
 
 def age_variant(key: tuple, mask: int) -> tuple:
-    """The instance of a one-actor clip's variant for an age mask (FUN_00579b90, FUN_00579bd0)."""
-    return (key[0], key[1], key[2] ^ mask << 56 | 1 << 63) if mask else key
+    """The instance of a clip's variant for a two-byte age mask, x's mask high (FUN_00579b90, FUN_00579bd0)."""
+    return (key[0], key[1], key[2] ^ mask << 48 | 1 << 63) if mask else key
 
 
-def age_variants(play: SimpleNamespace, key: tuple, params: dict[int, int]) -> list[tuple]:
-    """The clips FUN_007f83c0 tries in turn until the game has one (FUN_007f5b30): the variant for the age of the
-    node's actor (y for actor 050C5D66, x otherwise), then the adult clip. Seen in `20261204-102424_hug`: the elder
-    Samuel plays e_idle_neutral_loop_3, and a_soc_idle_neutral_handSwinging_x, which has no elder variant. Not here:
-    a clip of both actors' ages (BOTH_AGES), a pet's further tries, the second round in another group."""
-    if play.flags & BOTH_AGES:
-        return [key]
-    y = play.actor is not None and play.actor.name == ACTOR_Y
-    age, species = (params.get(Y_AGE), params.get(Y_SPECIES)) if y else (params.get(X_AGE), params.get(X_SPECIES))
-    tries = [age_variant(key, age_mask(age, species)), key]
-    return tries[1:] if tries[0] == key else tries
+def _age_kind(play: SimpleNamespace, name: str | None) -> tuple[bool, bool]:
+    """Whether the clip is of two actors and whether it is an object's: the Play flags, or for a clip its pattern
+    names, the name: `<age>2<age>_` with ages of one or two letters for two actors, `o_` for an object
+    (FUN_007f83c0)."""
+    if name is None:
+        return bool(play.flags & TWO_ACTORS), bool(play.flags & OBJECT_CLIP)
+    n = len(name)
+    if n >= 6 and name[1] == '2':
+        two = '_' in name[3:5]
+    else:
+        two = n >= 7 and name[2] == '2' and '_' in name[4:6]
+    return two, n > 2 and name.startswith('o_')
+
+
+def age_variants(play: SimpleNamespace, key: tuple, params: dict[int, int], name: str | None = None) -> list[tuple]:
+    """The clips FUN_007f83c0 tries in turn until the game has one, without repeats (FUN_007f5b30, up to five tries).
+    `name` is the clip name a pattern made (clip_name).
+    - One actor: the variant for the age of the node's actor (y for actor y, x for x and for any other actor or an
+      object's clip), then the adult clip, then for a small dog the adult cat's.
+    - Two actors (TWO_ACTORS, or actor z or w): x's age in the top byte and y's in the second, trying both ages, the
+      node actor's partner as adult, the partner at the node actor's age, the node actor as adult, both adult. The
+      node actor is x only for actor x; for z and w the last try is both as horses.
+    Seen in `20261204-102424_hug`: the elder Samuel plays e_idle_neutral_loop_3, and
+    a_soc_idle_neutral_handSwinging_x, which has no elder variant. Not here: the second round in another group."""
+    two, obj = _age_kind(play, name)
+    role = play.actor.name if play.actor is not None else None
+    both = role in (ACTOR_Z, ACTOR_W)
+    own = {ACTOR_X: (X_AGE, X_SPECIES), ACTOR_Y: (Y_AGE, Y_SPECIES)}.get(role)
+    second = None
+    if role is None or two or both:
+        first, second, two = (X_AGE, X_SPECIES), (Y_AGE, Y_SPECIES), two or both
+    elif own is None or obj:
+        first = X_AGE, X_SPECIES
+    else:
+        first = own
+    a0, s0 = params.get(first[0]), params.get(first[1])
+    b0, t0 = (params.get(second[0]), params.get(second[1])) if second else (None, None)
+    is_x = role == ACTOR_X
+    tries, n = [], 0
+    while n < 5:
+        a, s, b, t = a0, s0, b0, t0
+        following = n + 1
+        if two:
+            if n == 1:
+                b, a = (ADULT, a) if is_x else (b, ADULT)
+            elif n == 2 and is_x:
+                b, t = (ADULT, CAT) if t == DOG else (a, t)
+            elif n == 2:
+                a, s = (ADULT, CAT) if s == DOG else (b, s)
+            elif n == 3 and is_x:
+                a = ADULT
+            elif n == 3:
+                b, t = ADULT, CAT if t == DOG else t
+            elif n == 4:
+                a = b = ADULT
+                s, t = (CAT if s == DOG else s), (CAT if t == DOG else t)
+                if both:
+                    s = t = HORSE
+        else:
+            if n == 1 or (n == 2 and s == DOG):
+                a, s = ADULT, CAT if n == 2 else s
+            following = 1 if n == 0 else 2 if n == 1 and s == DOG else 5
+        k = age_variant(key, age_mask(a, s) << 8 | age_mask(b, t))
+        if k not in tries:
+            tries.append(k)
+        n = following
+    return tries
 
 
 def request(play: SimpleNamespace, mirrored: bool = False, priority: int = 10000, sim: bool = True,

@@ -124,13 +124,25 @@ Dedotto dalle registrazioni, non letto: un `SNSN` non devia un attore che ha un 
 **Varianti d'età** (`FUN_007f83c0` prova fino a 5 chiavi di `FUN_007f5b30` finché il gioco non ha la risorsa,
 `FUN_007f8120`): i parametri `x:Age`, `x:Species`, `y:Age`, `y:Species` (gli script li impostano con `SetParam`, i
 valori sono FNV32 come `Elder` 3A256B2B) danno una maschera (`FUN_007f5a90`, poi la tabella di `FUN_00579b50` a
-0x11506B8: adulto 0, anziano 6, …; un animale prende quella della sua specie, cucciolo o adulto). Per un nodo il cui
-attore è y (050C5D66) contano i parametri di y, per gli altri quelli di x; la maschera va nel byte alto
-dell'istanza e, se non è 0, accende il bit alto (`FUN_00579bd0`). Per un umano si prova la variante dell'età, poi
-il clip adulto. In `20261204-102424_hug` Samuel è anziano: suona `e_idle_neutral_loop_3` (0xBB7F…, cioè 0xBD7F… ^
-6 nel byte alto) e `a_soc_idle_neutral_handSwinging_x`, che una variante da anziano non ce l'ha. Non modellati: il
-flag 0x800 del nodo (variante con l'età di entrambi gli attori, nel secondo byte), i tentativi in più di un animale
-e il secondo giro in un altro gruppo.
+0x11506B8: adulto 0, anziano 6, …; un animale prende quella della sua specie, cucciolo o adulto). Due maschere vanno
+nei due byte alti dell'istanza (x, o l'attore del nodo, in alto; y nel secondo) e, se una non è 0, accendono il bit
+alto (`FUN_00579b90`, `FUN_00579bd0`). Gli attori x, y, z, w sono 050C5D67, 66, 65, 68 (FNV32 della lettera).
+
+- **Clip di un attore:** contano i parametri di y per l'attore y, quelli di x per x, per ogni altro attore e per il
+  clip di un oggetto (flag 0x2000). Si prova la variante dell'età, poi il clip adulto, e per un cagnolino (06F93328)
+  il gatto adulto.
+- **Clip di due attori** (flag 0x800, o attore z o w): x in alto e y nel secondo byte. I tentativi: le due età, il
+  compagno dell'attore del nodo adulto, il compagno all'età dell'attore del nodo, l'attore del nodo adulto, entrambi
+  adulti. L'attore del nodo è x solo per l'attore x. Per z e w l'ultimo tentativo è con entrambi cavalli.
+- **Nodo con pattern:** i due flag vengono dal nome. `<età>2<età>_`, con età di una o due lettere, indica due attori;
+  `o_` indica un oggetto.
+- Per il clip additivo valgono 0x1000 e 0x4000.
+
+Sui circa 29.000 nodi Play delle macchine del gioco, 0x800 compare in 5.249 e 0x2000 in 929.
+
+In `20261204-102424_hug` Samuel è anziano. Suona `e_idle_neutral_loop_3` (0xBB7F…, cioè 0xBD7F… ^ 6 nel byte alto) e
+`a_soc_idle_neutral_handSwinging_x`, che una variante da anziano non ce l'ha. Non modellato: il secondo giro, con una
+chiave base globale (`DAT_011ce800`).
 
 **Stop** (0x7F6530): suona sulla traccia del nodo (`OWN_PRIORITY`) o della macchina il controllore d'azzeramento
 (vtable 0xFC35B0: non avanza, ogni tempo vale 0, scrive il nodo 33E02B1D), con la sfumatura d'ingresso del nodo così
@@ -322,10 +334,22 @@ Altri driver delle stesse registrazioni, trovati dagli stati che gli script chie
   e quei percorsi si scartano.
 
 Un driver del pool, acquisito prima della registrazione ma legato dopo (primo turno registrato senza stato), parte
-slegato come uno nuovo. Le macchine degli altri handle delle stesse registrazioni non sono certe (gli stati chiesti
-sono solo quello d'ingresso comune, o pochi): 20AB1072 con AABA59F2493823FE dà 0 play, 2 turni e 23 aggiornamenti
-uguali, gli altri tentativi (5ED9E290F977D5A1 per 20B813C9, 205D838C, 20B08FAF; AABA59F2493823FE e
-3190C43F353F438F per 20298B6A) non riproducono i play.
+slegato come uno nuovo.
+
+Le macchine degli altri handle si trovano così: la chiamata `AcquireDriver`/`AcquireDriverNoYield` le nomina, se è
+nella registrazione. Altrimenti `tools/whichmachine.py` cerca le macchine che hanno:
+
+- gli stati chiesti dagli script e quelli dei turni del driver del gioco (`game_drivers`);
+- i clip che il driver suona nei suoi aggiornamenti, o una loro variante d'età.
+
+Nel `20261202-093221_hug` restano così una sola macchina per ogni driver che suona. Sono 5ED9E290F977D5A1 anche
+20B813C9 (Pablo) e 20B08FAF (Samuel, anziano). Con l'attribuzione dei play e le varianti d'età coincidono: Pablo
+**5/5**, **30/30**, **41/41**; Samuel **6/6**, **33/33**, **47/47**. Chi non suona resta tra molte macchine:
+
+- 205D838C e 20BEF4BB, stato 27F8B66A: 31 macchine;
+- 20298B6A: 1029 macchine.
+
+20AB1072 con AABA59F2493823FE dà 0 play, 2 turni e 23 aggiornamenti uguali.
 
 Trasporto del cartone, macchina BA400594848FC039 (flag 0x9), stessa registrazione del frigo, handle 203377C3
 acquisito a 4056: **8 play su 8** (4059 idle, `carry_x` a 30000 e `carry_iceCreamCarton`; 4121 `putDown` di Sim e

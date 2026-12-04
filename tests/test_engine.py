@@ -222,4 +222,18 @@ def test_a_clip_is_tried_first_in_the_age_variant_of_the_node_actor():
     assert jazz.age_variants(x, key, {jazz.X_AGE: jazz.ADULT, jazz.X_SPECIES: human}) == [key]
     y = SimpleNamespace(flags=1, actor=SimpleNamespace(name=jazz.ACTOR_Y))
     assert jazz.age_variants(y, key, {jazz.X_AGE: elder, jazz.Y_AGE: jazz.ADULT}) == [key]
-    assert jazz.age_variants(SimpleNamespace(flags=jazz.BOTH_AGES, actor=None), key, {jazz.X_AGE: elder}) == [key]
+    # A clip of two actors, node actor x: both ages, y adult, y at x's age, x adult, both adult.
+    two = SimpleNamespace(flags=jazz.TWO_ACTORS, actor=SimpleNamespace(name=jazz.ACTOR_X))
+    child = jazz.CHILD
+    hug = (pkg.CLIP, 0, pkg.clip_instance('a2a_hug_x'))
+    at = lambda x, y: jazz.age_variant(hug, x << 8 | y)
+    params = {jazz.X_AGE: elder, jazz.X_SPECIES: human, jazz.Y_AGE: child, jazz.Y_SPECIES: human}
+    assert jazz.age_variants(two, hug, params) == [at(6, 3), at(6, 0), at(6, 6), at(0, 3), hug]
+    # Node actor y: x adult first, then x at y's age.
+    two.actor.name = jazz.ACTOR_Y
+    assert jazz.age_variants(two, hug, params) == [at(6, 3), at(0, 3), at(3, 3), at(6, 0), hug]
+    # A pattern's name says it: `a2a_` is of two actors, `o_` an object's (x's age).
+    play = SimpleNamespace(flags=0, actor=SimpleNamespace(name=jazz.ACTOR_Y))
+    assert jazz.age_variants(play, hug, params, 'a2a_hug_x')[0] == at(6, 3)
+    assert jazz.age_variants(play, hug, params, 'o_door_open') == [at(6, 0), hug]
+    assert jazz.age_variants(play, hug, params, 'a_door_open') == [at(3, 0), hug]

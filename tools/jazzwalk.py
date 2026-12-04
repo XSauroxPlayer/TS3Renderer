@@ -417,11 +417,12 @@ class Replay:
 
 
 def adult(key: tuple | None, clips: set) -> tuple | None:
-    """The clip of `clips` whose one-actor age variant (jazz.age_variant) `key` is, else `key`."""
+    """The clip of `clips` whose age variant (jazz.age_variant) `key` is, else `key`."""
     if key is None or not key[2] >> 63:
         return key
-    for mask in jazz.AGE_MASKS.values():
-        k = key[0], key[1], (key[2] ^ mask << 56) & ~(1 << 63)
+    masks = set(jazz.AGE_MASKS.values())
+    for mask in (x << 8 | y for x in masks for y in masks):
+        k = key[0], key[1], (key[2] ^ mask << 48) & ~(1 << 63)
         if mask and k in clips:
             return k
     return key

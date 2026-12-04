@@ -307,7 +307,8 @@ class Driver:
         key = jazz.clip_key(node, self.strings)
         if key is None or self.has is None:
             return key
-        return next((k for k in jazz.age_variants(node, key, self.params) if self.has(k)), key)
+        tries = jazz.age_variants(node, key, self.params, jazz.clip_name(node, self.strings))
+        return next((k for k in tries if self.has(k)), key)
 
     def enter_state(self, actor: Actor, state: int) -> None:
         """FUN_00802950: entering a synchronized state makes the driver synchronized, the actor its main one."""
