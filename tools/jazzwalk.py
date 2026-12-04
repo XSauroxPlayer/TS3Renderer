@@ -14,6 +14,7 @@ are compared too."""
 from __future__ import annotations
 
 import heapq
+from collections import Counter
 import math
 import struct
 import sys
@@ -54,7 +55,7 @@ def clip_info(lib):
                 raise Diverged(-1)      # a clip the game does not have: not the way it went
             c = clipmod.read(data)
             moves = bool(struct.unpack_from('<I', data, 0x1C)[0] & MOVES)
-            cache[key] = (F(F(c.frame_count - 1) * F(c.frame_duration)), moves)
+            cache[key] = (F(F(c.frame_count - 1) * F(c.frame_duration)), moves, clipmod.last_needed_event(data))
         return cache[key]
     return info
 
@@ -141,6 +142,9 @@ class Replay:
         self.game_actor = dict(zip(named, seen)) if len(named) == len(seen) else {self.actor_name: turn.actor} if turn else {}
         self.sim_actor = self.game_actor.get(self.actor_name)
         self.game_updates = {i.frame for i in rec.inside if i.kind == 'driver' and i.self == self.driver}
+        self.update_counts = Counter(i.frame for i in rec.inside if i.kind == 'driver' and i.self == self.driver)
+        self.game_turns = {name: {i.frame for i in rec.inside if i.kind == 'actor' and i.actor == actor}
+                           for name, actor in self.game_actor.items()}
         # A Stop node plays the reset controller on the track of the machine or of its node.
         resets = {c.priority if c.flags & jazz.OWN_PRIORITY else self.machine.priority
                   for c in self.machine.chunks if c.kind == 'Stop'}
@@ -160,8 +164,11 @@ class Replay:
         if before:
             if turn is None:
                 raise SystemExit('the driver was acquired before the recording and has no recorded turn')
-            first = next(i for i in rec.inside if i.kind == 'actor' and i.actor == turn.actor)
-            self.initial = first.states[0], first.states[1], first.wait[0]
+            # Where it is when the replay starts: its first turn from then on (the actor may have turned before).
+            turns = [i for i in rec.inside if i.kind == 'actor' and i.actor == turn.actor and i.frame is not None]
+            first = next((i for i in turns if i.frame >= self.first), turns[0])
+            self.initial = first.states[0], first.states[1], first.states[2], first.wait[0]
+            self.initial_frame = first.frame
 
     def bridges(self, calls: list) -> list:
         """A RequestState of another driver with this handle as its bridge frees the bridged actor here when that
@@ -193,12 +200,15 @@ class Replay:
     def run(self, choices: list[int], check: bool = True):
         """Replays with these choices. Raises NeedChoice when it needs one more, Diverged when a play differs."""
         used = iter(choices)
+        self.asked = []
 
         def choose(kind, weights):
             try:
-                return next(used)
+                choice = next(used)
             except StopIteration:
                 raise NeedChoice(weights) from None
+            self.asked.append(weights)
+            return choice
 
         # How long a clip takes to load is not recorded: searched (LOAD_TICKS).
         d = drv.Driver(self.machine, self.clip_info, choose, lambda clip: LOAD_TICKS[choose('load', LOAD_WEIGHTS)])
@@ -232,22 +242,45 @@ class Replay:
                         c.watcher.ended(c)
 
         if self.initial:
-            current, loop, wait = self.initial
+            current, loop, after, wait = self.initial
             actor = d.bind(self.actor_name, tracks[self.obj])
             actor.current = d.states[current]
             actor.loop = d.states[loop] if loop else None
+            actor.next = d.states[after] if after else None
             actor.last_public = actor.current if actor.current.public else None
             actor.wait = wait
             # What it loaded before is unknown: taken as all of its clips. Its parameters are unknown: searched.
             d.ready_at = {c.clip: 0 for c in self.machine.chunks if c.kind == 'Play'}
             d.unknown = set(d.params)
+            # Its track may still play the clip it played before, not to be cut: searched. A loop state plays again
+            # once its track has LONG frames left (FUN_00800150), so at its first turn that clip has that much left
+            # (the face of the third Sim of the hug: queued at 3732, still waiting when cut at 3747).
+            held = self.initial_frame if choose('held', [1.0, 1.0]) else None
         at, frame = 0, self.events[0][2].frame
         self.forced = []
         while frame <= self.last:
+            if self.initial and frame == held:
+                tracks[self.obj].play(self.machine.priority, sq.NOW, sq.Clip(None, F(drv.LONG) * drv.TICK), 0.0,
+                                      sq.UNSET)
             if frame in self.game_updates and not d.scheduled:
                 d.scheduled = True
                 self.forced.append(frame)
+                # An actor with no clip of ours yet plays what it played before the replay: the events of that clip
+                # turn it when the game did.
+                for a in d.actors:
+                    if not a.watcher.entries and frame >= self.first and frame in self.game_turns.get(a.name, ()):
+                        a.scheduled = True
             d.tick(frame)
+            # A forced update: as many as the game made in this tick, turning nobody (two at 3684 for the idle of the
+            # hug's Samuel, one turn).
+            while self.forced and self.forced[-1] == frame and                     sum(1 for f, what, _ in d.log if f == frame and what == 'update') < self.update_counts[frame]:
+                waiting = [a for a in d.actors if a.scheduled]
+                for a in waiting:
+                    a.scheduled = False
+                d.scheduled = True
+                d.tick(frame)
+                for a in waiting:
+                    a.scheduled = True
             sweep()
             watch()
             while at < len(self.events) and self.events[at][2].frame <= frame:
@@ -338,6 +371,47 @@ def same(made, want) -> bool:
     return True
 
 
+def same_turns(replay: Replay, d: drv.Driver) -> bool:
+    """The ticks and states of every actor's turns, not the waits (a clip from before the recording may change
+    those)."""
+    return replay.driver is None or all([t[:2] for t in m] == [t[:2] for t in g] for _, m, g in turns(replay, d))
+
+
+def other_turns(replay: Replay, choices: list[int], limit: int = 200) -> list[int]:
+    """A random outcome may only pick the next state, and a clip held from before the recording only the waits,
+    with no play to tell. When the turns differ, each choice of the sequence, the last first, is changed to each
+    other outcome (what follows taken as before, or the likeliest if more is asked): the first change that keeps the
+    plays and gives the game's turns wins, else the first that gives their ticks and states."""
+    d, _, _ = replay.run(choices)
+    if all(m == g for _, m, g in turns(replay, d)):
+        return choices
+    best = choices if same_turns(replay, d) else None
+    asked, tried = list(replay.asked), 0
+    for i in reversed(range(len(choices))):
+        for alt, w in enumerate(asked[i]):
+            if alt == choices[i] or w <= 0:
+                continue
+            tried += 1
+            if tried > limit:
+                return best or choices
+            prefix = choices[:i] + [alt] + choices[i + 1:]
+            while True:
+                try:
+                    d, _, _ = replay.run(prefix)
+                    break
+                except NeedChoice as need:
+                    prefix.append(max(range(len(need.weights)), key=need.weights.__getitem__))
+                except (Diverged, IndexError, RecursionError):  # the old choices may not fit; a clip of no length may never end
+                    d = None
+                    break
+            if d is not None and all(m == g for _, m, g in turns(replay, d)):
+                print('turns chose', prefix)
+                return prefix
+            if d is not None and best is None and same_turns(replay, d):
+                best = prefix
+    return best or choices
+
+
 def search(replay: Replay, limit: int = 20000) -> list[int] | None:
     """The likeliest sequences first (cost: minus the log of their chance), so that an outcome that leads back to
     its own Random node is not followed for ever."""
@@ -351,6 +425,11 @@ def search(replay: Replay, limit: int = 20000) -> list[int] | None:
         try:
             replay.run(prefix)
             print('runs', tried)
+            for _ in range(3):      # one change at a time: a held clip and a next state take two rounds
+                better = other_turns(replay, prefix)
+                if better == prefix:
+                    break
+                prefix = better
             return prefix
         except Diverged as e:
             if e.args[0] > replay.best[0]:
@@ -364,6 +443,21 @@ def search(replay: Replay, limit: int = 20000) -> list[int] | None:
     return None
 
 
+def turns(replay: Replay, d: drv.Driver) -> list[tuple]:
+    """(label, the model's, the game's) turns of each actor: tick, states at entry, wait."""
+    end = replay.end if replay.end is not None else replay.last
+    hashes = lambda t: tuple(0 if s is None else s.name for s in t)
+    compared = []
+    for name, actor in replay.game_actor.items():
+        game_turns = [(i.frame, tuple(i.states), i.wait[0]) for i in replay.rec.inside
+                      if i.kind == 'actor' and i.actor == actor and i.frame is not None and replay.first <= i.frame <= end]
+        my_turns = [(f, hashes(x[:4]), x[4]) for f, what, x in d.log if what == 'turn' and replay.first <= f <= end
+                    and x[5] == name]
+        label = 'turns' if name == replay.actor_name else f'turns of {name:08X}'
+        compared.append((label, my_turns, game_turns))
+    return compared
+
+
 def inner(replay: Replay, d: drv.Driver) -> int:
     """Version 8: the actor's turns and the driver's updates against the game's. Returns the differences."""
     if replay.driver is None:
@@ -372,17 +466,9 @@ def inner(replay: Replay, d: drv.Driver) -> int:
     print('driver updates from outside the machine:', ' '.join(map(str, replay.forced)) or 'none')
     end = replay.end if replay.end is not None else replay.last
     game_updates = [i.frame for i in replay.rec.inside
-                    if i.kind == 'driver' and i.self == me and i.frame is not None and i.frame <= end]
-    hashes = lambda t: tuple(0 if s is None else s.name for s in t)
-    compared = []
-    for name, actor in replay.game_actor.items():
-        game_turns = [(i.frame, tuple(i.states), i.wait[0]) for i in replay.rec.inside
-                      if i.kind == 'actor' and i.actor == actor and i.frame is not None and i.frame <= end]
-        my_turns = [(f, hashes(x[:4]), x[4]) for f, what, x in d.log if what == 'turn' and f <= end
-                    and x[5] == name]
-        label = 'turns' if name == replay.actor_name else f'turns of {name:08X}'
-        compared.append((label, my_turns, game_turns))
-    my_updates = [f for f, what, _ in d.log if what == 'update' and f <= end]
+                    if i.kind == 'driver' and i.self == me and i.frame is not None and replay.first <= i.frame <= end]
+    compared = turns(replay, d)
+    my_updates = [f for f, what, _ in d.log if what == 'update' and replay.first <= f <= end]
     differences = 0
     for label, mine, game in compared + [('updates', my_updates, game_updates)]:
         equal = mine == game

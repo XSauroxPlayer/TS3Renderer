@@ -46,8 +46,20 @@ della richiesta) e la lista dei clip; il ClipController (`FUN_00569250`) lo avvi
 - `progress` (0x805250), a ogni aggiornamento salvo per un clip che finisce e ha ancora più di 35 fotogrammi del
   giro: quando al clip atteso resta meno di 16 fotogrammi (35 se non aspetta la fine; 0 per un clip che sposta
   l'oggetto, bit 1 dei flag a +0x1C della risorsa, se la macchina non ha il flag 4) l'attore passa a 7 e poi a
-  libero; senza clip atteso lo rifà a ogni aggiornamento, e ogni volta rimette in agenda il driver;
+  libero; senza clip atteso lo rifà a ogni aggiornamento, e ogni volta rimette in agenda il driver. Il 7 vuole che
+  sia scattato l'ultimo evento necessario del clip in questo giro (flag 4 dell'evento, `FUN_005801e0`; gli eventi
+  scattano in `FUN_00568de0` quando il tempo del clip li passa, e tutti quando il clip finisce): un clip con un
+  evento sull'ultimo fotogramma tiene l'attore fino in fondo (`a_idleBlend_16frames_x`, evento
+  «adding_so_animaiton_can_play_till_the_end_frame»);
 - `ended` (0x805A10): toglie il clip dalla lista; se era l'atteso, l'attore è libero.
+
+**Eventi del clip** (`engine/clip.py`, `last_needed_event`): il blocco `=CE=` della risorsa (u32 versione, numero,
+dimensione, 4) ha gli eventi uno dopo l'altro, allineati a 4: u16 tipo, u16 0xC1E4, u32 id, f32 tempo, f32 −1, f32
+−1, u32 flag, poi un nome e ciò che il tipo aggiunge (tipo 3 suono, 4 script, 5 effetto). Il gioco tiene tempo e
+flag a +0x10 e +0x1C dei suoi oggetti evento. Nella risorsa non sono in ordine di tempo
+(`a2o_fridge_takeFoodOut_iceCreamCarton_x`: 0,5, 1,13, 2,1, poi 1,63 necessario...), ma il gioco li fa scattare in
+ordine di tempo: con l'ordine della risorsa l'attore del frigo a 4057 aspetterebbe ancora 2,1. Conta quindi il
+tempo più alto tra gli eventi necessari. Un sesto dei clip ne ha.
 
 Liberare l'attore (`FUN_008019d0` con 0) dimentica il clip atteso e rimette in agenda il driver: il turno arriva al
 tick dopo. Le soglie sono prodotti float32 (16 × 1/30), confrontati con il resto del giro in float32.
@@ -222,9 +234,20 @@ registrato in cui l'attore di quel driver parte dallo stato chiesto (quale drive
 Un driver acquisito prima della registrazione (i driver del viso e degli idle di un Sim nascono con il Sim) vuole il
 suo handle come quarto argomento, il primo argomento delle chiamate degli script su di lui; il driver del gioco è
 quello il cui attore per primo va verso lo stato che l'handle chiede. Il suo attore parte da dove lo trova il primo
-turno registrato (formato 8), con tutti i clip della macchina già caricati; i suoi parametri sono ignoti e si
+turno registrato dal primo play dell'oggetto in poi (formato 8: stato, loop, prossimo, attesa), con tutti i clip
+della macchina già caricati, e turni e aggiornamenti si confrontano da lì; i suoi parametri sono ignoti e si
 cercano come il caso: la prima volta che un `SoPn` legge un parametro mai impostato, il valore è una scelta tra i
-casi del nodo e un valore che nessun caso nomina.
+casi del nodo e un valore che nessun caso nomina. Finché non ha un clip nostro, l'attore gira quando il gioco l'ha
+fatto girare (lo muovono gli eventi del clip di prima, che non conosciamo). La sua traccia può ancora suonare quel
+clip, da non tagliare: si cerca, e se c'è ha 60 fotogrammi da finire al primo turno (uno stato loop rigioca quando
+la traccia ne ha al più 60, `FUN_00800150`; il viso del terzo Sim dell'abbraccio mette in coda a 3732 e aspetta
+ancora quando a 3747 un play «subito» taglia). Un aggiornamento forzato si ripete quante volte il gioco ha
+aggiornato il driver in quel tick, senza turni (due a 3684 per gli idle di Samuel nell'abbraccio).
+
+Un esito a caso può decidere solo lo stato prossimo, e il clip di prima solo le attese, senza un play che lo
+dica: trovata una sequenza che riproduce i play, se i turni differiscono si cambia una scelta alla volta,
+dall'ultima (il resto come prima, o il più probabile), finché i turni non coincidono del tutto, o almeno in tick e
+stati; fino a tre giri.
 
 Scena `sit`, macchina 5C500C0DE441695C, Sim D43300F42DCF7BD0:
 
@@ -261,6 +284,18 @@ schiavo; 3985 cartone tirato fuori, Sim master, cartone e sportello schiavi), **
 aggiornamenti su 14**. Le tracce, rigiocate dalle richieste registrate (`tools/sequence.py`), coincidono con
 l'albero del gioco: lo sportello in 124 fotogrammi su 124 (`tree=4007D3F0`), il Sim da 3948 a 4077; dopo, il
 controllore che riscala il tempo (sotto) e prima la camminata, non replicati.
+
+Altri driver delle stesse registrazioni, trovati dagli stati che gli script chiedono:
+
+- `20261202-090143_sit.ts3rec`, macchina AD22DDDC9E3C4DF0, oggetto D43300F3E452CCF0, handle 20E1489E: **3 play su
+  3**, **12 turni su 12**, **19 aggiornamenti su 19**;
+- `20261202-092529_fridge.ts3rec`, idle E9A2077ED45629FF di Pablo, handle 20D7C1DD: **2/2**, **11/11**, **19/19**;
+- `20261202-093221_hug.ts3rec`, idle di Samuel (D43300F4DB5BEE60), handle 20B4BEA0, nato prima della
+  registrazione: **1/1**, **9/9**, **10/10** (ha messo in luce gli eventi necessari);
+- stessa registrazione, viso F145720134D0738E del terzo Sim (D43300F42DCF7C00), handle 20A308D6: **13/13**,
+  **40/40**, **45/45** (il clip di prima sulla traccia e la scelta dello stato prossimo a 4168). Un clip del viso
+  dura 0 (`a_expression_happy_x`, un fotogramma): su un percorso sbagliato uno stato loop lo rigioca all'infinito,
+  e quei percorsi si scartano.
 
 Trasporto del cartone, macchina BA400594848FC039 (flag 0x9), stessa registrazione del frigo, handle 203377C3
 acquisito a 4056: **8 play su 8** (4059 idle, `carry_x` a 30000 e `carry_iceCreamCarton`; 4121 `putDown` di Sim e

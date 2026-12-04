@@ -192,3 +192,19 @@ def test_mirror_exchanges_the_sides_and_reflects_positions_and_rotations():
     np.testing.assert_array_equal(local[:, 4:8], np.array([[-0.1, 0.2, 0.3, -0.9], [-5, 6, 7, -8], [-1, 2, 3, -4]],
                                                           np.float32))
     np.testing.assert_array_equal(pose.mirror(rig, local.copy())[:, 4:8], pose.rest(rig)[:, 4:8])
+
+
+def test_the_last_needed_event_is_the_latest_one_with_flag_4():
+    def event(kind, time, flags, name):
+        body = struct.pack('<2HIfffI', kind, 0xC1E4, 1, time, -1.0, -1.0, flags)
+        text = name.encode() + b'\0'
+        text += b'\0' * (-len(text) % 4)
+        return body + struct.pack('<I', len(name)) + text
+    events = event(3, 0.5, 3, 'foot_step') + event(4, 1.6, 7, 'sound') + event(4, 1.2, 7, 'sound') + \
+        event(3, 2.1, 3, 'foot_step')
+    data = bytearray(0x40)
+    struct.pack_into('<I', data, 24, len(data) - 24)    # self-relative offset of the event block
+    data += b'=CE=' + struct.pack('<4I', 0x103, 4, len(events) + 4, 4) + events
+    assert abs(clipmod.last_needed_event(bytes(data)) - 1.6) < 1e-6
+    struct.pack_into('<I', data, 24, 0)
+    assert clipmod.last_needed_event(bytes(data)) is None

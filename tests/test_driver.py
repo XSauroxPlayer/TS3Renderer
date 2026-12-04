@@ -26,10 +26,10 @@ def machine(states: list[NS], links: dict[int, list[int]]) -> NS:
     return NS(states=states, parameters=[], priority=10000, flags=1)
 
 
-def run(m: NS, frames: int, script=None, choose=lambda kind, w: 0, durations=None, moves=()):
+def run(m: NS, frames: int, script=None, choose=lambda kind, w: 0, durations=None, moves=(), needs=None):
     """Ticks a driver with one Sim actor; script(frame, driver, actor) runs in the script phase."""
-    durations = durations or {}
-    info = lambda key: (F(durations.get(key[2], 1.0)), key[2] in moves)
+    durations, needs = durations or {}, needs or {}
+    info = lambda key: (F(durations.get(key[2], 1.0)), key[2] in moves, needs.get(key[2]))
     d = drv.Driver(m, info, choose)
     tracks = sq.Tracks()
     a = d.bind(0x50C5D67, tracks)
@@ -324,3 +324,21 @@ def test_a_bridge_goes_off_when_the_requesting_actor_enters_the_state():
             d.request_state(a, 2, drv.WAITS_FOR_END, drv.Bridge(2, lambda: fired.append(d.frame)))
     d, a = run(m, 6, script)
     assert fired == [2] and a.bridges == []
+
+
+def test_a_needed_event_holds_the_watcher_until_it_fires():
+    # a_idleBlend_16frames_x and a_fridge_takeFoodOut_x: the watcher closes only once the clip's last needed event
+    # (event flag 4) has fired in this turn of the clip, however little of the clip is left.
+    m = machine([state(1, jazz.ENTRY | jazz.PUBLIC), state(2, 0, [play(0xA)]), state(3, jazz.PUBLIC, [play(0xB)])],
+                {1: [2], 2: [3]})
+
+    def script(frame, d, a):
+        if frame == 0:
+            d.enter_state(a, 1)
+        if frame == 3:
+            d.request_state(a, 3, drv.WAITS_FOR_END)
+    durations = {0xA: 1.0, 0xB: 1.0}
+    assert plays(run(m, 60, script, durations=durations)[0])[1][0] == 18
+    assert plays(run(m, 60, script, durations=durations, needs={0xA: F(0.2)})[0])[1][0] == 18
+    # A starts at frame 4; its event at 0.9 s fires at frame 31, and B leaves with that turn.
+    assert plays(run(m, 60, script, durations=durations, needs={0xA: F(0.9)})[0])[1][0] == 31

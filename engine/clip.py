@@ -93,6 +93,37 @@ def _key(signs: int, raw: tuple[int, ...], k: np.float32) -> list[np.float32]:
     return [F(v) * sign[j] * k for j, v in enumerate(raw)] + [F(0)] * (4 - len(raw))
 
 
+EVENTS = b'=CE='
+EVENT_MAGIC = 0xC1E4    # the high half of each event's first word
+NEEDED = 4              # event flag: the clip is not done before this event (FUN_005801e0)
+
+
+def last_needed_event(data: bytes) -> F | None:
+    """The time of the clip's last needed event, or None without one.
+
+    The resource's event block ('=CE=', u32 version, u32 count, u32 size, u32 4) holds the events one after the
+    other, each 4-aligned: u16 type, u16 0xC1E4, u32 id, f32 time, f32 -1, f32 -1, u32 flags, then a name and what
+    the type adds. The game keeps time at +0x10 and flags at +0x1C of its event objects: the same fields.
+    Only these fields are read; the events are found by their magic. They are not in time order in the resource
+    (a_fridge_takeFoodOut: 0.5, 1.13, 2.1, 1.63 needed, ...) but the game fires them in time order: with them in
+    resource order its watcher of 4057 would still wait for 2.1."""
+    at = _rel(data, 24)
+    if not at or data[at:at + 4] != EVENTS:
+        return None
+    count, size = struct.unpack_from('<2I', data, at + 8)
+    events, pos = [], at + 20
+    while len(events) < count and pos + 28 <= min(len(data), at + 16 + size):
+        kind, magic = struct.unpack_from('<2H', data, pos)
+        if magic == EVENT_MAGIC and kind < 0x20:
+            time, = struct.unpack_from('<f', data, pos + 8)
+            flags, = struct.unpack_from('<I', data, pos + 20)
+            events.append((F(time), flags))
+            pos += 28
+        else:
+            pos += 4
+    return max((t for t, flags in events if flags & NEEDED), default=None)
+
+
 def read(data: bytes) -> Clip:
     base = data.index(MAGIC)
     actor_at = _rel(data, 20)

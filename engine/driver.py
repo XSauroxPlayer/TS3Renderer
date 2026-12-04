@@ -109,13 +109,18 @@ class Entry:
 class Watched(sq.Clip):
     """A clip a Play node started. Its update (ClipController, FUN_00569250) tells the actor's watcher: `started`
     before the first advance, `progress` unless a clip that ends has more than NEAR frames left of this turn,
-    `ended` once nothing is left. Clips without events count their last needed event as fired."""
+    `ended` once nothing is left. `progress` says whether the clip's last needed event (`need`, its time; flag 4 of
+    the event, FUN_005801e0) has fired in this turn of the clip (FUN_00568de0); a clip that ends fires them all.
+    Without one it counts as fired."""
 
     def __init__(self, ident: int, watcher: Watcher, key, duration, loops: int, mirrored: bool, mask, moves: bool,
-                 interruptible: bool):
+                 interruptible: bool, need=None):
         super().__init__(key, duration, loops, mirrored, mask, moves=moves)
-        self.ident, self.watcher, self.interruptible = ident, watcher, interruptible
+        self.ident, self.watcher, self.interruptible, self.need = ident, watcher, interruptible, need
         self.started = self.over = False
+
+    def fired(self) -> bool:
+        return self.need is None or self.remaining() < sq.ZERO or self.local >= self.need
 
     def update(self, dt) -> None:
         if not self.started:
@@ -123,7 +128,7 @@ class Watched(sq.Clip):
             self.watcher.started(self)
         super().update(dt)
         if not (self.loops != 0 and self.left() > F(NEAR) * TICK):
-            self.watcher.progress(self, True)
+            self.watcher.progress(self, self.fired())
         if self.remaining() < sq.ZERO and not self.over:
             self.over = True
             self.watcher.ended(self)
@@ -815,10 +820,10 @@ class Driver:
             elif queue:
                 queue = not target.tracks.interruptible(req.priority)
         mode = sq.QUEUE if queue else sq.NOW
-        duration, moves = self.clip_info(req.clip)
+        duration, moves, need = self.clip_info(req.clip)
         self.ids += 1
         clip = Watched(self.ids, actor.watcher, req.clip, duration, req.loops, req.mirrored, req.mask, moves,
-                       req.interruptible)
+                       req.interruptible, need)
         actor.watcher.entries[clip.ident] = Entry(own=req.priority == self.machine.priority and target is actor)
         if not ((machine_sync or self.synced) and (slave or bits == SYNC_BITS)):     # FUN_007f3d00
             self.set_wait(actor, QUEUED)
@@ -895,16 +900,13 @@ class Driver:
 def live(tracks: sq.Tracks) -> dict:
     """The controllers the tracks still hold, by id."""
     found = {}
-
-    def add(c):
+    todo = [c for track in tracks.tracks.values()
+            for c in (track.previous.controller, track.current.controller, track.transition,
+                      *(i.controller for i in track.queue))]
+    while todo:     # transitions may nest deeply: no recursion
+        c = todo.pop()
         if c is None or id(c) in found:
-            return
+            continue
         found[id(c)] = c
-        for inner in (getattr(c, 'inner', None), getattr(c, 'source', None), getattr(c, 'target', None)):
-            add(inner)
-
-    for track in tracks.tracks.values():
-        for c in (track.previous.controller, track.current.controller, track.transition, *(i.controller for i in
-                                                                                            track.queue)):
-            add(c)
+        todo += [getattr(c, 'inner', None), getattr(c, 'source', None), getattr(c, 'target', None)]
     return found
