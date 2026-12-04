@@ -83,8 +83,12 @@ esplicito, +0x4C sincronizzato, +0x4D JOIN; JOIN toglie il pubblico, il one-shot
 - Una richiesta per lo stato in cui l'attore già è (senza 0x100) non cambia l'arrivo: tiene il ponte, lo avvisa e
   precarica.
 - Ogni `RequestState` precarica i clip dei grafi di tutti gli stati di tutti i percorsi dallo stato corrente
-  all'arrivo (`FUN_00802190`): quei play non aspettano il caricamento. Il precarico passa dai gestori registrati nel
-  contesto (`FUN_007f3f30`): all'`AcquireDriver` (`FUN_00802d70`) nessun attore è ancora legato e non carica nulla.
+  all'arrivo (`FUN_00802190`, che per ogni stato chiama il caricamento di ogni nodo del grafo, `FUN_007f3f30`): un
+  attore senza stato corrente non precarica nulla. Il precarico (`FUN_007f7e30`) finisce in una mappa del contesto
+  (+0xA8) diversa da quella dei caricamenti dei `Play` (+0x64, `FUN_007f7ef0`), e solo quest'ultima ferma i turni
+  (`FUN_007f3f90`): un turno non aspetta un precarico, ma un `Play` del suo clip aspetta che finisca (trasporto,
+  4132: il precarico di `a_idle_JazzUtility` dura due tick, il turno di 4133 entra nello stato e il play esce a
+  4134). Un clip precaricato per tempo esce col turno.
 
 ## Il grafo dello stato
 
@@ -109,13 +113,21 @@ ricerca tra le varianti d'età di un clip (`FUN_007f5b30`, fino a 5 tentativi), 
 **Stop** (0x7F6530): suona sulla traccia del nodo (`OWN_PRIORITY`) o della macchina il controllore d'azzeramento
 (vtable 0xFC35B0: non avanza, ogni tempo vale 0, scrive il nodo 33E02B1D), con la sfumatura d'ingresso del nodo così
 com'è e quella d'uscita −1. Va in coda solo col flag AT_END e un oggetto non marcato da un'interruzione; il segno
-d'interruzione si azzera comunque (`FUN_007ffd50`). L'attesa dell'attore non cambia.
+d'interruzione si azzera comunque (`FUN_007ffd50`). L'attesa dell'attore non cambia. Come un `Play` esce a fine
+grafo: senza entrambi i flag 0x60 nel gruppo di sincronizzazione, schiavo se c'è già un master o se è per un altro
+oggetto (qui senza la regola del flag 1 né del driver sincronizzato), master altrimenti; con entrambi nel gruppo in
+sequenza (trasporto, 4121: i due play di `putDown` e poi lo `Stop` a 30000).
 
 **Modo del play** (`FUN_007f8dc0`): in uno stato loop, senza arrivo da raggiungere, il clip va in coda solo col
 flag AT_END del nodo; altrimenti subito se l'oggetto è marcato da un'interruzione, in coda con AT_END a meno che
 ciò che la traccia suonerà per ultimo sia interrompibile (`FUN_0093ca00` → 0x566400), subito negli altri casi. Una
-priorità senza traccia conta come interrompibile (`FUN_00584080`). Il play mette l'attore a 1 e fa del clip quello
-atteso.
+priorità senza traccia ne crea una (0x583DF0) e una traccia vuota non è interrompibile: un play AT_END va in coda
+(e parte subito comunque; trasporto, 4134, `a_idle_JazzUtility` a 6000 in modo 0). Il play mette l'attore a 1 e fa
+del clip quello atteso.
+
+**Tenuta della posa** (`FUN_007f8dc0`): il clip tiene l'ultima posa se la macchina ha il flag 8 (il trasporto,
+flag 0x9), se il nodo ha HOLD_POSE (0x8000), o sulla traccia 10000 di un Sim (`FUN_00571950`). Non modellato: un
+play in uno stato JOIN (+0x4D) si ripete ed è interrompibile.
 
 **Play per un altro attore** (scena del frigo): un nodo `Play` o `Stop` nomina il suo attore (+0x78); il grafo di x
 suona così anche lo sportello (`Fridge`) e il cartone del gelato. Il clip va sulle tracce dell'oggetto legato a
@@ -186,9 +198,14 @@ attore non legato (la macchina sociale ne ha quattro, due usati) non carica e no
 script, con gli altri play dell'oggetto e i suoi passi, e confronta ogni play. Le scelte a caso si cercano, prima le
 sequenze più probabili (costo: meno il logaritmo della loro probabilità), fino a una che riproduce la registrazione:
 così un esito che riporta al suo stesso `Random` (in `AED14D45` della macchina `sit` e negli idle) non si segue
-all'infinito. Un clip si carica in un tick, o in nessuno se il gioco lo tiene già (anche questo si cerca: a 3949
-i clip del frigo, mai suonati nella registrazione, escono nello stesso tick del turno). Gli oggetti hanno un solo
-registro di sincronia, avvisato dopo ogni serie di passi. Col formato 8 un clip della macchina suonato in un tick
+all'infinito. Un clip si carica in un tick, in nessuno se il gioco lo tiene già, o (raro) in due (anche questo si
+cerca: a 3949 i clip del frigo, mai suonati nella registrazione, escono nello stesso tick del turno). Gli oggetti
+hanno un solo registro di sincronia, avvisato dopo ogni serie di passi. Un clip che le tracce lasciano cadere (un
+play «subito» lo taglia) avvisa l'osservatore subito, non al passo dopo (trasporto, 4077: il reset del frigo taglia
+l'idle, l'osservatore lo toglie dalla lista e i `progress` seguenti non portano più l'attore a 7). Si rigiocano anche
+gli oggetti che aspettano un master degli oggetti legati: un master che qualcuno aspetta non avanza nel passo in cui
+parte (lo sportello del frigo per `openDoor` del Sim, visto dal trasporto). I clip dei pattern si riconoscono dalle
+stringhe impostate nel tempo (`a2o_{model}_carry_x` con `model` = `iceCreamCarton`). Col formato 8 un clip della macchina suonato in un tick
 in cui il driver non si aggiorna viene da un'altra macchina che ha lo stesso clip (il trasporto del cartone dopo il
 frigo, 4059) e non si confronta. Ogni oggetto che gli script
 legano al driver (`SetActor` con lo stesso handle) ha le sue tracce; se la sua traccia alla priorità della macchina
@@ -245,6 +262,12 @@ aggiornamenti su 14**. Le tracce, rigiocate dalle richieste registrate (`tools/s
 l'albero del gioco: lo sportello in 124 fotogrammi su 124 (`tree=4007D3F0`), il Sim da 3948 a 4077; dopo, il
 controllore che riscala il tempo (sotto) e prima la camminata, non replicati.
 
+Trasporto del cartone, macchina BA400594848FC039 (flag 0x9), stessa registrazione del frigo, handle 203377C3
+acquisito a 4056: **8 play su 8** (4059 idle, `carry_x` a 30000 e `carry_iceCreamCarton`; 4121 `putDown` di Sim e
+cartone, poi lo `Stop` a 30000; 4134 `a_idle_JazzUtility` a 6000 e lo `Stop` a 10000), **12 turni su 12**, **22
+aggiornamenti su 22**. Ha messo in luce lo `Stop` a fine grafo, il flag 8 della macchina, la traccia vuota non
+interrompibile, il precarico che non ferma i turni, e (in jazzwalk) gli schiavi di altri oggetti e l'`ended` subito.
+
 Abbraccio, macchina sociale 559FB38B089A635E, `20261202-093221_hug.ts3rec`:
 
 - Pablo D43300F42DCF7BD0 (x, flag 0x40) abbraccia Samuel D43300F4DB5BEE60 (y, flag 0x62, col ponte dall'idle di
@@ -269,8 +292,7 @@ Abbraccio, macchina sociale 559FB38B089A635E, `20261202-093221_hug.ts3rec`:
 - **Caricamento**: quanto dura è stato della simulazione (I/O e cache): un tick, o nessuno per un clip già
   tenuto.
 - **Sincronia, casi non visti**: l'ordine in cui la mappa dei master avvisa più master nello stesso passo
-  (qui in ordine d'inserimento, nel gioco per bucket); un `Stop` suona subito, non a fine grafo, quindi un grafo con
-  `Stop` dopo un `Play` registrerebbe i due in ordine inverso: non visto.
+  (qui in ordine d'inserimento, nel gioco per bucket).
 - **Driver sincronizzato, parti non lette**: una `RequestState` mentre è sincronizzato (`FUN_008028e0` la mette in
   una coda a +0x44 per il principale: `NotImplementedError`), cosa fa 0x7691E0 con `FUN_007fd450` e col segno
   d'interruzione che sposta sull'oggetto liberato, gli eventi che l'aggiornamento manda per gli attori fuori agenda.

@@ -39,6 +39,7 @@ NO_FLAGS = WAITS_FOR_END        # what a reached target leaves
 SYNC_BITS = 0x60                # Play flags: unless both are set the play goes through the synchronization group
 SYNC_MASTER, SYNC_SLAVE = 0x20, 0x40    # ... as its master unless it has one already, as a slave
 MACHINE_SYNC = 1                # machine flag (+0x3C bit 0): plays for the other actors are slaves of the group
+MACHINE_HOLDS = 8               # machine flag: every clip holds its last pose (FUN_007f8dc0)
 MACHINE_MOVES = 4               # machine flag: a clip that moves its object is not waited for to its very end
 # Path modes (FUN_007fc080): through public states and public explicit ones, through public states, through neither.
 ANY, PUBLIC_PASS, PRIVATE = 0, 1, 2
@@ -252,7 +253,8 @@ class Driver:
         self.unknown: set[int] = set()          # parameters whose value nobody knows: chosen like chance when read
         self.actors: list[Actor] = []
         self.frame = 0
-        self.ready_at: dict[tuple, int] = {}    # clip key -> frame from which it is loaded
+        self.ready_at: dict[tuple, int] = {}    # clip key -> frame from which it is loaded (the context's +0x64)
+        self.preloads: dict[tuple, int] = {}    # the same for the preloads (+0xA8), which no turn waits for
         self.pending: list[tuple[Actor, State, list]] = []      # +0x11C, graph work waiting for clips
         self.scheduled = False                  # in the manager's list for the next tick
         self.updating = self.rerun = False      # the manager's +0x14 is this driver, its +0x18
@@ -405,24 +407,30 @@ class Driver:
 
     # ---- loading ----
     def load(self, key: tuple) -> None:
+        """FUN_007f7ef0 (a Play node's clip): a clip still being preloaded is ready when that preload is."""
         if key not in self.ready_at:
-            self.ready_at[key] = self.frame + self.load_ticks(key)
+            pre = self.preloads.get(key)
+            self.ready_at[key] = max(pre, self.frame) if pre is not None else self.frame + self.load_ticks(key)
 
     def loaded(self, key: tuple | None = None) -> bool:
-        """FUN_007f3f90 for the whole context, or one clip."""
+        """FUN_007f3f90 for the whole context (its +0x64 map: not the preloads), or one clip."""
         if key is not None:
             return key in self.ready_at and self.ready_at[key] <= self.frame
         return all(f <= self.frame for f in self.ready_at.values())
 
     def preload(self, start: State | None, target: State | None) -> None:
-        """FUN_00802190: the clips of the graphs of every state on every path."""
+        """FUN_00802190: the clips of the graphs of every state on every path start loading (FUN_007f7e30, into
+        the context's +0xA8 map): a turn does not wait for them, a Play of one waits until it is in (the carry
+        machine's a_idle_JazzUtility, preloaded at 4132, plays at 4134 after the turn of 4133)."""
         if start is None or target is None:
             return
         for path in paths(start, target, PUBLIC_PASS):
             for s in path:
                 for node in s.graph.children if s.graph else ():
                     if node.kind == 'Play':
-                        self.load(self.clip_key(node))
+                        key = jazz.clip_key(node, self.strings)
+                        if key is not None and key not in self.ready_at and key not in self.preloads:
+                            self.preloads[key] = self.frame + self.load_ticks(key)
 
     # ---- the actor ----
     def touch(self, actor: Actor, flag: bool) -> None:
@@ -794,7 +802,8 @@ class Driver:
             slave = False
         elif self.synced and self.main is not None:
             slave = target.tracks is not self.main.tracks   # FUN_007f3b50: synchronized, the main actor's object is master
-        req = jazz.request(node, target.mirrored, self.machine.priority, target.sim)
+        req = jazz.request(node, target.mirrored, self.machine.priority, target.sim,
+                           bool(self.machine.flags & MACHINE_HOLDS))
         req.clip = self.clip_key(node)
         if grouped and req.blend_in < 0:
             req.blend_in = 0.0      # the synchronization group takes no unset blend in
@@ -844,7 +853,10 @@ class Driver:
         self.master, self.slaves, self.sequenced, self.has_master = None, [], [], False
 
     def send(self, target: Actor, req, mode: int, clip, sync=None, wait: bool = False) -> bool:
-        self.log.append((self.frame, 'play', (req, mode)))
+        if isinstance(clip, sq.Reset):
+            self.log.append((self.frame, 'stop', (req.priority, F(req.blend_in), mode)))
+        else:
+            self.log.append((self.frame, 'play', (req, mode)))
         self.sent.append(clip)
         return target.tracks.play(req.priority, mode, clip, req.blend_in, req.blend_out, hold=req.hold,
                                   interruptible=req.interruptible, sync=sync, wait=wait)
@@ -852,17 +864,32 @@ class Driver:
     def stop(self, actor: Actor, node: SimpleNamespace) -> None:
         """0x7F6530: a Stop node fades its track to the reset pose, with its own blend in and no blend out. It waits
         for what plays only with AT_END and an object not marked by an interruption; the mark is cleared either way
-        (FUN_007ffd50). The actor's wait does not change."""
+        (FUN_007ffd50). The actor's wait does not change.
+
+        Like a Play it leaves when the graph stops: unless the node has both SYNC_BITS it joins the synchronization
+        group, as a slave if there is a master already or it is for another object (no machine flag or synchronized
+        driver rule here), as the master otherwise; else the sequenced group (carry machine, 4121)."""
         target = self.node_actor(actor, node)
         if target is None:
             return
+        if node.actor is not None and target is not actor and not (self.machine.flags & MACHINE_SYNC or self.synced):
+            raise NotImplementedError('a stop for another actor in a machine without flag 1')     # FUN_007f3da0
         interrupted, target.interrupt = target.interrupt, False
         priority = node.priority if node.flags & jazz.OWN_PRIORITY else self.machine.priority
         mode = sq.QUEUE if node.flags & jazz.AT_END and not interrupted else sq.NOW
-        self.log.append((self.frame, 'stop', (priority, F(node.blend_in), mode)))
-        reset = sq.Reset()
-        self.sent.append(reset)
-        target.tracks.play(priority, mode, reset, node.blend_in, sq.UNSET)
+        req = SimpleNamespace(priority=priority, blend_in=node.blend_in, blend_out=sq.UNSET, hold=False,
+                              interruptible=False)
+        item = (target, req, mode, sq.Reset())
+        if node.flags & SYNC_BITS == SYNC_BITS:
+            self.sequenced.append(item)
+        elif self.has_master or target.tracks is not actor.tracks:
+            self.slaves.append((target, req, sq.QUEUE, item[3]))
+        else:
+            self.has_master = True
+            if self.master is None:
+                self.master = item
+            else:
+                self.slaves.append(item)
 
 
 def live(tracks: sq.Tracks) -> dict:

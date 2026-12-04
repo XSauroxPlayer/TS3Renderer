@@ -157,10 +157,12 @@ def clip_key(play: SimpleNamespace, strings: dict[int, str]) -> tuple | None:
     return (pkg.CLIP, 0, pkg.clip_instance(name)) if name else None
 
 
-def request(play: SimpleNamespace, mirrored: bool = False, priority: int = 10000, sim: bool = True) -> SimpleNamespace:
+def request(play: SimpleNamespace, mirrored: bool = False, priority: int = 10000, sim: bool = True,
+            holds: bool = False) -> SimpleNamespace:
     """What a Play node asks of its actor's animation tracks (FUN_007f8dc0), as engine/sequence.py takes it.
     `mirrored` is the actor's state (SET_MIRROR), `priority` the machine's, `sim` whether the actor is a Sim: on a
-    Sim's main track every clip holds its last pose. Blend times of 0 count as not given, and the time out is read
+    Sim's main track every clip holds its last pose, and so does every clip of a machine with flag 8 (`holds`, the
+    carry machine). Blend times of 0 count as not given, and the time out is read
     only with BLEND_OUT. Not here: the play mode, which also depends on what the actor is playing."""
     if play.version < FLAGS_IN_NODE:
         raise NotImplementedError('a Play node that takes its loop flag from the clip')
@@ -170,7 +172,7 @@ def request(play: SimpleNamespace, mirrored: bool = False, priority: int = 10000
         priority=track, clip=play.clip, mask=play.mask if play.mask[2] else None, mirrored=mirrored,
         blend_in=play.blend_in or -1.0, blend_out=(play.blend_out or -1.0) if f & BLEND_OUT else -1.0,
         loops=0 if f & LOOPS else 1, interruptible=bool(f & INTERRUPTIBLE),
-        hold=bool(f & HOLD_POSE) or (sim and track == 10000))
+        hold=holds or bool(f & HOLD_POSE) or (sim and track == 10000))
 
 
 # Fields that hold references to other chunks, and how they are nested.

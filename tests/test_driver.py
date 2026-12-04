@@ -76,7 +76,7 @@ def test_a_clip_not_loaded_plays_the_tick_after_the_turn():
     d, a = run(m, 8, script)
     turns = [(f, x[0] and x[0].name) for f, what, x in d.log if what == 'turn']
     assert turns[:2] == [(4, None), (4, 1)]     # into the entry state, then on to 2 in the same tick
-    assert plays(d) == [(5, 0xA, sq.NOW)]       # the empty track counts as one that may be cut
+    assert plays(d) == [(5, 0xA, sq.QUEUE)]     # an empty track may not be cut: queued (it starts at once)
 
 
 def test_a_requested_path_is_loaded_before_the_turn():
@@ -89,10 +89,27 @@ def test_a_requested_path_is_loaded_before_the_turn():
         if frame == 3:
             d.request_state(a, 3, drv.WAITS_FOR_END)
     d, _ = run(m, 120, script, durations={0xA: 1.0, 0xB: 1.0})
-    # Both clips are on the requested path: neither waits for its load. A starts at frame 4 (one update of 0, then
-    # one of 1/30 per tick); 14 float32 steps leave it less than 16 frames, so it is CLOSING then FREE at frame 17
-    # and B leaves with the turn of frame 18, queued behind A.
-    assert plays(d) == [(4, 0xA, sq.NOW), (18, 0xB, sq.QUEUE)]
+    # Both clips are on the requested path: preloaded, neither waits for its load. A starts at frame 4 (queued on
+    # the empty track, one update of 0, then one of 1/30 per tick); 14 float32 steps leave it less than 16 frames,
+    # so it is CLOSING then FREE at frame 17 and B leaves with the turn of frame 18, queued behind A.
+    assert plays(d) == [(4, 0xA, sq.QUEUE), (18, 0xB, sq.QUEUE)]
+
+
+def test_a_turn_does_not_wait_for_a_preload_but_its_play_does():
+    # The carry machine at 4132: the request preloads the clip (two ticks here); the turn of the next tick enters
+    # the state and its Play waits for the preload, not for a load of its own.
+    m = machine([state(1, jazz.ENTRY | jazz.PUBLIC), state(2, jazz.PUBLIC, [play(0xA)])], {1: [2]})
+
+    def script(frame, d, a):
+        if frame == 0:
+            d.load_ticks = lambda key: 1
+            d.enter_state(a, 1)
+        if frame == 3:
+            d.load_ticks = lambda key: 2
+            d.request_state(a, 2, drv.WAITS_FOR_END)
+    d, _ = run(m, 8, script)
+    turns = [(f, x[0] and x[0].name) for f, what, x in d.log if what == 'turn']
+    assert (4, 1) in turns and plays(d) == [(5, 0xA, sq.QUEUE)]
 
 
 def test_the_watcher_waits_for_the_end_of_a_clip_that_moves_its_object():

@@ -436,9 +436,9 @@ class Tracks:
         return self.tracks[priority].play(mode, controller, blend_in, blend_out, **how)
 
     def interruptible(self, priority: int) -> bool:
-        """FUN_0093ca00: a priority without a track counts as one that may be cut."""
+        """FUN_0093ca00 -> 0x584080: the track is made if missing (0x583DF0), and an empty track may not be cut."""
         track = self.tracks.get(priority)
-        return track is None or track.interruptible()
+        return track is not None and track.interruptible()
 
     def left(self, priority: int) -> F:
         """FUN_0093cb30."""

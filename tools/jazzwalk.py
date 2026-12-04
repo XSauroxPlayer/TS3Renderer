@@ -59,6 +59,11 @@ def clip_info(lib):
     return info
 
 
+# How many ticks a clip takes to load: usually one, none if the game holds it already, sometimes two (the carry
+# machine's a_idle_JazzUtility, preloaded at 4132, plays at 4134).
+LOAD_TICKS, LOAD_WEIGHTS = (1, 0, 2), [3.0, 1.0, 0.25]
+
+
 @dataclass
 class _Bridge:
     frame: int
@@ -90,17 +95,29 @@ class Replay:
         # Every object the scripts bind to this driver: its plays go to that object's tracks.
         self.objects = {obj} | {j.args[2] | j.args[3] << 32 for j in calls[start:]
                                 if j.name == 'SetActor' and j.args[0] == self.handle}
+        owner = lambda a: struct.unpack_from('<Q', a.raw, OWNER_ID_AT)[0]
+        # And every object whose requests wait for a master on one of those: a master someone waits for does not
+        # advance in the step it starts (the fridge door for the Sim's openDoor, seen from the carry machine).
+        while True:
+            masters = {a.args[1] for a in rec.anims if a.kind == 'play' and owner(a) in self.objects}
+            more = {owner(a) for a in rec.anims if a.kind == 'play' and a.args[7] == 1 and a.args[6] in masters}
+            if more <= self.objects:
+                break
+            self.objects |= more
         sims = {m.object_id for m in ts3rec.manifest(rec) if m.cls.endswith('.Sim')}
         self.sims = {o: o == obj or o in sims for o in self.objects}
-        owner = lambda a: struct.unpack_from('<Q', a.raw, OWNER_ID_AT)[0]
         mine = [a for a in rec.anims if not a.kind.startswith('seq') and a.frame is not None
                 and owner(a) in self.objects]
         if before:
             self.first = min(a.frame for a in mine if owner(a) == obj)
         self.comps = {a.self: owner(a) for a in mine}
-        # The clips of Play nodes that a pattern names come from the scripts' strings.
-        clips |= {(pkg.CLIP, 0, pkg.clip_instance(j.strings[0])) for j in calls
-                  if j.name == 'SetParamString' and j.args[0] == self.handle and j.strings[0]}
+        # The clips of Play nodes that a pattern names come from the scripts' strings, as they are set over time.
+        strings = {}
+        for j in calls:
+            if j.name == 'SetParamString' and j.args[0] == self.handle:
+                strings[j.args[1]] = j.strings[0]
+                clips |= {k for c in self.machine.chunks if c.kind == 'Play'
+                          if (k := jazz.clip_key(c, strings)) is not None}
         release = next((j.frame for j in calls[start:] if j.name == 'ReleaseDriver' and j.args[0] == self.handle),
                        None)
         self.last = release if release is not None else max(a.frame for a in mine if owner(a) == obj)
@@ -183,8 +200,8 @@ class Replay:
             except StopIteration:
                 raise NeedChoice(weights) from None
 
-        # Whether a clip is already in memory is not recorded: one tick to load it, or none if it is.
-        d = drv.Driver(self.machine, self.clip_info, choose, lambda clip: 1 - choose('load', [3.0, 1.0]))
+        # How long a clip takes to load is not recorded: searched (LOAD_TICKS).
+        d = drv.Driver(self.machine, self.clip_info, choose, lambda clip: LOAD_TICKS[choose('load', LOAD_WEIGHTS)])
         self.end = None
         # One sync registry for every object: a request may wait for a master on another object. The game tells
         # the waiting tracks after the animation step of all components: here after each run of steps.
@@ -204,6 +221,16 @@ class Replay:
                 if isinstance(c, drv.Watched):
                     live.setdefault(ident, c)
 
+        def sweep():
+            """A clip the tracks dropped tells its watcher at once (a play NOW cuts it, 4077 in the fridge)."""
+            gone = alive()
+            for ident, c in list(live.items()):
+                if ident not in gone:
+                    del live[ident]
+                    if not c.over:
+                        c.over = True
+                        c.watcher.ended(c)
+
         if self.initial:
             current, loop, wait = self.initial
             actor = d.bind(self.actor_name, tracks[self.obj])
@@ -221,6 +248,7 @@ class Replay:
                 d.scheduled = True
                 self.forced.append(frame)
             d.tick(frame)
+            sweep()
             watch()
             while at < len(self.events) and self.events[at][2].frame <= frame:
                 _, kind, e = self.events[at]
@@ -232,13 +260,7 @@ class Replay:
                 if kind == 'step':
                     watch()
                     tracks[self.comps[e.comp]].update(e.dt)
-                    gone = alive()
-                    for ident, c in list(live.items()):
-                        if ident not in gone:
-                            del live[ident]
-                            if not c.over:
-                                c.over = True
-                                c.watcher.ended(c)
+                    sweep()
                 elif kind == 'anim':
                     t = tracks[owner(e)]
                     if e.kind == 'play':
@@ -250,6 +272,7 @@ class Replay:
                                hold=bool(e.args[8]))
                     else:
                         t.stop(None if e.kind == 'stop_all' else e.args[0])
+                    sweep()
                 elif kind == 'bridge':
                     if d.actor(e.actor) is not None:
                         d.unbridge(d.actor(e.actor))
