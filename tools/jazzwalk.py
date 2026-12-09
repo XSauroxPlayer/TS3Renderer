@@ -222,8 +222,13 @@ class Replay:
         # is asked for its loop).
         self.last_ask = max(j.frame for j in calls if j.args and j.args[0] == self.handle
                             and j.name in ('EnterState', 'RequestState'))
-        turn = next((i for i in rec.inside if i.kind == 'actor' and i.frame is not None and i.qpc >= ask.qpc
-                     and i.states[3] == ask.args[2] and all(h in names for h in i.states if h)), None)
+        heading = [i for i in rec.inside if i.kind == 'actor' and i.frame is not None and i.qpc >= ask.qpc
+                   and i.states[3] == ask.args[2] and all(h in names for h in i.states if h)]
+        # Several drivers of the same machine may head there (the idles of two Sims): the one whose updates played
+        # on this object first (the child's idle 20E62B62 in `20261209-193924_child`, after Jennifer's).
+        played = {self.updating(a.qpc) for a in mine
+                  if owner(a) == obj and a.clip is not None and (a.clip in clips or adult(a.clip, clips) in clips)}
+        turn = next((i for i in heading if i.self in played), heading[0] if heading else None)
         self.driver = turn.self if turn else None
         # The game's actors that ever have a state, in the order the driver turns them, which is the order of their
         # names; the scripts name those actors in EnterState and RequestState.
@@ -289,6 +294,10 @@ class Replay:
             first = start
             self.initial = first.states[0], first.states[1], first.states[2], first.wait[0]
             self.initial_frame = first.frame
+            # Since 2026-12-09 an actor's turn records its dword at +0x70 (+0x72 heading, +0x73 left its loop);
+            # older files have 0 in every turn.
+            has_bytes = any(i.kind == 'actor' and (i.values[0] or i.values[1]) for i in rec.inside)
+            self.initial_bytes = first.values[0] if has_bytes else None
             if not first.states[0]:     # not in a state yet: the scripts bind it and enter its first state
                 self.initial = None
         # The clips its track played before, from when its watcher first heard of them. Their blends are not
@@ -399,9 +408,13 @@ class Replay:
             # idle in `20261204-102424_hug` cuts it at 46257). 0: none, 1: not to be cut, 2: may be cut.
             held = 1 + choose('held', [1.0, 0.5]) if self.old else choose('held', [1.0, 1.0, 0.5])
             # Whether it came into its loop state from elsewhere and has played nothing since (+0x73) is not recorded
-            # either: searched. A Play node then cuts what plays instead of waiting for it (Samuel's idle in
+            # in older files: searched. A Play node then cuts what plays instead of waiting for it (Samuel's idle in
             # `20261204-102424_hug`: 7C345E4E plays nothing, and e_idle_neutral_loop_2 starts at once at 46257).
-            actor.left_loop = bool(choose('left loop', [3.0, 1.0]))
+            if self.initial_bytes is None:
+                actor.left_loop = bool(choose('left loop', [3.0, 1.0]))
+            else:
+                actor.heading = bool(self.initial_bytes >> 16 & 0xFF)
+                actor.left_loop = bool(self.initial_bytes >> 24 & 0xFF)
         def drain(frame: int, before: int | None = None):
             """Handles the events up to this tick, or only those the game logged before `before` in it."""
             nonlocal at, stepped, actor

@@ -17,9 +17,10 @@ interpolazione fra fotogrammi di simulazione.
      attivo, più `clock simticks=<n>`;
    - `ts3r_mark <testo>` aggiunge una `MARK` (con l'ora di simulazione), ad esempio prima di avviare un'interazione;
    - `ts3r_stop` ferma prima del tempo;
-   - `ts3r_scene sit|computer|carry [secondi]` avvia una scena d'oro sul Sim attivo e la registra con i suoi
-     oggetti tracciati. Per `sit` i secondi sono il limite per arrivare seduto: la scena ferma da sola la
-     registrazione 6 s dopo aver chiesto di alzarsi.
+   - `ts3r_scene sit|computer|carry|fridge|hug|child [secondi]` avvia una scena d'oro sul Sim attivo e la registra
+     con i suoi oggetti tracciati. Per `sit` i secondi sono il limite per arrivare seduto: la scena ferma da sola la
+     registrazione 6 s dopo aver chiesto di alzarsi. `child` crea un bambino nella famiglia del Sim attivo, accanto
+     a lui, e il Sim gli dà un abbraccio amichevole (clip `a2c_`): dopo si esce senza salvare.
    La sonda non scrive file da sé (gli script non possono): usa i file di esportazione del gioco
    (`Simulator.CreateExportFile`), `Documents\Electronic Arts\The Sims 3\TS3RecCmd_*__Export_*.xml`, che il
    registratore legge ogni 100 ms, cancella ed esegue in ordine di nome (`<Cmd>record|mark|stop …</Cmd>`). Le `MARK`

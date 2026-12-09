@@ -418,6 +418,22 @@ Abbraccio rifatto, `20261204-102424_hug.ts3rec` (registratore con il controllore
   (20B5B195) **2/2**, **21/21**, **23/23**;
 - viso F145720134D0738E di D43300F5FB4A6D20: nessun play, **2/2** turni, **19/19** aggiornamenti.
 
+Bambino, `20261209-193924_child.ts3rec` (scena `child`: Pablo D43300F42DCF7BD0 abbraccia un bambino appena creato,
+D43300F627B3A2B0; il registratore salva la dword +0x70 degli attori):
+
+- sociale 559FB38B089A635E (Pablo, e il bambino con l'handle 20EF5BCA): **2/2** (`a2c_soc_Neutral_FriendlyHug_..._x`
+  e `_y`: la prova a due età), **6 + 3 turni**, **13/13**;
+- passaggio 5ED9E290F977D5A1 di Pablo e del bambino: **5/5**, **25/25**, **35/35** ciascuno;
+- 73241138FC4427F1 di Pablo e del bambino: nessun play, **2/2**, **13/13**;
+- E637D3101B3522DE di D43300F627B3A240 e D43300F627B39E90: **1/1**, **2/2**, **3/3**;
+- nati prima della registrazione: viso del bambino (209384BD) **1/1**, **5/5**, **18/18**; viso di Jennifer
+  D43300F42DCF7C00 (20DA08F7) **14/14**, **40/40**, **49/49**; idle del bambino (20E62B62, varianti `c_`) **3/3**,
+  **18/18**, **19/19**. Qui i byte +0x72 e +0x73 del primo turno si leggono, non si cercano.
+
+Il driver del gioco di un handle nato prima della registrazione: due idle chiedono lo stesso stato (quello di
+Jennifer prima di quello del bambino), quindi tra i driver il cui attore ci va si prende quello i cui aggiornamenti
+hanno suonato sull'oggetto un clip della macchina, se c'è.
+
 ## Ancora fuori
 
 - **Aggiornamenti da fuori**: il gioco aggiorna tutti i driver di un Sim insieme, senza motivo nella macchina, ogni

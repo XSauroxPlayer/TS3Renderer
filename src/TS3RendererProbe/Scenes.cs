@@ -4,6 +4,7 @@ using Sims3.Gameplay.Abstracts;
 using Sims3.Gameplay.Actors;
 using Sims3.Gameplay.ActorSystems;
 using Sims3.Gameplay.Autonomy;
+using Sims3.Gameplay.CAS;
 using Sims3.Gameplay.Interactions;
 using Sims3.Gameplay.InteractionsShared;
 using Sims3.Gameplay.Interfaces;
@@ -11,6 +12,7 @@ using Sims3.Gameplay.Objects.Appliances;
 using Sims3.Gameplay.Objects.Electronics;
 using Sims3.Gameplay.Socializing;
 using Sims3.SimIFace;
+using Sims3.SimIFace.CAS;
 
 namespace TS3RendererProbe
 {
@@ -20,6 +22,7 @@ namespace TS3RendererProbe
     //   carry     the active Sim picks a newspaper up from the floor, walks with it and puts it down
     //   fridge    the active Sim takes a random snack out of the nearest fridge (Sim and door in one machine)
     //   hug       the active Sim gives the nearest other Sim a friendly hug (two Sims, a2a)
+    //   child     a new child appears next to the active Sim, who gives it a friendly hug (two ages)
     // Each scene traces the actor and the object and marks its steps ("scene <name> <step>").
     internal static class Scenes
     {
@@ -100,8 +103,11 @@ namespace TS3RendererProbe
                         Simulator.AddObject(new Director(delegate { RunHug(active, other, seconds); }));
                         return "hug: " + active.FullName + " and " + other.FullName;
                     }
+                case "child":
+                    Simulator.AddObject(new Director(delegate { RunChild(active, seconds); }));
+                    return "child: " + active.FullName;
             }
-            return "unknown scene '" + name + "' (sit, computer, carry, fridge, hug)";
+            return "unknown scene '" + name + "' (sit, computer, carry, fridge, hug, child)";
         }
 
         private static void RunSit(Sim sim, GameObject seat, float seconds)
@@ -164,6 +170,33 @@ namespace TS3RendererProbe
             WaitUntil(delegate { return Distance(sim, other) < kNear; }, kRouteTimeout);
             Recorder.Start(seconds, "hug", sim.ObjectId, other.ObjectId);
             Recorder.Mark("scene hug begin " + other.ObjectId.Value.ToString("X16"));
+        }
+
+        private static void RunChild(Sim sim, float seconds)
+        {
+            // A child of the active household, so the game keeps it; the game is quit without saving.
+            SimDescription description = Genetics.MakeSim(CASAgeGenderFlags.Child);
+            Household household = sim.Household;
+            if (household != null && household.CanAddSpeciesToHousehold(CASAgeGenderFlags.Human)) household.Add(description);
+            Sim child = description.Instantiate(sim.Position + sim.ForwardVector * 1.5f);
+            if (child == null)
+            {
+                Recorder.Mark("scene child not instantiated");
+                return;
+            }
+            Wait(3f);
+            SocialInteractionA.Definition definition = new SocialInteractionA.Definition("Friendly Hug", new string[0], null, false);
+            definition.ChecksToSkip = ActionData.ChecksToSkip.SkipAll;
+            InteractionInstance hug = definition.CreateInstance(child, sim,
+                new InteractionPriority(InteractionPriorityLevel.UserDirected), false, true);
+            if (!sim.InteractionQueue.AddNext(hug))
+            {
+                Recorder.Mark("scene child the queue refused Friendly Hug");
+                return;
+            }
+            WaitUntil(delegate { return Distance(sim, child) < kNear; }, kRouteTimeout);
+            Recorder.Start(seconds, "child", sim.ObjectId, child.ObjectId);
+            Recorder.Mark("scene child begin " + child.ObjectId.Value.ToString("X16"));
         }
 
         private static Sim NearestOtherSim(Sim sim)
