@@ -105,7 +105,9 @@ Definito in `native/recorder/Recorder.h`, letto da `tools/ts3rec.py`: intestazio
 - `JINT` (versione 8): le chiamate dentro il driver Jazz, scritte al ritorno. L'attore (la vista che il driver ha di
   un oggetto) aspetta in uno stato a `+0x6C`: 0 libero, 1 clip in coda, 2 iniziato, 3 iniziato e interrompibile,
   7 quasi finito. Tipi: `set_state` (`FUN_008019d0`: stato chiesto, esito), `driver` (`FUN_008040d0`, il suo
-  aggiornamento: voci in attesa, flag a `+0x144`), `actor` (`FUN_00803500`, il turno di un attore), e ciò che un
+  aggiornamento: voci in attesa, flag a `+0x144`), `actor` (`FUN_00803500`, il turno di un attore: la dword a `+0x70`
+  prima e dopo, con `+0x72` «verso un arrivo da un ciclo» e `+0x73` «entrato in un ciclo senza aver suonato»; 0 nei
+  file di prima del 9 dicembre), e ciò che un
   clip dice all'osservatore dell'attore: `started` (`0x805120`, primo aggiornamento), `progress` (`0x805250`, a ogni
   aggiornamento negli ultimi 35 fotogrammi) ed `ended` (`0x805D70`). Ogni voce porta lo stato d'attesa prima e
   dopo, gli hash dei nomi degli stati corrente, di ciclo, prossimo e di arrivo dell'attore e, per l'osservatore,

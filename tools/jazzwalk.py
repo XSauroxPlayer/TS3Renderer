@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import bisect
 import heapq
+import itertools
 from collections import Counter
 import math
 import struct
@@ -70,6 +71,44 @@ LOAD_TICKS, LOAD_WEIGHTS = (1, 0, 2), [3.0, 1.0, 0.25]
 class _Bridge:
     frame: int
     actor: int
+
+
+@dataclass
+class _Wait:
+    frame: int
+    wait: int
+
+
+WATCHER_KINDS = ('started', 'progress', 'ended')
+
+
+def old_clips(rec: ts3rec.Recording, actor: int, frame: int) -> list[tuple[int, F, F]]:
+    """(tick, duration, time) of the clips a game actor's watcher heard of before this tick and that had not ended
+    by then, from the first notification of each: a clip is heard of when it starts, and in its last 35 ticks. Empty
+    if one of them is not a ClipController (no duration)."""
+    as_float = lambda bits: F(struct.unpack('<f', struct.pack('<I', bits))[0])
+    heard = {}
+    for i in rec.inside:
+        if i.kind in WATCHER_KINDS and i.actor == actor and i.frame is not None and i.frame < frame:
+            heard.setdefault(i.values[0], [i.frame, as_float(i.values[5]), as_float(i.values[4]), False])
+            heard[i.values[0]][3] |= i.kind == 'ended'
+    clips = sorted((f, d, t) for f, d, t, ended in heard.values() if not ended)
+    return [] if any(d <= 0 for _, d, _ in clips) else clips
+
+
+def watcher_waits(rec: ts3rec.Recording, actor: int) -> list[tuple[int, _Wait]]:
+    """(time, wait) of every wait state a clip's notification gave this game actor. A call is written when it returns,
+    so the record that encloses a SetState is the first one written after it that started before it."""
+    found = []
+    inside = rec.inside
+    for k, i in enumerate(inside):
+        if i.kind != 'set_state' or i.self != actor or i.frame is None:
+            continue
+        parent = next((j for j in itertools.islice(inside, k + 1, None) if j.thread == i.thread and j.qpc < i.qpc),
+                      None)
+        if parent is not None and parent.kind in WATCHER_KINDS:
+            found.append((i.qpc, _Wait(i.frame, i.wait[1])))
+    return found
 
 
 def game_drivers(rec: ts3rec.Recording, calls: list) -> dict[int, int]:
@@ -226,6 +265,11 @@ class Replay:
         events += [(s.qpc, 'step', s) for s in rec.steps if s.comp in self.comps and s.frame is not None]
         events += [(j.qpc, 'call', j) for j in calls if j.args and j.args[0] == self.handle]
         events += [(qpc, 'bridge', j) for qpc, j in self.bridges(calls)]
+        # A driver from before the recording may wait for a clip it played before: what that clip's notifications
+        # did to its actor's wait is taken from the game (the face of D43300F42DCF7C00 in `20261204-102424_hug`,
+        # freed at 46291 by a clip queued before the recording).
+        if before and turn is not None and start is not None:
+            events += [(qpc, 'wait', w) for qpc, w in watcher_waits(rec, start.actor) if qpc > start.qpc]
         self.events = sorted((e for e in events if e[2].frame <= self.last), key=lambda e: e[0])
         # Events of a tick that the game logged before the driver's first update there come before that update: a
         # bridge that frees its actor (the first of the two bridges of the social driver at 46720 in
@@ -247,6 +291,11 @@ class Replay:
             self.initial_frame = first.frame
             if not first.states[0]:     # not in a state yet: the scripts bind it and enter its first state
                 self.initial = None
+        # The clips its track played before, from when its watcher first heard of them. Their blends are not
+        # recorded: taken as the machine's commonest blend out.
+        self.old = old_clips(rec, start.actor, self.initial_frame) if self.initial else []
+        outs = Counter(c.blend_out for c in self.machine.chunks if c.kind == 'Play' and c.flags & jazz.BLEND_OUT)
+        self.old_blend = outs.most_common(1)[0][0] if outs else 0.0
         self.ages = sim_ages(calls, obj, self.actor_name)
 
     def updating(self, qpc: int) -> int | None:
@@ -344,10 +393,15 @@ class Replay:
             for name, value in self.ages.items():
                 if name in d.params:
                     d.set_param(name, value)
-            # Its track may still play the clip it played before, not to be cut: searched. A loop state plays again
-            # once its track has LONG frames left (FUN_00800150), so at its first turn that clip has that much left
-            # (the face of the third Sim of the hug: queued at 3732, still waiting when cut at 3747).
-            held = self.initial_frame if choose('held', [1.0, 1.0]) else None
+            # Its track may still play the clip it played before: searched, with whether it may be cut. A loop state
+            # plays again once its track has LONG frames left (FUN_00800150), so at its first turn that clip has that
+            # much left (the face of the third Sim of the hug: queued at 3732, still waiting when cut at 3747; Samuel's
+            # idle in `20261204-102424_hug` cuts it at 46257). 0: none, 1: not to be cut, 2: may be cut.
+            held = 1 + choose('held', [1.0, 0.5]) if self.old else choose('held', [1.0, 1.0, 0.5])
+            # Whether it came into its loop state from elsewhere and has played nothing since (+0x73) is not recorded
+            # either: searched. A Play node then cuts what plays instead of waiting for it (Samuel's idle in
+            # `20261204-102424_hug`: 7C345E4E plays nothing, and e_idle_neutral_loop_2 starts at once at 46257).
+            actor.left_loop = bool(choose('left loop', [3.0, 1.0]))
         def drain(frame: int, before: int | None = None):
             """Handles the events up to this tick, or only those the game logged before `before` in it."""
             nonlocal at, stepped, actor
@@ -375,6 +429,12 @@ class Replay:
                     else:
                         t.stop(None if e.kind == 'stop_all' else e.args[0])
                     sweep()
+                elif kind == 'wait':
+                    if actor is not None and not d.sent:     # only the clips from before: none of ours yet
+                        if e.wait == drv.FREE:
+                            d.set_wait(actor, drv.FREE)
+                        else:
+                            actor.wait = e.wait
                 elif kind == 'bridge':
                     if d.actor(e.actor) is not None:
                         d.unbridge(d.actor(e.actor))
@@ -399,11 +459,18 @@ class Replay:
                 watch()
 
         at, frame = 0, self.events[0][2].frame
+        first_frame = frame
         self.forced = []
         while frame <= self.last:
-            if self.initial and frame == held:
+            if self.initial and held and frame == self.initial_frame and not self.old:
                 tracks[self.obj].play(self.machine.priority, sq.NOW, sq.Clip(None, F(drv.LONG) * drv.TICK), 0.0,
-                                      sq.UNSET)
+                                      sq.UNSET, interruptible=held == 2)
+            for at_frame, duration, time in self.old if self.initial and held else ():
+                if frame == max(at_frame, first_frame):
+                    c = sq.Clip(None, duration)
+                    c.local = c.elapsed = time
+                    tracks[self.obj].play(self.machine.priority, sq.NOW, c, self.old_blend, self.old_blend,
+                                          interruptible=held == 2)
             if frame in self.first_update:
                 drain(frame, self.first_update[frame])
             pushed = []
@@ -531,7 +598,7 @@ def other_turns(replay: Replay, choices: list[int], limit: int = 200) -> list[in
     return best or choices
 
 
-def search(replay: Replay, limit: int = 20000) -> list[int] | None:
+def search(replay: Replay, limit: int = 100000) -> list[int] | None:
     """The likeliest sequences first (cost: minus the log of their chance), so that an outcome that leads back to
     its own Random node is not followed for ever."""
     replay.best = (-1, [])

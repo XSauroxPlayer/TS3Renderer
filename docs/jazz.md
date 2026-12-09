@@ -51,7 +51,11 @@ della richiesta) e la lista dei clip; il ClipController (`FUN_00569250`) lo avvi
   scattano in `FUN_00568de0` quando il tempo del clip li passa, e tutti quando il clip finisce): un clip con un
   evento sull'ultimo fotogramma tiene l'attore fino in fondo (`a_idleBlend_16frames_x`, evento
   «adding_so_animaiton_can_play_till_the_end_frame»);
-- `ended` (0x805A10): toglie il clip dalla lista; se era l'atteso, l'attore è libero.
+- `ended` (0x805A10): toglie il clip dalla lista; se era l'atteso, l'attore è libero. L'osservatore smette di
+  ascoltare (`0x565DF0` avvisa una volta sola, e `progress`, 0x568AB0, avvisa solo chi ascolta ancora): un clip
+  finito che resta in traccia non dice più niente. Un clip di 0 fotogrammi messo «subito» e subito sostituito da
+  uno Stop resta la sorgente della dissolvenza per 0,1 s (`a_expressions_smile4_x`, istanza 2F9BFB3865EDC7D8, a
+  46692 in `20261204-102424_hug`).
 
 **Eventi del clip** (`engine/clip.py`, `last_needed_event`): il blocco `=CE=` della risorsa (u32 versione, numero,
 dimensione, 4) ha gli eventi uno dopo l'altro, allineati a 4: u16 tipo, u16 0xC1E4, u32 id, f32 tempo, f32 −1, f32
@@ -280,10 +284,20 @@ casi del nodo e un valore che nessun caso nomina. Fanno eccezione età e specie 
 script danno a un altro driver dello stesso oggetto (`sim_ages`). Cercata, l'età dell'idle di Samuel in
 `20261204-102424_hug` usciva bambino, e il modello suonava la variante da bambino di `a_idleBlend_16frames_x`.
 Finché non ha un clip nostro, l'attore gira quando il gioco l'ha
-fatto girare (lo muovono gli eventi del clip di prima, che non conosciamo). La sua traccia può ancora suonare quel
-clip, da non tagliare: si cerca, e se c'è ha 60 fotogrammi da finire al primo turno (uno stato loop rigioca quando
-la traccia ne ha al più 60, `FUN_00800150`; il viso del terzo Sim dell'abbraccio mette in coda a 3732 e aspetta
-ancora quando a 3747 un play «subito» taglia). In ogni tick il driver si aggiorna quante volte l'ha fatto il
+fatto girare, e la sua attesa cambia come l'hanno cambiata gli avvisi dei clip di prima: i `set_state` dentro un
+`started`, `progress` o `ended` registrato (una chiamata si scrive al ritorno, quindi la voce che contiene un
+`set_state` è la prima scritta dopo di lui e cominciata prima di lui). Il viso del terzo Sim in
+`20261204-102424_hug` è liberato così a 46291 da un clip messo in coda prima della registrazione. I clip di prima
+che l'osservatore ha sentito (al loro inizio, o negli ultimi 35 fotogrammi) e che non sono finiti vanno sulla
+traccia dal tick del primo avviso, con durata e tempo registrati e il blend d'uscita più comune della macchina. Se
+non ce n'è, la traccia può ancora suonare un clip ignoto con 60 fotogrammi da finire al primo turno (uno stato loop
+rigioca quando la traccia ne ha al più 60, `FUN_00800150`; il viso del terzo Sim dell'abbraccio mette in coda a 3732
+e aspetta ancora quando a 3747 un play «subito» taglia). Si cerca se quel clip c'è e se si può tagliare: l'idle di
+Samuel in `20261204-102424_hug` lo taglia a 46257 con `e_idle_neutral_loop_2`. Si cerca anche il byte +0x73
+dell'attore, «entrato in uno stato loop da fuori e senza aver suonato da allora», che le registrazioni fino all'8
+dicembre non hanno: con lui un Play con AT_END taglia invece di aspettare (lo stesso idle: 7C345E4E non suona
+niente, e il play a 46257 è «subito»). Pesa 3 a 1 per il no, e la ricerca arriva a 100000 corse: il viso 20A308D6
+dell'abbraccio vecchio ne vuole 19348. In ogni tick il driver si aggiorna quante volte l'ha fatto il
 gioco: gli aggiornamenti in più girano gli attori che il modello ha in agenda, non quelli che gira solo perché li
 ha girati il gioco (due a 3684 per gli idle di Samuel nell'abbraccio, un turno; due a 46295 per un idle di
 `20261204-102424_hug`, due turni: lì il cancello del loop alza il byte +0x146 del driver, `FUN_00800150`, e il

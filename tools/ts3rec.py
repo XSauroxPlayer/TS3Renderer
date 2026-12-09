@@ -267,9 +267,10 @@ class Inside:
     actor: int              # 0 for driver
     wait: tuple[int, int]
     states: tuple[int, ...]  # name hashes of the actor's current, loop, next and target states at entry, 0 = none
-    values: tuple[int, ...]  # set_state: state asked, result. driver: pending bytes, flags. Watcher: controller id,
-                            # notification bytes (the last needed event has fired, ?, ?), the watcher's clip id, its
-                            # target byte, the clip's time and duration as float bits
+    values: tuple[int, ...]  # set_state: state asked, result. driver: pending bytes, flags. actor: its dword at +0x70
+                            # before and after (+0x72 heading, +0x73 left its loop; 0 before 2026-12-09). Watcher:
+                            # controller id, notification bytes (the last needed event has fired, ?, ?), the watcher's
+                            # clip id, its target byte, the clip's time and duration as float bits
 
 
 @dataclass

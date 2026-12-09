@@ -123,6 +123,12 @@ class Watched(sq.Clip):
         return self.need is None or self.remaining() < sq.ZERO or self.local >= self.need
 
     def update(self, dt) -> None:
+        if self.over:
+            # The watcher stops listening when told the clip ended (0x805A10); a clip of no length still on its
+            # track, the source of a Stop's fade, tells nothing more (a_expressions_smile4_x at 46692 in
+            # `20261204-102424_hug`).
+            super().update(dt)
+            return
         if not self.started:
             self.started = True
             self.watcher.started(self)

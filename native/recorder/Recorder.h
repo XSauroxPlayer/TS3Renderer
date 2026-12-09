@@ -126,7 +126,7 @@ enum AnimKind : uint32_t { kAnimPlay, kAnimStopTrack, kAnimStopAll, kAnimSeqQueu
 constexpr uint32_t kRvaActorSetState = 0x4019D0, kRvaDriverUpdate = 0x4040D0, kRvaActorUpdate = 0x403500;
 constexpr uint32_t kRvaWatchStarted = 0x405120, kRvaWatchProgress = 0x405250, kRvaWatchEnded = 0x405D70;
 constexpr uint32_t kActorDriver = 4, kActorState = 0x10, kActorLoop = 0x18, kActorNext = 0x1C, kActorTarget = 0x24,
-                   kActorWait = 0x6C, kStateName = 0x28;
+                   kActorWait = 0x6C, kActorBytes = 0x70, kStateName = 0x28;
 constexpr uint32_t kDriverPending = 0x11C, kDriverFlags = 0x144;
 constexpr uint32_t kWatcherClip = 0x14, kWatcherActor = 0x18, kWatcherTarget = 0x1C;
 constexpr uint32_t kControllerId = 0x20, kClipLocal = 0x5DC, kClipDuration = 0x5E8, kNotifyFlags = 0x14;
@@ -277,6 +277,8 @@ struct InsideHeader {
     int32_t waitBefore, waitAfter;   // the actor's wait state
     uint32_t state[4];     // name hashes of the actor's current, loop, next and target states at entry, 0 = none
     uint32_t value[6];     // SetState: state asked, result. Driver: pending bytes, flags dword at +0x144.
+                           // Actor: the actor's dword at +0x70 before and after (+0x72 heads for a target from a
+                           // loop, +0x73 came into a loop state and has played nothing since); 0 in older files.
                            // Watcher: controller id, notification bytes, the watcher's clip id, its target byte,
                            // the clip's time and duration (float bits; a ClipController's)
 };

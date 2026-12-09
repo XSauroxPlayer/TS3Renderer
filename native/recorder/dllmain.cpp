@@ -835,7 +835,9 @@ void __fastcall HookDriver(void* driver, void* edx) {
 void __fastcall HookActor(void* driver, void* edx, void* actor) {
     if (!gRecording) { gOrigActor(driver, edx, actor); return; }
     InsideHeader h = InsideEnter(kInActor, driver, actor);
+    h.value[0] = Dword(actor, kActorBytes);
     gOrigActor(driver, edx, actor);
+    h.value[1] = Dword(actor, kActorBytes);
     InsideLeave(h);
 }
 
