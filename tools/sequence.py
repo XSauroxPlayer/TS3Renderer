@@ -97,9 +97,10 @@ def play(tracks: sq.Tracks, a: ts3rec.Anim) -> None:
         tracks.stop(None if a.kind == 'stop_all' else a.args[0])
 
 
-def check(rec: ts3rec.Recording, obj: int, first: int = 0, last: int = 1 << 31, prints: int = 0,
-          tree_owner: int | None = None) -> tuple[int, int]:
-    """(frames equal, frames different) between `first` and `last`."""
+def replay(rec: ts3rec.Recording, obj: int, tree_owner: int | None = None):
+    """Replays every object's recorded requests and steps; yields, for each frame the object's tree was recorded,
+    (frame, the model's track nodes {priority: Out}, the recorded tree). The nodes are taken once per frame: writing a
+    clip's node takes the seconds it played since (its step)."""
     owner = lambda a: struct.unpack_from('<Q', a.raw, OWNER_ID_AT)[0]
     anims = [a for a in rec.anims if not a.kind.startswith('seq')]
     comps = {a.self: owner(a) for a in anims}
@@ -118,7 +119,7 @@ def check(rec: ts3rec.Recording, obj: int, first: int = 0, last: int = 1 << 31, 
     sims = {m.object_id for m in ts3rec.manifest(rec) if m.cls.endswith('.Sim')}
     sync = sq.SyncRegistry()
     objects: dict[int, sq.Tracks] = {}
-    name, at, equal, different = timeline.Namer(), 0, 0, 0
+    at = 0
     for frame in sorted(by_frame):
         stepped = False
         while at < len(events) and (-1 if events[at][2].frame is None else events[at][2].frame) < frame:
@@ -136,11 +137,17 @@ def check(rec: ts3rec.Recording, obj: int, first: int = 0, last: int = 1 << 31, 
                 play(t, e)
         if stepped:
             sync.flush()
-        tracks = objects.get(obj, sq.Tracks())
         root = by_frame[frame]
-        if not root:
-            continue
-        got = tracks.nodes()        # written in every frame the game writes, so that each clip's step is right
+        if root:
+            # written in every frame the game writes, so that each clip's step is right
+            yield frame, objects.get(obj, sq.Tracks()).nodes(), root
+
+
+def check(rec: ts3rec.Recording, obj: int, first: int = 0, last: int = 1 << 31, prints: int = 0,
+          tree_owner: int | None = None) -> tuple[int, int]:
+    """(frames equal, frames different) between `first` and `last`."""
+    name, equal, different = timeline.Namer(), 0, 0
+    for frame, got, root in replay(rec, obj, tree_owner):
         if not first <= frame <= last:
             continue
         mixer = next((n for n in root.walk() if n.type == tree.MIXER), None)

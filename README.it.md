@@ -17,8 +17,13 @@ corpo additiva, IK verso gli slot degli oggetti, sguardo, direzione, pose in cac
 calcoli: il percorso, le scelte degli script (cosa guarda un Sim) e i tempi del disegno.
 `docs/albero-pose.md` elenca ogni nodo e regola, con la funzione del gioco da cui viene.
 
-Manca ancora lo strumento per i modder: un comando che riproduce una scena di una mod (chiamate degli script →
-driver Jazz → tracce → albero di pose → ossa) e un visualizzatore. È il prossimo passo.
+La catena dalle chiamate degli script di una scena alle ossa c'è, pezzo per pezzo, ciascuno verificato contro il
+gioco: driver Jazz → tracce (`engine/driver.py`, `engine/sequence.py`), tracce → albero di pose della simulazione
+(`engine/simtree.py`, `tools/simtree.py`), albero di pose → posa disegnata (`engine/poser.py`,
+`tools/posercheck.py`, che esegue ogni aggiornamento registrato partendo dai soli alberi della simulazione).
+
+Manca ancora lo strumento per i modder: un comando che riproduce una scena di una mod lungo quella catena, e un
+visualizzatore. È il prossimo passo.
 
 ## Requisiti
 
@@ -35,7 +40,8 @@ driver Jazz → tracce → albero di pose → ossa) e un visualizzatore. È il p
 ```
 pip install -r requirements.txt
 python -m pytest -q tests                      # senza gioco
-python tools/compare.py <registrazione.ts3rec> # motore contro gioco su una registrazione
+python tools/compare.py <registrazione.ts3rec> # motore contro gioco su una registrazione, nodo per nodo
+python tools/posercheck.py <registrazione.ts3rec>   # le pose disegnate dai soli alberi della simulazione
 python tools/bodyshape.py <registrazione.ts3rec>
 ```
 

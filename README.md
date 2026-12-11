@@ -17,8 +17,13 @@ still comes from the game is input, not computation: routing, the script's choic
 timing. `docs/albero-pose.md` lists every node and rule, with the game function it comes
 from.
 
-Not there yet: the tool modders will want, a command that plays a scene of a mod (script calls → Jazz driver →
-tracks → pose tree → bones) and a viewer. That is the next step.
+The chain from a scene's script calls to the bones is in place, piece by piece, each checked against the game:
+Jazz driver → tracks (`engine/driver.py`, `engine/sequence.py`), tracks → the simulation's pose tree
+(`engine/simtree.py`, `tools/simtree.py`), pose tree → drawn pose (`engine/poser.py`, `tools/posercheck.py`, which
+runs every recorded update from the simulation's trees alone).
+
+Not there yet: the tool modders will want, a command that plays a scene of a mod through that chain, and a viewer.
+That is the next step.
 
 ## Requirements
 
@@ -35,7 +40,8 @@ tracks → pose tree → bones) and a viewer. That is the next step.
 ```
 pip install -r requirements.txt
 python -m pytest -q tests                      # no game needed
-python tools/compare.py <recording.ts3rec>     # engine against game on a recording
+python tools/compare.py <recording.ts3rec>     # engine against game on a recording, node by node
+python tools/posercheck.py <recording.ts3rec>  # the drawn poses from the simulation's trees alone
 python tools/bodyshape.py <recording.ts3rec>   # a Sim's body shape from its outfit
 ```
 

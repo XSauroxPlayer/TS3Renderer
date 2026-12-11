@@ -447,6 +447,29 @@ confronta con l'albero del gioco nodi, chiave, tempo, `step`, specchio, maschera
 464 fotogrammi su 464 uguali dal primo clip della sedia in poi. Prima il Sim cammina: quei controller (percorso,
 Reset) non sono clip e non si replicano, si registrano.
 
+## Dalle tracce all'albero intero (`engine/simtree.py`)
+
+L'albero di un fotogramma è il mixer delle tracce (strati dalla priorità più alta) dentro una catena fissa per tipo
+di oggetto (Sim, animale, oggetto: vedi sopra). Ogni nodo della catena pesa 1. I campi:
+- nodi IK: +0x24 peso desiderato (1 tranne nelle clip di camminata e svolta, dal routing), +0x28 (0 o 1), +0x29 0;
+- sguardo: +0x30 sempre zero, +0x40 l'oggetto guardato, +0x48 uno slot del suo rig o −1;
+- animali: FC2848 e FC29A8 con +0x30 = 32, +0x34 la specie (0x300 gatto, 0x400 cane), +0x28 l'id dell'oggetto
+  stesso, +0x38 = 0, e FC2848 +0x40 quattro byte 0; respiro +0x30 = 1, +0x34 la specie | 0x20 (gatto) o 0x40 (cane);
+- nodo `Leaving`: +0x40 rotazione identità, +0x30 zero;
+- clip: flag (chiave, maschera, specchio), chiave tipo-gruppo-istanza, maschera, tempo, `step`, e i record IK:
+  per catena della tabella IK della clip (oggetto legato all'attore, osso dello slot nel suo rig, N); una clip senza
+  tabella scrive `[[(0, −1, −1)]]`.
+- Gli attori sono quelli del driver che ha suonato la clip: fra i driver che legano uno degli attori della tabella
+  all'oggetto stesso, quello che lega più attori della tabella, a parità l'ultimo legato. Nell'abbraccio due
+  driver sociali legano x e y in modo opposto. Senza un driver del genere (clip fuori da Jazz, o driver acquisito
+  prima della registrazione) ogni attore è l'oggetto stesso.
+
+Verifica: `python tools/simtree.py <file.ts3rec> <id oggetto>`. Nei fotogrammi in cui `tools/sequence.py` dà gli
+strati, l'albero costruito è il record TREE campo per campo. Su sit, frigo, i due abbracci, i due bambini, gatto e
+cane (17 oggetti in tutto, da 400 a 580 fotogrammi ciascuno) non c'è nessuna differenza. I soli ingressi che
+mancano sono un attore legato prima della registrazione (`chairLiving`) e il rig di un oggetto mai disegnato in
+posa (il divano, un oggetto del bambino).
+
 ## Dal nodo Play di Jazz alla richiesta (FUN_007f8dc0)
 
 `engine.jazz.request` dà, per un nodo `Play`, la richiesta che il gioco fa alle tracce dell'attore:
