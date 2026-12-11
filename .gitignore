@@ -3,3 +3,8 @@ __pycache__/
 *.pyc
 CLAUDE.local.md
 *.ts3rec
+
+# scene output (game data)
+examples/*.npz
+examples/*.png
+examples/*.mp4

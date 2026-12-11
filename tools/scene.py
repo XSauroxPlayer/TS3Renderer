@@ -26,7 +26,12 @@ The scene file:
 
 Names and hashes: a rig, a machine are a 64-bit instance or a name (FNV64); an actor, a state, a parameter and a
 value are a 32-bit hash or a name (FNV32). "kind" is sim, pet (then "species": 0x300 cat, 0x400 dog) or object;
-"facing" is the object's forward direction on the ground. A call at tick t runs after tick t (tick 0: before the
+"facing" is the object's forward direction on the ground. A Sim's "outfit" gives its body shape (the bone deltas
+the game adds to every pose) and its meshes (tools/meshview.py):
+
+    "outfit": {"age_gender": "0x1120", "shape": [0, 0.527, 0.336, 0],
+               "parts": ["0xFB7DEC181FA624CE", ...], "blends": [["0xDEEC5C9A8C462F05", 0.406], ...]}
+ A call at tick t runs after tick t (tick 0: before the
 first).
 """
 from __future__ import annotations
@@ -38,7 +43,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from engine import pkg, simtree  # noqa: E402
+from engine import bodyshape, pkg, simtree  # noqa: E402
 from engine import scene as sc  # noqa: E402
 
 KINDS = {'sim': simtree.SIM, 'pet': simtree.PET, 'object': simtree.OBJECT}
@@ -66,14 +71,27 @@ def world(position, facing) -> np.ndarray:
     return m
 
 
+def outfit(o: dict) -> bodyshape.Outfit:
+    """A Sim's outfit from the scene: CASAgeGenderFlags, the four body shape weights, the parts' CASP instances
+    and the face modifiers (FACE instance, amount)."""
+    return bodyshape.Outfit(0, hash32(o.get('age_gender', 0)), tuple(o.get('shape', (0.0, 0.0, 0.0, 0.0))),
+                            [hash64(p) for p in o.get('parts', [])],
+                            [(hash64(face), float(amount)) for face, amount in o.get('blends', [])])
+
+
 def run(spec: dict) -> tuple[sc.Scene, dict, dict]:
     s = sc.Scene(seed=spec.get('seed', 0))
     ids = {}
+    bonds = None
     for i, o in enumerate(spec['objects']):
         object_id = hash64(o['id']) if 'id' in o else i + 1
         ids[o['name']] = object_id
+        shape = None
+        if 'outfit' in o:                       # the body shape the game adds to every pose of the Sim
+            bonds = bonds or bodyshape.Library()
+            shape = bodyshape.build(bonds, s.assets.rig(hash64(o['rig'])), outfit(o['outfit']))
         s.add(object_id, hash64(o['rig']), KINDS[o.get('kind', 'sim')], world(o.get('position'), o.get('facing')),
-              species=hash32(o.get('species', 0)))
+              body_shape=shape, species=hash32(o.get('species', 0)))
     drivers = {d['name']: s.acquire(hash64(d['machine'])) for d in spec.get('drivers', [])}
     script = sorted(spec.get('script', []), key=lambda c: c['tick'])
     frames = {object_id: [] for object_id in ids.values()}
@@ -129,6 +147,9 @@ def main(argv: list[str]) -> int:
         arrays[f'{o["name"]}.matrices'] = np.stack(frames[thing.object_id])
         arrays[f'{o["name"]}.bones'] = np.array(thing.rig.names)
         arrays[f'{o["name"]}.parents'] = np.array(thing.rig.parents)
+        arrays[f'{o["name"]}.rig'] = np.uint64(hash64(o['rig']))
+        if 'outfit' in o:
+            arrays[f'{o["name"]}.parts'] = np.array([hash64(p) for p in o['outfit'].get('parts', [])], np.uint64)
         arrays[f'{o["name"]}.world'] = thing.world
     np.savez_compressed(out, **arrays)
     print(f'{spec.get("ticks", 60)} ticks; bone matrices in {out}')

@@ -25,8 +25,9 @@ gioco: driver Jazz → tracce (`engine/driver.py`, `engine/sequence.py`), tracce
 `tools/scene.py` riproduce una scena lungo quella catena senza il gioco: gli oggetti, le macchine a stati Jazz
 che gli script guiderebbero e le chiamate degli script tick per tick (`examples/hug.json`, due Sim che si
 abbracciano). Scrive le matrici delle ossa di ogni oggetto per tick. Quello che il gioco deciderebbe altrove ha un
-valore predefinito: il caso da un seme, niente percorso, nessuno sguardo se non richiesto. Mancano ancora un
-visualizzatore con le mesh vere e un caso reale di mod.
+valore predefinito: il caso da un seme, niente percorso, nessuno sguardo se non richiesto. L'outfit di un Sim
+nella scena dà la sua forma del corpo e le sue mesh: `tools/meshview.py` le disegna deformate dalle matrici della
+scena (ombreggiatura piatta, senza texture né morph di grasso e muscoli). Manca ancora un caso reale di mod.
 
 ## Requisiti
 
@@ -46,6 +47,7 @@ python -m pytest -q tests                      # senza gioco
 python tools/compare.py <registrazione.ts3rec> # motore contro gioco su una registrazione, nodo per nodo
 python tools/posercheck.py <registrazione.ts3rec>   # le pose disegnate dai soli alberi della simulazione
 python tools/scene.py examples/hug.json             # una scena giocata dal solo motore: matrici delle ossa per tick
+python tools/meshview.py examples/hug.npz           # i suoi Sim disegnati con le mesh dei loro outfit
 python tools/bodyshape.py <registrazione.ts3rec>
 ```
 

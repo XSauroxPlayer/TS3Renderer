@@ -25,7 +25,9 @@ runs every recorded update from the simulation's trees alone).
 `tools/scene.py` plays a scene through that chain with no game running: objects, the Jazz state machines the
 scripts would drive, and the scripts' calls tick by tick (`examples/hug.json`, two Sims hugging). It writes every
 object's bone matrices per tick. What the game would decide elsewhere has a default: chance from a seed, no routing,
-no look-at unless asked. Not there yet: a viewer with the real meshes, and a real mod case.
+no look-at unless asked. A Sim's outfit in the scene gives its body shape and its meshes:
+`tools/meshview.py` draws them skinned by the scene's matrices (flat shading, no textures or fat/fit morphs).
+Not there yet: a real mod case.
 
 ## Requirements
 
@@ -45,6 +47,7 @@ python -m pytest -q tests                      # no game needed
 python tools/compare.py <recording.ts3rec>     # engine against game on a recording, node by node
 python tools/posercheck.py <recording.ts3rec>  # the drawn poses from the simulation's trees alone
 python tools/scene.py examples/hug.json         # a scene played by the engine alone: bone matrices per tick
+python tools/meshview.py examples/hug.npz       # its Sims drawn with their outfits' meshes
 python tools/bodyshape.py <recording.ts3rec>   # a Sim's body shape from its outfit
 ```
 
