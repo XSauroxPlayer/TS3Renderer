@@ -38,3 +38,12 @@ def test_a_record_without_a_tree_and_bad_records():
         tree.read(record(node(0x12345678, 1.0)))
     with pytest.raises(ValueError):
         tree.read(record(node(tree.RESET, 1.0) + bytes(1)))
+
+
+def test_reads_the_pets_nodes():
+    breathing = node(tree.BREATHING, 1.0, struct.pack('<fI', 1.25, 0x300), [node(tree.RESET, 1.0)])
+    bind = node(tree.ROOT_BIND, 1.0, struct.pack('<IIQQ', 1, 2, 3, 4), [breathing])
+    root = tree.read(record(node(tree.PET_PASS, 1.0, struct.pack('<IIQQ4B', 5, 6, 7, 8, 1, 0, 1, 0), [bind])))
+    assert root.body == {0x30: 5, 0x34: 6, 0x28: 7, 0x38: 8, 0x40: (1, 0, 1, 0)}
+    assert root.children[0].body == {0x30: 1, 0x34: 2, 0x28: 3, 0x38: 4}
+    assert root.children[0].children[0].body == {0x30: 1.25, 0x34: 0x300}

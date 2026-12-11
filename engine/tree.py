@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 IK, IK_ROOT, IK_INNER = 0xF3F23A79, 0x7419E37C, 0x5419E34E
 LOOK_AT, ADDITIVE, MIXER, HEADING = 0x87EB0331, 0xF40282A6, 0x93DFFDC3, 0x073BB514
 BLEND, CLIP, LEAVING, RESET = 0xD3DFC020, 0x53DEEC77, 0x06B264EA, 0x33E02B1D
+PET_PASS, ROOT_BIND, BREATHING = 0x0B1DC7DC, 0x0BFF764E, 0x0BB6D0A5     # pets only
 HAS_TREE = 1
 KEY, MASK_KEY, MIRRORED = 1, 2, 4               # bits of a clip node's first byte
 
@@ -61,6 +62,11 @@ BODIES = {
     LEAVING: lambda s: {0x40: s.take('4f'), 0x30: s.take('3f')},
     CLIP: _clip,
     ADDITIVE: lambda s: {}, BLEND: lambda s: {}, RESET: lambda s: {},
+    # FUN_005620d0, FUN_005658b0, FUN_00565560 (vtable slot 8 of FC2848, FC29A8, FC2950)
+    PET_PASS: lambda s: {0x30: s.take('I'), 0x34: s.take('I'), 0x28: s.take('Q'), 0x38: s.take('Q'),
+                         0x40: s.take('4B')},
+    ROOT_BIND: lambda s: {0x30: s.take('I'), 0x34: s.take('I'), 0x28: s.take('Q'), 0x38: s.take('Q')},
+    BREATHING: lambda s: {0x30: s.take('f'), 0x34: s.take('I')},
 }
 BODIES[IK_ROOT] = BODIES[IK_INNER] = BODIES[IK]
 
