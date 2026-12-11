@@ -34,15 +34,15 @@ TWO_ACTORS, OBJECT_CLIP = 0x800, 0x2000
 # sources/simswiki/0x6b20c4f3.md).
 X_AGE, X_SPECIES, Y_AGE, Y_SPECIES = 0x1DC85DFC, 0xC141335B, 0x7C3E1811, 0x22E379C2
 ACTOR_X, ACTOR_Y, ACTOR_Z, ACTOR_W = 0x050C5D67, 0x050C5D66, 0x050C5D65, 0x050C5D68   # FNV32 of x, y, z, w
-ADULT, CHILD = 0xA4135FF7, 0xFFF75A95
-DOG, CAT, HORSE = 0x06F93328, 0x3A97A3BB, 0xE5C44E60
+ADULT, CHILD, PUPPY, KITTEN = 0xA4135FF7, 0xFFF75A95, 0x435695E1, 0x76ECBD50
+# FNV32 of the species names; a raccoon has no clips of its own and borrows the cat's.
+DOG, LITTLE_DOG, CAT, HORSE, DEER, RACCOON = 0x20953C2D, 0x94BF68A1, 0x3A97A3BB, 0xE5C44E60, 0x75D5B2B9, 0x06F93328
 AGE_MASKS = {ADULT: 0, 0x5BF9CDE9: 1, 0x9F4202B7: 2, CHILD: 3, 0xC62C1B35: 4, 0x9994B2AE: 5, 0x3A256B2B: 6,
              0x260A22B4: 8, 0x435695E1: 9, 0x126D9995: 0xA, 0x2410DB06: 0xD, 0x76ECBD50: 0xE, 0x17E230A1: 0x10,
              0x85B7E893: 0x11, 0x940E366E: 0x12, 0xCBAFD7FD: 0x13}
 # FUN_007f5a90: a pet's age is its species' (young one, grown one); others are as they are.
-_SPECIES_AGES = {0x20953C2D: (0x435695E1, 0x260A22B4), 0x94BF68A1: (0x435695E1, 0x126D9995),
-                 0x3A97A3BB: (0x76ECBD50, 0x2410DB06), 0xE5C44E60: (0x85B7E893, 0x17E230A1),
-                 0x75D5B2B9: (0x940E366E, 0x940E366E), 0x06F93328: (0xCBAFD7FD, 0xCBAFD7FD)}
+_SPECIES_AGES = {DOG: (PUPPY, 0x260A22B4), LITTLE_DOG: (PUPPY, 0x126D9995), CAT: (KITTEN, 0x2410DB06),
+                 HORSE: (0x85B7E893, 0x17E230A1), DEER: (0x940E366E, 0x940E366E), RACCOON: (0xCBAFD7FD, 0xCBAFD7FD)}
 
 
 class _Stream:
@@ -214,7 +214,7 @@ def age_variants(play: SimpleNamespace, key: tuple, params: dict[int, int], name
     """The clips FUN_007f83c0 tries in turn until the game has one, without repeats (FUN_007f5b30, up to five tries).
     `name` is the clip name a pattern made (clip_name).
     - One actor: the variant for the age of the node's actor (y for actor y, x for x and for any other actor or an
-      object's clip), then the adult clip, then for a small dog the adult cat's.
+      object's clip), then the adult clip, then for a raccoon the adult cat's.
     - Two actors (TWO_ACTORS, or actor z or w): x's age in the top byte and y's in the second, trying both ages, the
       node actor's partner as adult, the partner at the node actor's age, the node actor as adult, both adult. The
       node actor is x only for actor x; for z and w the last try is both as horses.
@@ -242,22 +242,22 @@ def age_variants(play: SimpleNamespace, key: tuple, params: dict[int, int], name
             if n == 1:
                 b, a = (ADULT, a) if is_x else (b, ADULT)
             elif n == 2 and is_x:
-                b, t = (ADULT, CAT) if t == DOG else (a, t)
+                b, t = (ADULT, CAT) if t == RACCOON else (a, t)
             elif n == 2:
-                a, s = (ADULT, CAT) if s == DOG else (b, s)
+                a, s = (ADULT, CAT) if s == RACCOON else (b, s)
             elif n == 3 and is_x:
                 a = ADULT
             elif n == 3:
-                b, t = ADULT, CAT if t == DOG else t
+                b, t = ADULT, CAT if t == RACCOON else t
             elif n == 4:
                 a = b = ADULT
-                s, t = (CAT if s == DOG else s), (CAT if t == DOG else t)
+                s, t = (CAT if s == RACCOON else s), (CAT if t == RACCOON else t)
                 if both:
                     s = t = HORSE
         else:
-            if n == 1 or (n == 2 and s == DOG):
+            if n == 1 or (n == 2 and s == RACCOON):
                 a, s = ADULT, CAT if n == 2 else s
-            following = 1 if n == 0 else 2 if n == 1 and s == DOG else 5
+            following = 1 if n == 0 else 2 if n == 1 and s == RACCOON else 5
         k = age_variant(key, age_mask(a, s) << 8 | age_mask(b, t))
         if k not in tries:
             tries.append(k)

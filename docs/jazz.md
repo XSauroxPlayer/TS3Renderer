@@ -133,8 +133,8 @@ nei due byte alti dell'istanza (x, o l'attore del nodo, in alto; y nel secondo) 
 alto (`FUN_00579b90`, `FUN_00579bd0`). Gli attori x, y, z, w sono 050C5D67, 66, 65, 68 (FNV32 della lettera).
 
 - **Clip di un attore:** contano i parametri di y per l'attore y, quelli di x per x, per ogni altro attore e per il
-  clip di un oggetto (flag 0x2000). Si prova la variante dell'età, poi il clip adulto, e per un cagnolino (06F93328)
-  il gatto adulto.
+  clip di un oggetto (flag 0x2000). Si prova la variante dell'età, poi il clip adulto, e per un procione (06F93328,
+  FNV32 di `Raccoon`) il gatto adulto.
 - **Clip di due attori** (flag 0x800, o attore z o w): x in alto e y nel secondo byte. I tentativi: le due età, il
   compagno dell'attore del nodo adulto, il compagno all'età dell'attore del nodo, l'attore del nodo adulto, entrambi
   adulti. L'attore del nodo è x solo per l'attore x. Per z e w l'ultimo tentativo è con entrambi cavalli.

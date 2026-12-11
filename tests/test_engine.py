@@ -237,3 +237,16 @@ def test_a_clip_is_tried_first_in_the_age_variant_of_the_node_actor():
     assert jazz.age_variants(play, hug, params, 'a2a_hug_x')[0] == at(6, 3)
     assert jazz.age_variants(play, hug, params, 'o_door_open') == [at(6, 0), hug]
     assert jazz.age_variants(play, hug, params, 'a_door_open') == [at(3, 0), hug]
+
+
+def test_a_pet_takes_the_age_of_its_species_and_a_raccoon_the_adult_cats():
+    from types import SimpleNamespace
+    from engine import jazz
+    key = (pkg.CLIP, 0, pkg.clip_instance('d_idle_sit_loop'))
+    x = SimpleNamespace(flags=1, actor=SimpleNamespace(name=jazz.ACTOR_X))
+    at = lambda mask: jazz.age_variant(key, mask << 8)
+    # The script's age is the Sim's (Child, Adult); the species picks the pet's mask: puppy 9, adult dog 8.
+    assert jazz.age_variants(x, key, {jazz.X_AGE: jazz.CHILD, jazz.X_SPECIES: jazz.DOG}) == [at(9), at(8)]
+    assert jazz.age_variants(x, key, {jazz.X_AGE: jazz.ADULT, jazz.X_SPECIES: jazz.LITTLE_DOG}) == [at(0xA)]
+    # A raccoon has one age, so its adult try is its own again; then the adult cat's.
+    assert jazz.age_variants(x, key, {jazz.X_AGE: jazz.ADULT, jazz.X_SPECIES: jazz.RACCOON}) == [at(0x13), at(0xD)]

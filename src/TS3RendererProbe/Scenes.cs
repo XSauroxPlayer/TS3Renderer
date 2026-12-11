@@ -23,11 +23,14 @@ namespace TS3RendererProbe
     //   fridge    the active Sim takes a random snack out of the nearest fridge (Sim and door in one machine)
     //   hug       the active Sim gives the nearest other Sim a friendly hug (two Sims, a2a)
     //   child     a new child appears next to the active Sim, who gives it a friendly hug (two ages)
+    //   dog, puppy, cat  a new pet of that species and age appears next to the active Sim, who pets it on the floor
+    //             (a Sim and a pet in one clip: the pets' age variants)
     // Each scene traces the actor and the object and marks its steps ("scene <name> <step>").
     internal static class Scenes
     {
         // Seconds the Sim stays in the loop (seated, typing) before the scene asks for the exit.
         private const float kHold = 7f;
+        internal const string kNames = "sit, computer, carry, fridge, hug, child, dog, puppy, cat";
         // The recording starts when the actor is this close to the object, so the walk there is not recorded.
         private const float kNear = 2.5f;
         private const float kRouteTimeout = 40f;
@@ -106,8 +109,14 @@ namespace TS3RendererProbe
                 case "child":
                     Simulator.AddObject(new Director(delegate { RunChild(active, seconds); }));
                     return "child: " + active.FullName;
+                case "dog":
+                    return StartPet(active, name, CASAgeGenderFlags.Adult, CASAgeGenderFlags.Dog, seconds);
+                case "puppy":
+                    return StartPet(active, name, CASAgeGenderFlags.Child, CASAgeGenderFlags.Dog, seconds);
+                case "cat":
+                    return StartPet(active, name, CASAgeGenderFlags.Adult, CASAgeGenderFlags.Cat, seconds);
             }
-            return "unknown scene '" + name + "' (sit, computer, carry, fridge, hug, child)";
+            return "unknown scene '" + name + "' (" + kNames + ")";
         }
 
         private static void RunSit(Sim sim, GameObject seat, float seconds)
@@ -197,6 +206,38 @@ namespace TS3RendererProbe
             WaitUntil(delegate { return Distance(sim, child) < kNear; }, kRouteTimeout);
             Recorder.Start(seconds, "child", sim.ObjectId, child.ObjectId);
             Recorder.Mark("scene child begin " + child.ObjectId.Value.ToString("X16"));
+        }
+
+        private static string StartPet(Sim sim, string name, CASAgeGenderFlags age, CASAgeGenderFlags species, float seconds)
+        {
+            if (!sim.SimDescription.TeenOrAbove) return "the active Sim is too young to pet";
+            Simulator.AddObject(new Director(delegate { RunPet(sim, name, age, species, seconds); }));
+            return name + ": " + sim.FullName;
+        }
+
+        private static void RunPet(Sim sim, string name, CASAgeGenderFlags age, CASAgeGenderFlags species, float seconds)
+        {
+            // The game's own pet maker: a random pet of the lot's household; the game is quit without saving.
+            Sim pet = Sim.MakePet(sim.Position + sim.ForwardVector * 1.5f, age, CASAgeGenderFlags.Male, species);
+            if (pet == null)
+            {
+                Recorder.Mark("scene " + name + " not instantiated");
+                return;
+            }
+            Wait(3f);
+            // The social a Sim gets when a cat presents its prey (CatHuntingComponent): target the pet, actor the Sim.
+            SocialInteractionA.Definition definition = new SocialInteractionA.Definition("Pet On Floor Auto Accept", new string[0], null, false);
+            definition.ChecksToSkip = ActionData.ChecksToSkip.SkipAll;
+            InteractionInstance stroke = definition.CreateInstance(pet, sim,
+                new InteractionPriority(InteractionPriorityLevel.UserDirected), false, true);
+            if (!sim.InteractionQueue.AddNext(stroke))
+            {
+                Recorder.Mark("scene " + name + " the queue refused Pet On Floor");
+                return;
+            }
+            WaitUntil(delegate { return Distance(sim, pet) < kNear; }, kRouteTimeout);
+            Recorder.Start(seconds, name, sim.ObjectId, pet.ObjectId);
+            Recorder.Mark("scene " + name + " begin " + pet.ObjectId.Value.ToString("X16"));
         }
 
         private static Sim NearestOtherSim(Sim sim)
