@@ -313,3 +313,39 @@ def test_a_clips_ik_table_names_actors_and_bones_the_simulation_turns_into_recor
     table = [[(0, 'x', 'missing'), (1, 'chair', '_IKtarget_sitTemplate_butt')], [(0, 'nobody', 'root')]]
     actors = {pkgmod.fnv32('x'): 5, pkgmod.fnv32('chair'): 9}
     assert iktargets.clip_records(table, actors, {9: chair}, 3) == [[(5, -1, 0), (9, 1, 1)], [(0, -1, 0)], []]
+
+
+def test_body_shape_keeps_each_bones_longest_part_delta_and_adds_face_modifiers():
+    from engine import bodyshape
+    from engine import rig as rigmod
+    rig = rigmod.Rig(['a', 'b'], [-1, 0], [11, 22], np.array([[0, 0, 0], [0, 1, 0]], np.float32),
+                     np.tile([0, 0, 0, 1], (2, 1)), np.ones((2, 3)))
+
+    def bond(**bones):
+        return {h: bodyshape.Delta(np.float32(p), np.zeros(3, np.float32), np.float32(q)) for h, (p, q) in bones.items()}
+
+    zero_q = [0, 0, 0, 0]
+    # Part 1: normal and the second shape; shape weights (0, 0.5, 0, 0) give half of each.
+    shirt = [bond(**{'11': ([0.2, 0, 0], zero_q)}), None, bond(**{'11': ([0.4, 0, 0], zero_q)}), None, None]
+    shirt = [{int(k): v for k, v in b.items()} if b else None for b in shirt]
+    # Part 2: a shorter delta on bone a (loses) and one on bone b, relative to its rest position, at the normal
+    # weight only (the part has no shape BONDs: they add nothing).
+    shoes = [{11: bodyshape.Delta(np.float32([0.1, 0, 0]), np.zeros(3, np.float32), np.zeros(4, np.float32)),
+              22: bodyshape.Delta(np.float32([0, 1.5, 0]), np.zeros(3, np.float32), np.zeros(4, np.float32))}] + [None] * 4
+    slots = bodyshape.slot_deltas(rig, [shirt, shoes], (0, 0.5, 0, 0))
+    assert slots.tolist() == [[np.float32(0.2) * np.float32(0.5) + np.float32(0.4) * np.float32(0.5), 0, 0],
+                              [0, 0.25, 0]]
+    face = [{22: bodyshape.Delta(np.float32([0, 0, 0.1]), np.float32([0, 0, 0.5]), np.float32([0.1, 0, 0, 0.2]))}]
+    out = bodyshape.buffer(rig, slots, [(face, -0.5)])
+    assert out[1, 0:3].tolist() == [0, 0.25, np.float32(0.1) * np.float32(-0.5)]
+    assert out[1, 4:8].tolist() == [np.float32(0.1) * np.float32(-0.5), 0, 0, np.float32(0.2) * np.float32(-0.5)]
+    assert out[1, 8:11].tolist() == [0, 0, -0.25]
+
+
+def test_an_outfit_mark_gives_floats_bit_for_bit():
+    from engine import bodyshape
+    o = bodyshape.parse_outfit('outfit 00000000000000AB 1120 00000000 3F070000 3EAC0000 00000000 parts 1,2 '
+                               'blends 94B75DE52A66F9BE=BF3A0000')
+    assert (o.object_id, o.age_gender, o.parts) == (0xAB, 0x1120, [1, 2])
+    assert o.shape == (0.0, 0.52734375, 0.3359375, 0.0)
+    assert o.blends == [(0x94B75DE52A66F9BE, -0.7265625)]

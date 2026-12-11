@@ -138,6 +138,31 @@ tempo per un Sim (un solo buffer in 25 s di registrazione, 125 ossa con un delta
 con l'uscita del nodo: 2092 valutazioni, posizione e scala identiche al bit, quaternione entro 1,8e-7 (il gioco
 usa `rsqrtps` con un passo di Newton, il motore la radice esatta).
 
+**Da dove viene il buffer** (`FUN_005d7c10`, `engine/bodyshape.py`, `python tools/bodyshape.py <rec>`). Tutto in
+SSE, float32 operazione per operazione:
+
+1. *Delta degli slot dei capi* (`FUN_005d45f0`). Ogni capo (CASP) nomina cinque BOND nella sua lista dei delta
+   d'osso: normale, poi le quattro forme del corpo (`MorphWeightA..D` della SimOutfit, +0x2D8..+0x2E4 del
+   costruttore). Per osso, in ordine di rig: `acc = (bond.pos − riposo.pos) · peso + acc`. Il peso normale è
+   `1 − (((a + b) + d') + c)` con `d' = min(1 − a, d)`; le forme entrano solo con peso > 0. Il delta del capo
+   sostituisce quello tenuto finora solo se più lungo (`(z² + y²) + x²`, strettamente): per ogni osso vince il
+   capo che lo sposta di più (le scarpe il dito del piede, i pantaloni il ginocchio).
+2. *Modificatori del viso* (i `Blends` della SimOutfit: risorse FACE). Ognuno dà, per età e sesso del Sim, una
+   VPXY e da lì le BOND. Per osso, nell'ordine della lista: `pos += b.pos · q`, `quat += b.quat · q`,
+   `scala += b.scala · q`, con q la quantità del cursore (anche negativa) e quaternione e scala che partono da 0.
+
+Verifica senza conoscere il vestito: lo strumento cerca capi e pesi. Le risorse vanno lette anche dalle mod,
+perché i Sim indossano capi personalizzati. Risultati, tutto il resto è viso:
+
+- Pablo (adulto maschio): quattro capi con forma (0, 135, 86, 0)/256 danno **217 ossa su 257 identiche al bit**;
+  le altre 40, del viso, tornano entro 5e-9 con quantità per lo più n/256.
+- Samuel Oak (anziano maschio): 225 ossa al bit, viso entro 5e-8.
+- La bambina della scena `child`: 224 ossa al bit, con un capo di una mod; viso entro 3e-8. Per ricostruire il viso al
+bit servono i valori veri: la sonda ora scrive alla partenza, per ogni Sim, un marcatore
+`outfit <id> <età|sesso|specie> <A> <B> <C> <D> parts … blends …` (float come bit esadecimali). Con quello
+`tools/bodyshape.py` ricostruisce il buffer e lo confronta osso per osso. Da confermare alla prossima
+registrazione: l'ordine A..D rispetto alle quattro BOND di forma, e che l'ordine dei `Blends` sia quello della somma.
+
 **Nodo IK** (`FUN_00550920`, risolutore `FUN_0057d990`; `engine/ik.py`, `python tools/ik.py <rec>`): 2092
 valutazioni per ciascuno dei due nodi, uscita identica al bit su tutte le ossa. Per arrivarci il motore lavora in
 float32 nell'ordine di operazioni del gioco e usa le istruzioni `rsqrtss`/`rcpss` del processore

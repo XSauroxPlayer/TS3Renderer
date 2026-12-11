@@ -1,10 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text;
 using Sims3.Gameplay.Abstracts;
 using Sims3.Gameplay.Actors;
+using Sims3.Gameplay.CAS;
 using Sims3.Gameplay.Utilities;
 using Sims3.SimIFace;
+using Sims3.SimIFace.CAS;
 
 namespace TS3RendererProbe
 {
@@ -43,6 +46,8 @@ namespace TS3RendererProbe
                 try
                 {
                     cmds.Add("mark " + Describe(obj));
+                    Sim sim = obj as Sim;
+                    if (sim != null) cmds.Add("mark " + DescribeOutfit(sim));
                 }
                 catch (Exception ex)
                 {
@@ -134,6 +139,35 @@ namespace TS3RendererProbe
             }
             return "obj " + obj.ObjectId.Value.ToString("X16") + " " + F(p.x) + " " + F(p.y) + " " + F(p.z) + " " + F(f.x) + " "
                 + F(f.y) + " " + F(f.z) + " " + obj.GetType().FullName + " " + name;
+        }
+
+        // "outfit <id> <age|gender|species flags> <MorphWeightA..D> parts <CASP>,... blends <FACE>=<amount>,...":
+        // what the game builds the Sim's body shape from (engine/bodyshape.py). Floats as their bits in hex.
+        private static string DescribeOutfit(Sim sim)
+        {
+            SimOutfit outfit = sim.CurrentOutfit;
+            SimDescription d = sim.SimDescription;
+            StringBuilder text = new StringBuilder("outfit " + sim.ObjectId.Value.ToString("X16") + " "
+                + ((uint)d.Age | (uint)d.Gender | (uint)d.Species).ToString("X") + " " + Bits(outfit.MorphWeightA) + " "
+                + Bits(outfit.MorphWeightB) + " " + Bits(outfit.MorphWeightC) + " " + Bits(outfit.MorphWeightD) + " parts ");
+            CASPart[] parts = outfit.Parts;
+            for (int i = 0; i < parts.Length; i++)
+            {
+                text.Append(i > 0 ? "," : "").Append(parts[i].Key.InstanceId.ToString("X16"));
+            }
+            text.Append(" blends ");
+            SimOutfit.BlendInfo[] blends = outfit.Blends;
+            for (int i = 0; i < blends.Length; i++)
+            {
+                text.Append(i > 0 ? "," : "").Append(blends[i].key.InstanceId.ToString("X16")).Append("=")
+                    .Append(Bits(blends[i].amount));
+            }
+            return text.ToString();
+        }
+
+        private static string Bits(float v)
+        {
+            return BitConverter.ToUInt32(BitConverter.GetBytes(v), 0).ToString("X8");
         }
 
         private static string F(float v)

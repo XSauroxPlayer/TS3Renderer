@@ -14,7 +14,9 @@ interpolazione fra fotogrammi di simulazione.
 4. A gioco aperto, dalla console (Ctrl+Maiusc+C, non serve `testingcheatsenabled`):
    - `ts3r_rec [secondi] [etichetta]` (predefinito 10 s): avvia la registrazione e vi scrive il **manifesto**, cioè una
      `MARK` `obj <ObjectId> <x y z> <avanti x y z> <classe> <nome>` per ogni Sim e per ogni oggetto entro 20 m dal Sim
-     attivo, più `clock simticks=<n>`;
+     attivo, più `clock simticks=<n>`. Ogni Sim ha anche una `MARK` `outfit <ObjectId> <età|sesso|specie>
+     <MorphWeightA..D> parts <CASP>,… blends <FACE>=<quantità>,…` (float come bit esadecimali): la forma del corpo,
+     che `engine/bodyshape.py` ricostruisce (non ancora provata in gioco);
    - `ts3r_mark <testo>` aggiunge una `MARK` (con l'ora di simulazione), ad esempio prima di avviare un'interazione;
    - `ts3r_stop` ferma prima del tempo;
    - `ts3r_scene sit|computer|carry|fridge|hug|child|dog|puppy|cat [secondi]` avvia una scena d'oro sul Sim attivo e la registra
