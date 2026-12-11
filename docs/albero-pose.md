@@ -179,6 +179,18 @@ float32 nell'ordine di operazioni del gioco e usa le istruzioni `rsqrtss`/`rcpss
   quaternione sommato e normalizzato con `rsqrtss` e un passo di Newton, norma `((w² + y²) + z²) + x²` sopra
   1e-12), composto con `world_offset` (`FUN_0054cbf0`), su oggetto 0 e slot -1: dove il clip mette radice e piedi.
   Non visto: il bersaglio scartato perché il gioco non trova l'oggetto.
+- **Dai clip al nodo IK** (`engine/iktargets.py`: `mix_in`, `blend_in`; `python tools/iktargets.py <rec>`
+  costruisce la tabella dal basso col solo motore e la confronta a ogni nodo). Il miscelatore copia la tabella di
+  ogni strato (`FUN_0057e880`) **prima** che lo strato consumi il peso rimanente: il gruppo senza osso `slotInfo`
+  è scartato; peso del gruppo = peso dello strato (+0x1C) per il rimanente e per la maschera dello strato
+  all'osso `slotInfo`; peso di ogni bersaglio = rimanente e maschera all'osso Info, poi il peso dello strato; la
+  somma dei bersagli è rifatta in ordine (`FUN_00574960`), e il gruppo entra solo con peso e somma positivi
+  (`FUN_005754c0`, che somma il suo peso al totale della catena). La miscela di due clip (`FUN_0057ea50`)
+  moltiplica solo il peso dei gruppi per quello del figlio (+0x20). Additivo, sguardo, i due IK, FC2678 e FC2604
+  passano la tabella del figlio. Su tutte le registrazioni identiche al bit: 51.200 nodi clip, 38.734
+  miscelatori, 10.001 miscele di due clip, 35.451 nodi IK. Con questa tabella e gli slot di `engine/slots.py`,
+  `tools/compare.py` dà ancora 0 su ogni albero di tutte le registrazioni (anche sugli abbracci, dove prima si
+  fermava per un bersaglio non registrato).
 - **Che cos'è lo slot** (`engine/slots.py`, `python tools/slots.py <rec>`): l'indice di un osso del rig
   dell'oggetto, non uno slot della RSLT. La matrice dello slot (`comp->vt[0x2C]`) è quella dell'osso, nello spazio
   del modello, nell'ultima posa con cui l'oggetto è stato disegnato prima dell'aggiornamento. Per un oggetto che si

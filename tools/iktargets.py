@@ -1,6 +1,8 @@
-"""Checks engine/iktargets.py against a .ts3rec file (version 4 or later): for every clip node evaluation, the groups
-the engine makes from the node's records and its recorded local pose against the pose's IK target table after the
-node (weights, mask, offset, and each target's rotation, position, object, slot, Info bone and weight), bit for bit.
+"""Checks engine/iktargets.py against a .ts3rec file (version 4 or later): every pose tree's IK target table built by
+the engine from the leaves up, against the table the game left after each node, bit for bit: the groups of a clip
+node (from its records and its recorded local pose), the copies of the mixer and of the two-clip blend, and the
+nodes that hand their child's table on. Compared: each chain's total, each group's weights, mask and offset, and each
+target's rotation, position, object, slot, Info bone and weight.
 
     python tools/iktargets.py <file.ts3rec> [differences to print]
 """
@@ -9,20 +11,23 @@ from __future__ import annotations
 import os
 import struct
 import sys
+from collections import Counter
 
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from engine import iktargets, pkg  # noqa: E402
+from engine import ik, iktargets, mixer, pkg  # noqa: E402
 from engine import rig as rigmod  # noqa: E402
 
 import blend as blendtool  # noqa: E402
+import mixer as mixertool  # noqa: E402
 import trees  # noqa: E402
 import ts3rec  # noqa: E402
 
 RECORDS_AT, CHAIN_BYTES, RECORD_BYTES = 0x28, 0xB0, 0x10
 GROUP_OFFSET_QUAT, GROUP_OFFSET_POS = 0x2D0, 0x2E0
 TARGET_INFO = 11        # in a recorded target (16 floats): the Info bone, as an int
+VT_MIXER, VT_BLEND = mixertool.VT_MIXER, blendtool.VT_BLEND
 
 
 def records(node: ts3rec.Node, chains: int) -> list[list[tuple[int, int, int]]]:
@@ -40,13 +45,12 @@ def bits(*values) -> bytes:
     return np.asarray(values, np.float32).tobytes()
 
 
-def differences(made, table: list[ts3rec.IkChain]) -> list[str]:
+def differences(made: list[ik.Request], recorded: list[ts3rec.IkChain]) -> list[str]:
     out = []
-    for c, chain in enumerate(table):
-        want = chain.groups
-        got = [made[c]] if c in made else []
-        if len(got) != len(want):
-            out.append(f'chain {c}: {len(got)} groups, game {len(want)}')
+    for c, chain in enumerate(recorded):
+        got, want = made[c].groups, chain.groups
+        if len(got) != len(want) or bits(made[c].total) != bits(chain.total):
+            out.append(f'chain {c}: {len(got)} groups, total {made[c].total}; game {len(want)}, {chain.total}')
             continue
         for g, w in zip(got, want):
             raw = np.frombuffer(w.raw, '<f4')
@@ -69,40 +73,84 @@ def differences(made, table: list[ts3rec.IkChain]) -> list[str]:
     return out
 
 
+class Check:
+    def __init__(self, rec: ts3rec.Recording) -> None:
+        self.rec = rec
+        self.lib = pkg.game()
+        self.masks = blendtool.Masks()
+        self.rig_of = {p.obj: rec.rigs[p.rig].key[1] for p in rec.poses if p.rig in rec.rigs}
+        self.rigs: dict[int, rigmod.Rig] = {}
+        self.additives = {a.index: a for a in rec.additives}
+        self.counts: Counter = Counter()
+        self.shown: list[str] = []
+
+    def rig(self, obj: int) -> rigmod.Rig:
+        key = self.rig_of[obj]
+        if key not in self.rigs:
+            self.rigs[key] = rigmod.read(self.lib.get(pkg.RIG, key))
+        return self.rigs[key]
+
+    def table(self, nodes: list[ts3rec.Node], i: int) -> list[ik.Request]:
+        """The engine's table after node i, from its children's engine tables; compared with the game's."""
+        node, below = nodes[i], blendtool.children(nodes, i)
+        kids = [self.table(nodes, k) for k in below]
+        rig = self.rig(node.obj)
+        bones = len(node.local)
+        if node.vtable == trees.VT_CLIP:
+            raw = self.rec.objs.get(node.obj)
+            own = ts3rec.object_id(raw) if raw else 0
+            additive = self.additives[node.additive].local if node.additive is not None else None
+            made = iktargets.clip_table(iktargets.clip_groups(rig, node.local, records(node, len(rig.chains)), own,
+                                                              additive, mask=self.masks.of(nodes, i, bones)))
+        elif node.vtable == VT_MIXER:
+            made = iktargets.table()
+            remaining = np.ones(bones, np.float32)
+            blended = (np.array(rig.flags, np.uint32) & mixer.BLENDED) != 0
+            for k, kid in zip(below, kids):
+                mask, weight = self.masks.of(nodes, k, bones), mixertool.layer_weight(nodes[k])
+                iktargets.mix_in(made, kid, weight, remaining, mask)
+                for b in np.nonzero(blended)[0]:     # what this layer takes (engine/mixer.py)
+                    w = weight * remaining[b]
+                    if mask is not None:
+                        w = mask[b] * w
+                    if w > mixer.ZERO:
+                        remaining[b] = remaining[b] - w
+                if mask is None:
+                    break
+        elif node.vtable == VT_BLEND and len(kids) == 2:
+            made = iktargets.table()
+            for k, kid in zip(below, kids):
+                iktargets.blend_in(made, kid, blendtool.child_weight(nodes[k]))
+        elif len(kids) == 1:
+            made = kids[0]
+        else:
+            made = iktargets.table()
+        if node.ik:
+            kind = trees.NODE_NAMES.get(trees.NODE_TYPES.get(node.vtable), '') or f'{node.vtable:X}'
+            found = differences(made, node.ik)
+            self.counts[(kind, not found)] += 1
+            if found and len(self.shown) < self.prints:
+                self.shown.append(f'update {node.update} {kind} node {node.node:X}: ' + '; '.join(found[:3]))
+        return made
+
+
 def main(argv: list[str]) -> int:
     if len(argv) < 2:
         print(__doc__)
         return 2
-    prints = int(argv[2]) if len(argv) > 2 else 5
-    rec = ts3rec.read(argv[1])
-    lib = pkg.game()
-    masks = blendtool.Masks()
-    rig_of = {p.obj: rec.rigs[p.rig].key[1] for p in rec.poses if p.rig in rec.rigs}
-    rigs: dict[int, rigmod.Rig] = {}
-    additives = {a.index: a for a in rec.additives}
-    equal = different = 0
-    for records_of_update in trees.by_update(rec).values():
-        for i, node in enumerate(records_of_update):
-            if node.vtable != trees.VT_CLIP or not node.ik or node.obj not in rig_of:
-                continue
-            key = rig_of[node.obj]
-            rig = rigs.setdefault(key, rigmod.read(lib.get(pkg.RIG, key))) if key not in rigs else rigs[key]
-            mask = masks.of(records_of_update, i, len(node.local))
-            raw = rec.objs.get(node.obj)
-            own = ts3rec.object_id(raw) if raw else 0
-            additive = additives[node.additive].local if node.additive is not None else None
-            made = iktargets.clip_groups(rig, node.local, records(node, len(rig.chains)), own, additive, mask=mask)
-            found = differences(made, node.ik)
-            if not found:
-                equal += 1
-                continue
-            different += 1
-            if different <= prints:
-                print(f'update {node.update} node {node.node:X} {trees.clip_name(node) if hasattr(trees, "clip_name") else ""}')
-                for line in found[:6]:
-                    print('  ', line)
-    print('equal', equal, 'different', different)
-    return 1 if different else 0
+    check = Check(ts3rec.read(argv[1]))
+    check.prints = int(argv[2]) if len(argv) > 2 else 5
+    for nodes in trees.by_update(check.rec).values():
+        roots = [i for i, n in enumerate(nodes) if n.depth == min(m.depth for m in nodes)]
+        for i in roots:
+            if nodes[i].obj in check.rig_of:
+                check.table(nodes, i)
+    for line in check.shown:
+        print(line)
+    kinds = sorted({k for k, _ in check.counts})
+    for kind in kinds:
+        print(f'{kind}: equal {check.counts[(kind, True)]}, different {check.counts[(kind, False)]}')
+    return 1 if any(not ok and n for (_, ok), n in check.counts.items()) else 0
 
 
 if __name__ == '__main__':

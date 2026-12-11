@@ -76,8 +76,7 @@ def clip_groups(rig: rigmod.Rig, local: np.ndarray, records: list[list[tuple[int
         offset = chain.slot_offset
         group = ik.Group([], local[offset, 0:3].copy() if offset != -1 else np.zeros(3, np.float32),
                          local[offset, 4:8].copy() if offset != -1 else np.array(ik.IDENTITY, np.float32),
-                         ik.ONE if offset != -1 else ik.ZERO, ik.ZERO)
-        group.mask = chain.slot_info
+                         ik.ONE if offset != -1 else ik.ZERO, ik.ZERO, chain.slot_info)
         for object_id, slot, n in records[c] if c < len(records) else ():
             if object_id == 0 or slot == NO_SLOT:
                 continue
@@ -91,12 +90,77 @@ def clip_groups(rig: rigmod.Rig, local: np.ndarray, records: list[list[tuple[int
                 continue
             if slot in worlds and object_id == own:
                 frame = worlds[slot]
-                target = ik.Target(np.array(frame[4:8], np.float32), np.array(frame[0:3], np.float32), 0, NO_SLOT, w)
+                target = ik.Target(np.array(frame[4:8], np.float32), np.array(frame[0:3], np.float32), 0, NO_SLOT, w,
+                                   info)
             else:
-                target = ik.Target(local[info, 4:8].copy(), np.zeros(3, np.float32), object_id, slot, w)
-            target.info = info
+                target = ik.Target(local[info, 4:8].copy(), np.zeros(3, np.float32), object_id, slot, w, info)
             group.targets.append(target)
             group.weight_sum = F(group.weight_sum + w)
         if group.weight_sum > ik.ZERO and group.weight > ik.ZERO:
             out[c] = group
     return out
+
+
+CHAINS = 6              # request records in a pose's table (+0x44, 0x3020 bytes each)
+
+
+def table() -> list[ik.Request]:
+    return [ik.Request(ik.ZERO) for _ in range(CHAINS)]
+
+
+def append(requests: list[ik.Request], chain: int, group: ik.Group) -> None:
+    """FUN_005754c0: a group with a weight and targets joins its chain's request."""
+    if group.weight > ik.ZERO and group.weight_sum > ik.ZERO:
+        r = requests[chain]
+        r.groups.append(group)
+        r.total = F(r.total + group.weight)
+
+
+def clip_table(groups: dict[int, ik.Group]) -> list[ik.Request]:
+    """The table a clip node leaves: its groups (clip_groups), in chain order."""
+    out = table()
+    for c, g in sorted(groups.items()):
+        append(out, c, g)
+    return out
+
+
+def _copy(g: ik.Group, weight, targets: list[ik.Target]) -> ik.Group:
+    total = ik.ZERO
+    for t in targets:                       # FUN_00574960: the sum again, in order
+        total = F(t.weight + total)
+    return ik.Group(targets, g.offset_pos, g.offset_quat, F(weight), total, g.mask)
+
+
+def mix_in(dst: list[ik.Request], src: list[ik.Request], weight, remaining: np.ndarray | None = None,
+           mask: np.ndarray | None = None) -> None:
+    """FUN_0057e880, the mixer's copy of one layer's table: a group without a slotInfo bone is dropped; the group's
+    weight is multiplied by the layer weight, then by what the layers before left at its slotInfo bone and by the
+    layer's mask there; each target's weight by the remaining weight and the mask at its Info bone, then by the
+    layer weight."""
+    weight = F(weight)
+    for c, request in enumerate(src):
+        for g in request.groups:
+            if g.mask == -1:
+                continue
+            w = F(g.weight) * weight
+            if remaining is not None:
+                w = remaining[g.mask] * w
+            if mask is not None:
+                w = mask[g.mask] * w
+            targets = []
+            for t in g.targets:
+                tw = F(t.weight)
+                if remaining is not None:
+                    tw = remaining[t.info] * tw
+                if mask is not None:
+                    tw = mask[t.info] * tw
+                targets.append(ik.Target(t.quat, t.pos, t.object_id, t.slot, weight * tw, t.info))
+            append(dst, c, _copy(g, w, targets))
+
+
+def blend_in(dst: list[ik.Request], src: list[ik.Request], weight) -> None:
+    """FUN_0057ea50, the two-clip blend's copy of one child's table: each group's weight times the child's."""
+    for c, request in enumerate(src):
+        for g in request.groups:
+            append(dst, c, ik.Group(g.targets, g.offset_pos, g.offset_quat, F(g.weight) * F(weight), g.weight_sum,
+                                    g.mask))

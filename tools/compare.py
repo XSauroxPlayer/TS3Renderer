@@ -5,13 +5,16 @@ from the leaves up and compared with what the game computed.
 
 Each tree is evaluated bottom-up with the engine alone: a node takes the engine's output of its children, not the
 recorded one, so a difference anywhere reaches the root. What the engine takes from the recording is the game's
-own input: clip key and time of the clip nodes, node weights, the additive buffer, the IK target table, the
-look-at state and targets, and the pose of the nodes that are not computed from children (the cached frame, the
-reset node). Compared: every node's local pose, and at the root of an update's last tree the bone matrices the
+own input: clip key and time of the clip nodes, node weights, the additive buffer, the look-at state and targets,
+and the pose of the nodes that are not computed from children (the cached frame, the reset node). The IK target
+table is the engine's (engine/iktargets.py, from the clip nodes' records up), and a target on another object takes
+that object's slot from its last drawn pose (engine/slots.py); an object never drawn posed in the recording takes the
+world and slot matrices the game recorded for it. Compared: every node's local pose, and at the root of an update's last tree the bone matrices the
 game handed to the renderer. A difference of 0 means equal to the bit.
 """
 from __future__ import annotations
 
+import bisect
 import os
 import struct
 import sys
@@ -19,12 +22,13 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from engine import blend, heading, ik, lookat, mixer, pkg, pose  # noqa: E402
+from engine import blend, heading, ik, lookat, mixer, pkg, pose, slots  # noqa: E402
 from engine import clip as clipmod  # noqa: E402
 from engine import rig as rigmod  # noqa: E402
 
 import blend as blendtool  # noqa: E402
 import ik as iktool  # noqa: E402
+import iktargets as iktable  # noqa: E402
 import lookat as lookattool  # noqa: E402
 import mixer as mixertool  # noqa: E402
 import trees  # noqa: E402
@@ -58,7 +62,18 @@ class Engine:
         self.clips: dict[int, clipmod.Clip | None] = {}
         self.buffers = {a.index: a for a in rec.additives}
         self.aims = {(t.update, t.object_id, t.slot): t for t in rec.targets}
-        self.self_ids = {t.object_id for t in rec.targets if t.comp and t.comp == t.self_comp}
+        self.tables = iktable.Check(rec)
+        self.tables.prints = 0
+        self.native = {m.object_id: obj for obj, m in ts3rec.identify(rec).items()}
+        self.drawn: dict[int, tuple[list[int], list[ts3rec.Pose]]] = {}
+        for p in sorted(rec.poses, key=lambda p: p.qpc):
+            qpcs, poses = self.drawn.setdefault(p.obj, ([], []))
+            qpcs.append(p.qpc)
+            poses.append(p)
+        self.start: dict[int, int] = {}
+        for n in rec.nodes:
+            self.start[n.update] = min(self.start.get(n.update, n.qpc), n.qpc)
+        self.recorded_slots = 0
         self.count: dict[str, int] = {}
         self.worst: dict[str, tuple[float, str, int]] = {}
 
@@ -67,6 +82,29 @@ class Engine:
         if key not in self.rigs:
             self.rigs[key] = rigmod.read(self.lib.get(pkg.RIG, key))
         return self.rigs[key]
+
+    def own(self, obj: int) -> int:
+        raw = self.rec.objs.get(obj)
+        return ts3rec.object_id(raw) if raw else 0
+
+    def resolver(self, update: int):
+        """engine.ik's lookup of another object's slot: the engine's scene of the objects as last drawn before this
+        update (engine/slots.py); for an object the recording never draws posed, what the game answered."""
+        def resolve(object_id: int, slot: int):
+            obj = self.native.get(object_id)
+            if obj in self.drawn:
+                qpcs, poses = self.drawn[obj]
+                at = bisect.bisect_left(qpcs, self.start[update]) - 1
+                if at >= 0:
+                    scene = slots.Scene()
+                    scene.drawn(object_id, poses[at].world, poses[at].matrices)
+                    return scene.resolve(object_id, slot)
+            t = self.aims.get((update, object_id, slot))
+            if t is None or (t.comp and not t.has_slot):
+                raise SystemExit(f'update {update}: IK target {object_id:X} slot {slot} neither drawn nor recorded')
+            self.recorded_slots += 1
+            return (t.world, t.slot_matrix) if t.comp else None
+        return resolve
 
     def clip(self, node: ts3rec.Node) -> clipmod.Clip | None:
         instance, = struct.unpack_from('<Q', trees.clip_key(node))
@@ -105,11 +143,10 @@ class Engine:
         elif vt == VT_ADDITIVE and len(kids) == 1 and node.additive in self.buffers:
             return 'additive', pose.add_deltas(kids[0], self.buffers[node.additive].local)
         elif vt in (VT_IK_SINGLE, VT_IK_LIMBS) and len(kids) == 1:
-            reqs = iktool.requests(nodes[below[0]])
-            ids = {t.object_id for r in reqs for g in r.groups for t in g.targets if t.object_id}
+            reqs = self.tables.table(nodes, below[0])
             return ('IK root' if vt == VT_IK_SINGLE else 'IK limbs',
-                    ik.evaluate(rig, kids[0], reqs, next(iter(ids & self.self_ids), 0), vt == VT_IK_SINGLE,
-                                iktool.resolver(self.aims, node.update), np.frombuffer(node.ctx_before, '<f4')[0:16],
+                    ik.evaluate(rig, kids[0], reqs, self.own(node.obj), vt == VT_IK_SINGLE,
+                                self.resolver(node.update), np.frombuffer(node.ctx_before, '<f4')[0:16],
                                 *iktool.weight(node)))
         elif vt == VT_LOOKAT and len(kids) == 1:
             *offset, object_id, slot = lookattool.BODY.unpack_from(node.raw, 0x30)
@@ -171,6 +208,7 @@ def main(argv: list[str]) -> int:
     print(f'{evaluated} trees run by the engine; root pose worst {worst_pose[0]:.2e} ({worst_pose[1]}, update '
           f'{worst_pose[2]}); bone matrices of {updates} updates worst {worst_matrix[0]:.2e} ({worst_matrix[1]}, '
           f'update {worst_matrix[2]})')
+    print(f'  slots of objects never drawn posed, taken from the game: {engine.recorded_slots}')
     for label, n in sorted(engine.count.items()):
         w = engine.worst.get(label)
         print(f'  {label}: {n}' + (f', worst {w[0]:.2e} ({w[1]}, update {w[2]})' if w else ''))

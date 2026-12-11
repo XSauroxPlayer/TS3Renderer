@@ -283,3 +283,22 @@ def test_a_clip_node_turns_its_records_into_ik_groups():
     assert g.mask == 4 and g.weight == 1 and g.weight_sum == np.float32(0.5)
     local[2, 2] = 0
     assert iktargets.clip_groups(rig, local, records, own=7) == {}     # no weight: no group
+
+
+def test_the_mixer_weighs_a_layers_ik_groups_by_what_the_layers_before_left():
+    from engine import ik, iktargets
+    target = ik.Target(np.array([0, 0, 0, 1], np.float32), np.zeros(3, np.float32), 9, 5, np.float32(0.5), 2)
+    group = ik.Group([target], np.zeros(3, np.float32), np.array([0, 0, 0, 1], np.float32), np.float32(1),
+                     np.float32(0.5), 1)
+    src = iktargets.clip_table({0: group})
+    dst = iktargets.table()
+    remaining = np.array([1, 0.5, 0.25], np.float32)
+    iktargets.mix_in(dst, src, np.float32(0.5), remaining)
+    g = dst[0].groups[0]
+    assert g.weight == np.float32(0.25) and g.targets[0].weight == np.float32(0.0625)     # 0.5 at bone 1, 0.25 at 2
+    assert g.weight_sum == g.targets[0].weight and dst[0].total == g.weight
+    iktargets.mix_in(dst, src, np.float32(0.5), np.zeros(3, np.float32))    # nothing left: the group is dropped
+    assert len(dst[0].groups) == 1
+    blended = iktargets.table()
+    iktargets.blend_in(blended, src, np.float32(0.25))      # a two-clip blend weighs only the group
+    assert blended[0].groups[0].weight == np.float32(0.25) and blended[0].groups[0].targets[0].weight == 0.5

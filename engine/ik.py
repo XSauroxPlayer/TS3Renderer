@@ -45,6 +45,7 @@ class Target:
     object_id: int          # 0: the frame is already in the Sim's model space
     slot: int               # bone of the object the frame is relative to, -1: none
     weight: float
+    info: int = -1          # the clip's Info bone the target came from (the mixer weighs it there)
 
 
 @dataclass
@@ -54,6 +55,7 @@ class Group:
     offset_quat: np.ndarray
     weight: float
     weight_sum: float       # of the targets
+    mask: int = -1          # the chain's slotInfo bone (the mixer weighs the group there)
 
 
 @dataclass
