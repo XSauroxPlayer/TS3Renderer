@@ -167,6 +167,15 @@ float32 nell'ordine di operazioni del gioco e usa le istruzioni `rsqrtss`/`rcpss
   origine dello slot per la matrice mondo dell'oggetto, `s.w*W3 + ((s.x*W0 + s.y*W1) + s.z*W2)`, più la posizione
   del Sim per -1, poi ruotata con l'inverso del quaternione mondo del Sim (`t = q×v + w·v`, `(q×t)*2 + v`).
   Quaternione: `unit(inv ⊗ unit(Qoggetto ⊗ unit(Qslot ⊗ bersaglio)))`, i quaternioni presi dalle matrici.
+- **Che cos'è lo slot** (`engine/slots.py`, `python tools/slots.py <rec>`): l'indice di un osso del rig
+  dell'oggetto, non uno slot della RSLT. La matrice dello slot (`comp->vt[0x2C]`) è quella dell'osso, nello spazio
+  del modello, nell'ultima posa con cui l'oggetto è stato disegnato prima dell'aggiornamento. Per un oggetto che si
+  aggiorna più tardi nello stesso fotogramma è quindi la posa del fotogramma prima. Un oggetto non ancora disegnato
+  con una posa (il divano, la sedia prima di muoversi) sta nella posa di riposo del rig. Esempi: `b__Glasses_slot`
+  (0x6B) del Sim per lo sguardo, le ossa `*Target_slot` dell'altro Sim negli abbracci, `sit_template_01` (3) e
+  `_IKtarget_sitTemplate_butt_01` (8) del divano (rig 2BAC7EFA26B6BA83 e altri uguali). Su tutte le
+  registrazioni circa 85.000 bersagli identici al bit, nessuno diverso; 9 nel primo aggiornamento di una
+  registrazione restano sconosciuti (il Sim si animava già prima e quella posa non è registrata).
 - **Peso del nodo** (`smooth`, `weigh`; scena del trasporto, 641 valutazioni a 0). A ogni valutazione il peso
   voluto (+0x24), tenuto in 0,5..1,5, è avvicinato a partire dal peso precedente (contesto +0x90) di al più
   `dt * 5`, poi tenuto in 0,5..1; il risultato torna nel nodo e va nel contesto a +0x110. Se il byte +0x28 del

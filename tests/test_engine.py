@@ -250,3 +250,17 @@ def test_a_pet_takes_the_age_of_its_species_and_a_raccoon_the_adult_cats():
     assert jazz.age_variants(x, key, {jazz.X_AGE: jazz.ADULT, jazz.X_SPECIES: jazz.LITTLE_DOG}) == [at(0xA)]
     # A raccoon has one age, so its adult try is its own again; then the adult cat's.
     assert jazz.age_variants(x, key, {jazz.X_AGE: jazz.ADULT, jazz.X_SPECIES: jazz.RACCOON}) == [at(0x13), at(0xD)]
+
+
+def test_a_target_slot_is_a_bone_of_the_object_in_its_current_pose():
+    from engine import slots
+    model = np.arange(3 * 16, dtype=np.float32).reshape(3, 4, 4)
+    world = np.eye(4, dtype=np.float32)
+    scene = slots.Scene()
+    assert scene.resolve(7, 1) is None              # not in the scene: the target is skipped
+    scene.drawn(7, world, model)
+    got_world, got_slot = scene.resolve(7, 2)
+    assert np.array_equal(got_world, world) and np.array_equal(got_slot, model[2])
+    assert scene.resolve(7, 3) is None              # no such bone: the component answers false
+    scene.drawn(7, world, model[::-1].copy())       # drawn again: the new pose counts
+    assert np.array_equal(scene.resolve(7, 2)[1], model[0])
