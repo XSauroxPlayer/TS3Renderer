@@ -33,6 +33,16 @@ ROLL_GAIN, DEVIATION_FADE = F(1.0), F(1.0)                      # DAT_011502d4, 
 
 X_AXIS, Y_AXIS, Z_AXIS = (ONE, ZERO, ZERO), (ZERO, ONE, ZERO), (ZERO, ZERO, ONE)
 
+# Pets (FUN_00556550): rigs with b__Neck0__ to b__Neck3__ in place of b__Neck__.
+PET_YAW, PET_UP, PET_DOWN, PET_ROLL = F(70.0), F(65.0), F(35.0), F(10.0)   # DAT_011502c4, c8, cc, d0 (degrees)
+PET_SHARE = F(0.20000000298023224)      # DAT_00fab214: each neck bone's and the head's share of pitch and yaw
+EULER_POLE = F(0.49900001287460327)     # DAT_00fc2434, and its opposite DAT_00fc242c
+HALF_PI = F(1.5707963705062866)         # DAT_00fc2430, and its opposite DAT_00fc2424
+TWO_PI_D = 6.283185307179586            # DAT_00fc2418, a double
+ARC_EPSILON = F(1.1920928955078125e-07)  # DAT_0101924c
+ARC_AXIS = F(0.6000000238418579)        # DAT_00f9e500
+NEG_ZERO = F(-0.0)                      # DAT_00f998f0
+
 
 @dataclass
 class State:
@@ -228,12 +238,13 @@ def _plane_angle(head, aim, keep, normal, limit):
     return _limit(_wrap(_angle(d, h, triple)), limit)
 
 
-def _eye(target, model_eye, local_eye, w) -> tuple:
-    """FUN_005556f0 and FUN_00556070: the eye's local rotation turned to the target, within EYE_LIMIT."""
+def _eye(target, model_eye, local_eye, w, forward=Z_AXIS) -> tuple:
+    """FUN_005556f0 and FUN_00556070: the eye's local rotation turned to the target, within EYE_LIMIT. Pets' eyes
+    look along X (FUN_00555bb0 and FUN_005562e0, otherwise the same)."""
     inv = invert(model_eye)
     d = (target[0] - model_eye[0], target[1] - model_eye[1], target[2] - model_eye[2])
     d = _unit2(d, _sq(d))
-    fwd = rot(Z_AXIS, model_eye[4:8])
+    fwd = rot(forward, model_eye[4:8])
     axis = (fwd[1] * d[2] - fwd[2] * d[1], fwd[2] * d[0] - fwd[0] * d[2], fwd[0] * d[1] - fwd[1] * d[0])
     axis = _unit2(axis, _sq(axis))
     fwd, d = _unit1(fwd, _sq(fwd)), _unit1(d, _sq(d))
@@ -281,9 +292,11 @@ def evaluate(rig: rigmod.Rig, local: np.ndarray, world, prev: State, dt, aim: Ai
     rest: list = [None] * n
     rebuild(rig, rest_local, rest, range(n))
 
-    if 'b__Neck__' not in rig.names:
-        # A rig with b__Neck0..3__ (pets) takes another routine (FUN_00556550), not reproduced yet.
-        raise NotImplementedError('look-at on a rig without b__Neck__')
+    human = ('b__EyeArea__', 'b__Spine1__', 'b__Neck__', 'b__Head__')
+    if any(name not in rig.names for name in human) or rig.parents[rig.index('b__Head__')] < 0:
+        if 'b__Neck0__' not in rig.names:
+            raise NotImplementedError('look-at on a rig with neither b__Neck__ nor b__Neck0__')
+        return _pet(rig, local, frames, model, rest, world, prev, dt, target, w)
     spine, neck, head = rig.index('b__Spine1__'), rig.index('b__Neck__'), rig.index('b__Head__')
     eye_area = rig.index('b__EyeArea__')
     wf = frame_of(world)
@@ -361,6 +374,144 @@ def evaluate(rig: rigmod.Rig, local: np.ndarray, world, prev: State, dt, aim: Ai
         rebuild(rig, frames, model, range(neck, max(eyes) + 1))
         for eye in eyes:
             frames[eye][4:8] = _eye(target_model, model[eye], frames[eye], w)
+
+    out = np.array(frames, np.float32)
+    out[:, 3], out[:, 11] = local[:, 3], local[:, 11]
+    return out, State(target, weight, k, yaw_out, pitch_out, roll_out)
+
+
+def _euler(q) -> tuple:
+    """The bank, heading and attitude of a quaternion (x87 fpatan and asin), as the pets' look-at takes them."""
+    x, y, z, w = q
+    yy, zz, xx, ww = y * y, z * z, x * x, w * w
+    norm = ((zz + yy) + xx) + ww
+    test = w * z + y * x
+    if test > norm * EULER_POLE:
+        return ZERO, F(math.atan2(float(x), float(w))) * TWO, HALF_PI
+    if norm * (ZERO - EULER_POLE) > test:
+        return ZERO, F(math.atan2(float(x), float(w))) * F(-2.0), ZERO - HALF_PI
+    heading = F(math.atan2(float(w * y * TWO - z * x * TWO), float(((xx - yy) - zz) + ww)))
+    attitude = F(math.asin(float(test / norm * TWO)))
+    bank = F(math.atan2(float(w * x * TWO - z * y * TWO), float(((yy - xx) - zz) + ww)))
+    return bank, heading, attitude
+
+
+def _wrap_fmod(a):
+    """An angle into (-pi, pi]: fmod(a + pi, 2 pi) - pi (a - pi, + pi below 0) on the x87 at 24-bit precision."""
+    if a < ZERO:
+        r = F(math.fmod(float(F(a - PI)), TWO_PI_D) + float(PI))
+    else:
+        r = F(math.fmod(float(F(a + PI)), TWO_PI_D) - float(PI))
+    return r - TWO_PI if r > PI else r
+
+
+def _within(value, own, below, above):
+    """value held within -below - own .. above - own, a range widened to hold 0 (the game's sign-bit selects)."""
+    low = (NEG_ZERO - below) - own
+    low = low if low <= ZERO else ZERO
+    high = above - own
+    high = high if ZERO <= high else ZERO
+    low, high = (high, low) if high < low else (low, high)
+    v = value if np.signbit(low - value) else low
+    return high if np.signbit(high - v) else v
+
+
+def _arc(a, b) -> tuple:
+    """FUN_007d2d60: the shortest turn from unit vector a to unit vector b."""
+    d = ((b[2] * a[2] + b[1] * a[1]) + b[0] * a[0]) + ONE
+    if ARC_EPSILON <= d:
+        s = np.sqrt(d * HALF)
+        t = s + s
+        return ((b[2] * a[1] - b[1] * a[2]) / t, (b[0] * a[2] - b[2] * a[0]) / t, (b[1] * a[0] - b[0] * a[1]) / t, s)
+    # Opposite vectors: half a turn about an axis across a.
+    if abs(a[0]) < ARC_AXIS:
+        r = ONE / np.sqrt(ONE - a[0] * a[0])
+        return ZERO, a[2] * r, (ZERO - a[1]) * r, ZERO
+    if abs(a[1]) < ARC_AXIS:
+        r = ONE / np.sqrt(ONE - a[1] * a[1])
+        return (ZERO - a[2]) * r, ZERO, a[0] * r, ZERO
+    r = ONE / np.sqrt(ONE - a[2] * a[2])
+    return a[1] * r, (ZERO - a[0]) * r, ZERO, ZERO
+
+
+def _pet(rig: rigmod.Rig, local: np.ndarray, frames: list, model: list, rest: list, world, prev: State, dt, target,
+         w) -> tuple[np.ndarray, State]:
+    """FUN_00556550: neck and head of a pet turned to the target. The turn is taken as Euler angles: the target's
+    from the head, held within limits measured from the head's own pose, smoothed as the human's, then shared by
+    the four neck bones and the head (a fifth of pitch and yaw each; half the roll on b__Neck3__ and the head)."""
+    names = ['b__Spine1__', 'b__Head__', 'b__LeftEye__', 'b__RightEye__'] + [f'b__Neck{i}__' for i in range(4)]
+    if any(name not in rig.names for name in names):
+        raise NotImplementedError('pet look-at without ' + ', '.join(n for n in names if n not in rig.names))
+    spine, head, left, right = (rig.index(name) for name in names[:4])
+    necks = [rig.index(f'b__Neck{i}__') for i in range(4)]
+    wf = frame_of(world)
+    winv = invert(wf)
+    target_model = xform(target, winv)
+
+    # The rest pose's turn from the spine's forward to the head's (as the human's).
+    c, e = rot(Z_AXIS, rest[spine][4:8]), rot(Z_AXIS, rest[head][4:8])
+    cross = (e[2] * c[1] - e[1] * c[2], e[0] * c[2] - e[2] * c[0], e[1] * c[0] - e[0] * c[1])
+    a, b = _unit1(c, _sq(c)), _unit1(e, _sq(e))
+    triple = ((b[1] * a[0] - b[0] * a[1]) * cross[2] + (b[0] * a[2] - b[2] * a[0]) * cross[1]
+              + (b[2] * a[1] - b[1] * a[2]) * cross[0])
+    q0 = _axis_angle(cross, _angle(b, a, triple) / TWO)
+
+    # From between the eyes to the target, in the head's space.
+    mid = tuple((model[right][i] + model[left][i]) * HALF for i in range(3))
+    eye_world = xform(mid, wf)
+    aim = (target[0] - eye_world[0], target[1] - eye_world[1], target[2] - eye_world[2])
+    length = _sq(aim)
+    if ZERO < length:
+        aim = _unit2(aim, length)
+    aim = rot(rot(aim, winv[4:8]), invert(model[head])[4:8])
+
+    # How far the animation already turns the head from the spine: the look-at fades with it.
+    s = rot(rot(Z_AXIS, model[spine][4:8]), q0)
+    h = rot(Z_AXIS, model[head][4:8])
+    cross = (h[2] * s[1] - h[1] * s[2], h[0] * s[2] - h[2] * s[0], h[1] * s[0] - h[0] * s[1])
+    with np.errstate(invalid='ignore', divide='ignore'):
+        u = _unit2(cross, _sq(cross))    # parallel forwards: rsqrt(0) is inf, u NaN, the triple NaN (not below 0)
+    a, b = _unit1(s, _sq(s)), _unit1(h, _sq(h))
+    triple = (u[2] * (b[1] * a[0] - b[0] * a[1]) + u[1] * (b[0] * a[2] - b[2] * a[0])) + u[0] * (b[2] * a[1] - b[1] * a[2])
+    k = min(ONE, abs(_wrap(_angle(b, a, triple)) * DEVIATION_GAIN))
+    fade = k * DEVIATION_FADE
+
+    bank_h, heading_h, attitude_h = _euler(model[head][4:8])
+    _, heading_s, _ = _euler(model[spine][4:8])
+    bank_a, heading_a, attitude_a = _euler(_arc(X_AXIS, aim))
+    yaw_limit, up, down, roll_limit = PET_YAW * RADIANS, PET_UP * RADIANS, PET_DOWN * RADIANS, PET_ROLL * RADIANS
+    pitch = _within(_wrap_fmod(attitude_a), _wrap_fmod(attitude_h), down, up)
+    yaw = _within(_wrap_fmod(heading_a), _wrap_fmod(heading_h - heading_s), yaw_limit, yaw_limit)
+    roll = _within(_wrap_fmod(bank_a), _wrap_fmod(bank_h), roll_limit, roll_limit)
+    pitch_out = smooth(prev.pitch, (NEG_ZERO - pitch) * fade + pitch, dt, SMOOTH_TIME, down + up)
+    yaw_out = smooth(prev.yaw, (NEG_ZERO - yaw) * fade + yaw, dt, SMOOTH_TIME, yaw_limit * TWO)
+    roll_out = smooth(prev.roll, (NEG_ZERO - roll) * fade + roll, dt, SMOOTH_TIME, roll_limit * TWO)
+    weight = w
+    if not ONE - fade > w:
+        w = ONE - fade
+
+    p = _axis_angle(Z_AXIS, (pitch_out * PET_SHARE) / TWO)
+    half_yaw, half_roll = (yaw_out * PET_SHARE) / TWO, (roll_out * HALF) / TWO
+
+    def turned(bone, roll_too):
+        inv = invert(model[bone])
+        q = tuple(frames[bone][4:8])
+        t = qmul(qmul(q, p), _axis_angle(rot(Y_AXIS, inv[4:8]), half_yaw))
+        if roll_too:
+            t = qmul(t, _axis_angle(rot(Z_AXIS, inv[4:8]), half_roll))
+        return blend(q, t, w)
+
+    for i, bone in enumerate(necks):
+        frames[bone][4:8] = turned(bone, i == 3)
+        if i < 3:
+            rebuild(rig, frames, model, range(bone, necks[i + 1] + 1))
+    rebuild(rig, frames, model, range(necks[0], head + 1))
+    frames[head][4:8] = turned(head, True)
+
+    rebuild(rig, frames, model, range(len(frames)))
+    rebuild(rig, frames, model, range(necks[0], max(left, right) + 1))
+    for eye in (left, right):
+        frames[eye][4:8] = _eye(target_model, model[eye], frames[eye], w, X_AXIS)
 
     out = np.array(frames, np.float32)
     out[:, 3], out[:, 11] = local[:, 3], local[:, 11]

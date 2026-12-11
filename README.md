@@ -12,9 +12,9 @@ Python and compares the two, bone by bone, to the bit.
 
 On every recording made so far (sitting, computer, carrying, fridge, hugs, a child, a dog, a cat) the engine gives
 the game's bone matrices **bit for bit**: clip sampling, blends, mixer, additive body shape, IK onto object slots,
-look-at, heading, cached frames, and the pets' own nodes (breathing, root bind). What still comes from the game is
-input, not computation: routing, the script's choices (what a Sim looks at), draw timing, and a few pet pieces
-(pets' look-at, one heading mode). `docs/albero-pose.md` lists every node and rule, with the game function it comes
+look-at, heading, cached frames, and the pets' own nodes (breathing, root bind, their look-at and heading). What
+still comes from the game is input, not computation: routing, the script's choices (what a Sim looks at) and draw
+timing. `docs/albero-pose.md` lists every node and rule, with the game function it comes
 from.
 
 Not there yet: the tool modders will want, a command that plays a scene of a mod (script calls → Jazz driver →

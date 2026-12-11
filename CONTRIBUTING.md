@@ -31,7 +31,7 @@ when it matches the game.
 ## Where to start
 
 - `docs/albero-pose.md`: every pose node, what it does and how it was verified.
-- The open items at the top of `README.md` (pets' look-at, heading modes, the scene runner and viewer).
+- The open items in `README.md`: the scene runner and viewer; heading modes and pose nodes no recording has met yet.
 - `tools/compare.py` prints, per node type, what it computed and what it still took from the recording: anything
   "from the recording" is a place to work.
 

@@ -1,6 +1,7 @@
 import math
 
 import numpy as np
+import pytest
 
 from engine import heading
 from engine import rig as rigmod
@@ -35,12 +36,33 @@ def test_angle_is_held_to_a_quarter_turn_and_approached_in_a_tenth_of_a_second()
 def test_evaluate_turns_neck_and_spine_only_when_active_and_in_a_turning_mode():
     rig = make_rig()
     local = rest(rig)
-    out, a = heading.evaluate(rig, local, 0x100, 1.0, 1.0, 0.02, active=False)
+    out, a, _, _ = heading.evaluate(rig, local, 0x100, 1.0, 1.0, 0.02, active=False)
     assert out is local and a is None
-    out, a = heading.evaluate(rig, local, 0x800, 0.5, 0.5, 0.02)
+    out, a, _, _ = heading.evaluate(rig, local, 0x800, 0.5, 0.5, 0.02)
     np.testing.assert_array_equal(out, local)
-    out, a = heading.evaluate(rig, local, 0x100, 0.5, 0.5, 0.02)
+    out, a, side, root = heading.evaluate(rig, local, 0x100, 0.5, 0.5, 0.02)
+    assert side is None and root is None
     assert abs(float(a) - 0.5) < 1e-6
     np.testing.assert_array_equal(out[0], local[0])
     np.testing.assert_allclose(out[2, 4:8], [0, math.sin(0.165), 0, math.cos(0.165)], atol=1e-6)
     np.testing.assert_allclose(out[1, 4:8], [0, math.sin(0.0825), 0, math.cos(0.0825)], atol=1e-6)
+
+
+def test_pets_bend_the_spine_by_the_side_angle_and_leave_the_root_turn():
+    names = ['b__ROOT__', 'b__Neck0__'] + [f'b__Spine{i}__' for i in range(6)]
+    rig = rigmod.Rig(names, [-1] + list(range(7)), [0] * 8, np.zeros((8, 3)), np.tile([0.0, 0, 0, 1], (8, 1)),
+                     np.ones((8, 3)), [])
+    local = np.zeros((8, 12), np.float32)
+    local[:, 4:8] = rig.rot
+    # Previous angles equal to the wishes: no approach. Mode 0x300 holds the side angle to a quarter turn.
+    out, a, side, root = heading.evaluate(rig, local, 0x300, 0.4, 0.4, 0.02, side_wish=0.6, side_previous=0.6)
+    assert side == F(0.6)
+    np.testing.assert_allclose(out[1, 4:8], [0, math.sin(0.0165), 0, math.cos(0.0165)], atol=1e-6)  # (0.4 - 0.3) * 0.33, halved
+    for i in range(2, 8):
+        np.testing.assert_allclose(out[i, 4:8], [0, math.sin(0.05), 0, math.cos(0.05)], atol=1e-6)  # 0.6 / 6, halved
+    np.testing.assert_allclose(root, [0, math.sin(-0.15), 0, math.cos(-0.15), 0, 0, 0, 0], atol=1e-6)
+    # Modes 0x200 and 0x600 hold it to an eighth of a turn.
+    *_, side, _ = heading.evaluate(rig, local, 0x200, 0.0, 0.0, 0.02, side_wish=2.0, side_previous=heading.EIGHTH)
+    assert side == heading.EIGHTH
+    with pytest.raises(NotImplementedError):
+        heading.evaluate(rig, local, 0x300, 0.0, 0.0, 0.02, flipped=True)

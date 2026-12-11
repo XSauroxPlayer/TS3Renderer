@@ -70,16 +70,16 @@ scrittura/lettura comuni (0x54C5F0 / 0x54C3E0).
 | FC22B0 | 9419C8AB | 54F360 | |
 | FC2330 | F3F23A79 | 550920 | IK |
 | FC238C | 93DFFDC3 | 554CA0 | miscelatore |
-| FC23EC | 87EB0331 | 559360 | |
+| FC23EC | 87EB0331 | 559360 | **sguardo** (`engine/lookat.py`; umani e animali, sotto) |
 | FC247C | 060D998E | 55BE00 | |
 | FC24A8 | 065F6BC2 | 55CC70 | |
 | FC2554 | B3F291F8 | 55D2E0 | posa in cache di un fotogramma |
 | FC25D8 | 06662B00 | 55D4B0 | |
 | FC2604 | 06B264EA | 55DCB0 | sopra una clip che sta uscendo (peso che scende) |
-| FC2678 | 073BB514 | 55E8A0 | **direzione** (`engine/heading.py`; scena sit, 907 valutazioni a 0): passa la posa del figlio; se il contesto lo chiede (byte +0x54, bit 2) porta l'angolo che tiene (+0x38) in -π..π, lo tiene entro ±π/2, lo avvicina dall'angolo precedente (contesto +0x9C) di al più `dt / 0,1 * π` e lo lascia nel contesto (+0x11C, byte +0x160 a 1). Nei modi (+0x50) 0x100, 0x10000, 0x900, 0xA00, 0xB00 gira attorno al secondo asse `b__Neck__` di 0,66 volte l'angolo e `b__Spine0__` di 0,33 (`q_giro ⊗ q_osso`, seno e coseno x87 del mezzo angolo, nessuna normalizzazione). Modo 0x800: niente. Gli altri modi (secondo angolo a +0x3C, contesto +0xA0/+0x120) mai visti, non riprodotti |
+| FC2678 | 073BB514 | 55E8A0 | **direzione** (`engine/heading.py`; scena sit, 907 valutazioni a 0): passa la posa del figlio; se il contesto lo chiede (byte +0x54, bit 2) porta l'angolo che tiene (+0x38) in -π..π, lo tiene entro ±π/2, lo avvicina dall'angolo precedente (contesto +0x9C) di al più `dt / 0,1 * π` e lo lascia nel contesto (+0x11C, byte +0x160 a 1). Nei modi (+0x50) 0x100, 0x10000, 0x900, 0xA00, 0xB00 gira attorno al secondo asse `b__Neck__` di 0,66 volte l'angolo e `b__Spine0__` di 0,33 (`q_giro ⊗ q_osso`, seno e coseno x87 del mezzo angolo, nessuna normalizzazione). Modo 0x800: niente. Modi degli animali (0x200..0x700, 0x4400; `FUN_0055dd40`): un secondo angolo, laterale (+0x3C), tenuto entro ±π/4 nei modi 0x200 e 0x600 e ±π/2 negli altri, avvicinato allo stesso modo dal contesto +0xA0 e lasciato a +0x120; `b__Neck0__` gira di `(angolo − laterale/2)·0,33`, `b__Spine0__`..`b__Spine5__` (fino a Spine4 nel modo 0x4400) ciascuno di `laterale/6` (o /5), e il delta della radice in fondo alla posa (+0x19B10, che legge FC29A8 sopra) diventa il giro di `−laterale/2` con vettore nullo. Verificato sul modo 0x300 (gatto, 353 nodi a 0). Il byte +0x54 del nodo acceso (giro fisso π/6 del collo, segno opposto) e i modi 0xD00, 0xE00, 0x4500, 0x4600 non visti, non riprodotti |
 | FC2848 | 0B1DC7DC | 562970 | solo negli animali, fra lo sguardo e FC29A8: passa la posa del figlio (2886 nodi su 2886, cane e gatto) |
 | FC2950 | 0BB6D0A5 | 5655E0 | solo negli animali, fra l'additivo e il mixer: cambia solo la scala y e z di `b__Chest__` (circa 1,0056: il respiro?); da leggere |
-| FC29A8 | 0BFF764E | 565980 | solo negli animali, fra FC2848 e l'IK radice: passa la posa, ma nel gatto ruota di poco `b__ROOT_bind__` (285 nodi su 1982); da leggere |
+| FC29A8 | 0BFF764E | 565980 | solo negli animali, fra FC2848 e l'IK radice: se il contesto lo chiede e il delta della radice in fondo alla posa non è l'identità, lo applica a `b__ROOT_bind__` (`engine/pets.py root_bind`). Il delta lo scrive solo il heading degli animali sotto di lui; senza heading è l'identità (1184 alberi di cane e gatto). 1044 + 685 nodi a 0 |
 
 In registrazione compaiono anche le vtable FC3488 e FC3448: due sottoclassi del nodo IK (stessa valutazione
 0x550920, stesso corpo nel flusso), la prima radice dell'albero di un fotogramma, la seconda sotto 87EB0331.
@@ -262,8 +262,9 @@ nel contesto e ossa identici al bit. Lo stato passa da un aggiornamento all'altr
 (`engine/slots.py`), la matrice di mondo dell'oggetto è dove il percorso lo mette al momento (un Sim che cammina e non
 viene più disegnato è altrove rispetto all'ultima posa). Cambia solo i quaternioni di `b__Neck__`, `b__Head__`, `b__LeftEye__` e
 `b__RightEye__`. Le ossa sono cercate per nome al caricamento del rig (`FUN_0057b6e0`: `b__Spine1__` a rig+0xBC,
-collo +0xC0, testa +0xC4, `b__EyeArea__` +0xCC, occhi +0xD0 e +0xD4; senza `b__Neck__` il rig usa
-`b__Neck0..3__` e `FUN_00556550`: sono i rig di cane e gatto, non ancora riprodotto). Passi:
+collo +0xC0, testa +0xC4, il padre della testa +0xC8, `b__EyeArea__` +0xCC, occhi +0xD0 e +0xD4, `b__Neck0..3__`
++0xD8..+0xE4; senza uno dei primi cinque il nodo usa `FUN_00556550`, se c'è `b__Neck0__`: i rig di cane e gatto,
+sotto). Passi:
 
 - **Stato:** il nodo legge dal contesto bersaglio (+0x60), peso (+0x70), imbardata, beccheggio e rollio
   dell'aggiornamento prima (+0x78, +0x7C, +0x80) e scrive quelli nuovi a +0xE0, +0xF0, +0xF8, +0xFC, +0x100
@@ -291,6 +292,24 @@ collo +0xC0, testa +0xC4, `b__EyeArea__` +0xCC, occhi +0xD0 e +0xD4; senza `b__N
   miscelata con lo stesso peso.
 - **Aritmetica:** norme e prodotti scalari dei quaternioni a coppie, `(w² + y²) + (z² + x²)`; quelli dei vettori
   `(z² + y²) + x²`; rsqrt con uno o due passi di Newton secondo il punto; inversa con `rcp` e due passi.
+
+**Sguardo degli animali** (`FUN_00556550`, `engine/lookat.py _pet`; cane e gatto in formato 9: 685 + 1044 nodi, stato
+e ossa identici al bit). Stesso bersaglio, stesso peso e stesso stato nel contesto dell'umano; cambia il corpo:
+- **Dissolvenza:** come l'umana (giro di riposo da `b__Spine1__` alla testa, poi l'angolo fra i due avanti +z),
+  ma la tripla usa il prodotto vettoriale normalizzato (due passi di Newton).
+- **Direzione:** dal punto medio dei due occhi al bersaglio, portata nello spazio della testa; il giro più breve
+  dall'asse x (l'avanti di testa e occhi negli animali) a quella direzione (`FUN_007d2d60`).
+- **Angoli di Eulero** (fpatan e asin dell'x87; poli a ±0,499 della norma): banco, direzione, assetto del giro
+  voluto, della testa e di `b__Spine1__`, riportati in -π..π con `fmod(a ± π, 2π) ∓ π` a 24 bit. Beccheggio = assetto
+  voluto tenuto fra `-35° - assetto della testa` e `65° - assetto della testa`, imbardata = direzione voluta fra
+  ±70° meno (direzione della testa − quella della spina), rollio = banco voluto fra ±10° meno il banco della testa;
+  gli intervalli si allargano sempre fino a comprendere 0 (`DAT_011502c4..d0`, letti dall'eseguibile).
+- **Inseguimento:** come l'umano, limiti 100°, 140°, 20°; niente rollio "contro l'imbardata".
+- **Ossa:** `b__Neck0__`..`b__Neck3__` e la testa, ciascuno: locale ⊗ (beccheggio · 0,2 attorno a z) ⊗ (imbardata ·
+  0,2 attorno all'asse y del modello portato nell'osso); `b__Neck3__` e la testa anche ⊗ (rollio · 0,5 attorno
+  all'asse z del modello portato nell'osso). Miscela col peso come l'umano; dopo ogni osso si ricostruisce il
+  tratto fino al successivo.
+- **Occhi** (`FUN_00555bb0`, `FUN_005562e0`): gli stessi dell'umano con l'avanti su x.
 
 **Miscela di due figli** (`FUN_0054d380`; `engine/blend.py`, `python tools/blend.py <rec>`): 193 valutazioni,
 25.757 ossa scritte, differenza massima 0. Una posa porta una **maschera** facoltativa, un float per osso
@@ -334,7 +353,8 @@ Contesto di valutazione: +0x00 matrice mondo dell'oggetto, +0x40 rig, +0x44 comp
 oggetti per id (`vt[0](idLo, idHi)` rende il componente), +0x4C buffer additivo, +0x50 dt, +0x54 flag, +0x60 stato
 dei nodi dell'aggiornamento precedente, +0xE0 stato scritto da questo aggiornamento (stessa disposizione, 0x80
 byte dopo), +0x160 byte "stato scritto". L'IK legge il suo peso precedente a +0x90 e scrive il nuovo a +0x110; lo
-sguardo legge +0x60..+0x80 e scrive +0xE0..+0x100; il heading legge l'angolo a +0x9C e lo scrive a +0x11C.
+sguardo legge +0x60..+0x80 e scrive +0xE0..+0x100; il heading legge l'angolo a +0x9C e lo scrive a +0x11C, e negli
+animali l'angolo laterale a +0xA0 e a +0x120.
 
 Come passa lo stato (misurato su IK, heading e sguardo, su tutte le registrazioni; `tools/compare.py` lo usa):
 

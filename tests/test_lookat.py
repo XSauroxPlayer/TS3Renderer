@@ -119,3 +119,67 @@ def test_without_slot_and_offset_the_target_is_three_quarters_up_the_bounding_bo
     except NotImplementedError:
         return
     raise AssertionError('a target without slot, offset and box went through')
+
+
+def _quat(axis, angle):
+    s = math.sin(angle / 2)
+    return tuple(F(v) for v in (axis[0] * s, axis[1] * s, axis[2] * s, math.cos(angle / 2)))
+
+
+def test_euler_takes_heading_attitude_and_bank_and_the_poles():
+    bank, heading, attitude = lookat._euler(_quat((0, 1, 0), 0.5))
+    assert abs(heading - 0.5) < 1e-6 and abs(attitude) < 1e-6 and abs(bank) < 1e-6
+    bank, heading, attitude = lookat._euler(_quat((0, 0, 1), 0.3))
+    assert abs(attitude - 0.3) < 1e-6 and abs(heading) < 1e-6
+    bank, heading, attitude = lookat._euler(_quat((1, 0, 0), -0.2))
+    assert abs(bank + 0.2) < 1e-6
+    bank, heading, attitude = lookat._euler(_quat((0, 0, 1), math.pi / 2))     # past the pole's test
+    assert attitude == lookat.HALF_PI and bank == 0
+
+
+def test_wrap_fmod_brings_an_angle_into_minus_pi_to_pi():
+    for a in (0.0, 1.0, -1.0, 4.0, -4.0, 7.0):
+        r = float(lookat._wrap_fmod(F(a)))
+        assert -math.pi <= r <= math.pi + 1e-6
+        assert abs(math.remainder(r - a, 2 * math.pi)) < 1e-5
+
+
+def test_within_holds_to_the_limits_around_the_own_pose_and_keeps_zero_inside():
+    assert lookat._within(F(1.0), F(0.0), F(0.5), F(0.8)) == F(0.8)
+    assert lookat._within(F(-1.0), F(0.0), F(0.5), F(0.8)) == F(-0.5)
+    assert lookat._within(F(0.3), F(0.2), F(0.5), F(0.8)) == F(0.3)
+    # The own pose already past the upper limit: the range shrinks to 0 above.
+    assert lookat._within(F(0.3), F(1.0), F(0.5), F(0.8)) == F(0.0)
+
+
+def test_arc_turns_one_unit_vector_onto_another():
+    q = lookat._arc(lookat.X_AXIS, (F(0.0), F(0.0), F(1.0)))
+    v = lookat.rot(lookat.X_AXIS, q)
+    np.testing.assert_allclose(v, (0, 0, 1), atol=1e-6)
+    q = lookat._arc(lookat.X_AXIS, (F(-1.0), F(0.0), F(0.0)))       # opposite: half a turn
+    np.testing.assert_allclose(lookat.rot(lookat.X_AXIS, q), (-1, 0, 0), atol=1e-6)
+
+
+PET_NAMES = ['b__Spine1__', 'b__Neck0__', 'b__Neck1__', 'b__Neck2__', 'b__Neck3__', 'b__Head__', 'b__LeftEye__',
+             'b__RightEye__']
+PET_PARENTS = [-1, 0, 1, 2, 3, 4, 5, 5]
+PET_POSITIONS = [(0, 0.3, 0), (0.05, 0, 0), (0.05, 0, 0), (0.05, 0, 0), (0.05, 0, 0), (0.05, 0, 0),
+                 (0.05, 0.03, 0.02), (0.05, 0.03, -0.02)]
+
+
+def test_a_pet_turns_neck_and_head_towards_a_target_and_holds_the_yaw():
+    n = len(PET_NAMES)
+    rig = rigmod.Rig(list(PET_NAMES), list(PET_PARENTS), [0] * n, np.array(PET_POSITIONS, float),
+                     np.tile(np.array((0.0, 0.0, 0.0, 1.0)), (n, 1)), np.ones((n, 3)), [])
+    local = np.zeros((n, 12), np.float32)
+    local[:, 0:3], local[:, 7], local[:, 8:11] = PET_POSITIONS, 1, 1
+    state, out = REST, local
+    for _ in range(60):     # two seconds: the weight and the smoothed angles settle
+        aim = aim_at(0.3, 0.35, 1.0)
+        out, state = lookat.evaluate(rig, local, WORLD, state, DT, lookat.Aim(aim.world, np.eye(4, dtype=np.float32)))
+    assert state.weight == 1 and state.deviation == 0
+    # A target far to the side: the yaw stops at 70 degrees, a fifth of it on each neck bone and the head.
+    assert abs(abs(float(state.yaw)) - math.radians(70)) < 1e-5
+    for bone in range(1, 6):
+        assert not np.array_equal(out[bone, 4:8], local[bone, 4:8])
+    np.testing.assert_array_equal(out[0], local[0])

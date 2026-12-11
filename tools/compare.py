@@ -54,7 +54,7 @@ VT_PET_PASS = 0xFC2848     # 0B1DC7DC, in a pet's tree above its IK: passes its 
 VT_ROOT_BIND = 0xFC29A8    # 0BFF764E, below it: engine/pets.py root_bind
 VT_BREATHING = 0xFC2950    # 0BB6D0A5, a pet's breathing: engine/pets.py breathing
 VT_HEADING = 0xFC2678
-IK_WEIGHT, HEADING_ANGLE, BREATH_PHASE = 0x90, 0x9C, 0xD0     # context states: read there, left 0x80 further
+IK_WEIGHT, HEADING_ANGLE, SIDE_ANGLE, BREATH_PHASE = 0x90, 0x9C, 0xA0, 0xD0   # context states: read there, left 0x80 on
 VT_BLEND, VT_OUTGOING, VT_RESET = blendtool.VT_BLEND, blendtool.VT_OUTGOING, blendtool.VT_RESET
 VT_IK_SINGLE, VT_IK_LIMBS = iktool.VT_IK_SINGLE, iktool.VT_IK_LIMBS
 VT_LOOKAT, VT_MIXER = lookattool.VT_LOOKAT, mixertool.VT_MIXER
@@ -111,6 +111,7 @@ class Engine:
         self.engine_aims = 0
         self.chain: dict[tuple[int, int], tuple[int, F, F]] = {}     # (object, offset) -> (update, in, last out)
         self.chain_differs: dict[int, int] = {}
+        self.root_deltas: dict[int, np.ndarray] = {}    # id of a heading node (the recording keeps it) -> its delta
         self.previous_update: dict[tuple[int, int], int] = {}
         updates: dict[int, list[int]] = {}
         for n in rec.nodes:
@@ -208,17 +209,26 @@ class Engine:
             return 'pass-through', kids[0]
         elif vt == VT_HEADING and len(kids) == 1:
             before = np.frombuffer(node.ctx_before, '<f4')
-            previous = self.chained(node, HEADING_ANGLE)
+            previous, side_previous = self.chained(node, HEADING_ANGLE), self.chained(node, SIDE_ANGLE)
+            active = bool(node.ctx_before[0x54] & heading.ACTIVE)
             try:
-                out, angle = heading.evaluate(rig, kids[0], struct.unpack_from('<I', node.raw, 0x50)[0],
-                                              struct.unpack_from('<f', node.raw, 0x38)[0], previous,
-                                              before[0x50 // 4], bool(node.ctx_before[0x54] & heading.ACTIVE))
+                r = heading.evaluate(rig, kids[0], struct.unpack_from('<I', node.raw, 0x50)[0],
+                                     struct.unpack_from('<f', node.raw, 0x38)[0], previous, before[0x50 // 4], active,
+                                     struct.unpack_from('<f', node.raw, 0x3C)[0], side_previous, node.raw[0x54] != 0)
             except NotImplementedError:
-                # A mode not modelled: the game's output, and the angle the game left goes on.
-                self.leave(node, HEADING_ANGLE, previous, F(np.frombuffer(node.ctx, '<f4')[(HEADING_ANGLE + 0x80) // 4]))
+                # A mode not modelled: the game's output, and the angles and root delta the game left go on.
+                after = np.frombuffer(node.ctx, '<f4')
+                self.leave(node, HEADING_ANGLE, previous, F(after[(HEADING_ANGLE + 0x80) // 4]))
+                self.leave(node, SIDE_ANGLE, side_previous, F(after[(SIDE_ANGLE + 0x80) // 4]))
+                self.root_deltas[id(node)] = np.frombuffer(node.pose_tail, '<f4', 8)
                 return RECORDED, node.local
-            self.leave(node, HEADING_ANGLE, previous, angle if angle is not None else previous)
-            return 'heading', out
+            self.leave(node, HEADING_ANGLE, previous, r.angle if r.angle is not None else previous)
+            # Only the pets' modes write the side angle; the out half of the context starts at 0.
+            self.leave(node, SIDE_ANGLE, side_previous, r.side if r.side is not None else
+                       side_previous if r.angle is None else F(0.0))
+            if r.root is not None:
+                self.root_deltas[id(node)] = r.root
+            return 'heading', r.local
         elif vt == VT_ADDITIVE and len(kids) == 1 and (node.obj in self.shapes or node.additive in self.buffers):
             deltas = self.body_shape(node.obj, rig)
             if deltas is None:
@@ -265,8 +275,7 @@ class Engine:
             self.looks[node.obj] = (node.update, start, after)
             return 'look-at', out
         elif vt == VT_ROOT_BIND and len(kids) == 1:
-            # The root delta at the end of the pose is the game's (written below, by the clips' root motion).
-            delta = np.frombuffer(node.pose_tail, '<f4', 8)
+            delta = self.root_delta(nodes, i)
             return 'root bind', pets.root_bind(rig, kids[0], delta, bool(node.ctx_before[0x54] & 2))
         elif vt == VT_BREATHING and len(kids) == 1 and node.clock is not None:
             flags = struct.unpack_from('<I', node.raw, 0x34)[0]
@@ -289,6 +298,16 @@ class Engine:
                 return 'cached frame', pose_
             self.cached_before += 1
         return RECORDED, node.local
+
+    def root_delta(self, nodes: list[ts3rec.Node], i: int) -> np.ndarray:
+        """The root delta at the end of the pose that node i reads: what a pets' heading below it wrote, else none
+        (measured on the cat and dog: identity in every tree without a heading)."""
+        for j in range(i + 1, len(nodes)):
+            if nodes[j].depth <= nodes[i].depth:
+                break
+            if id(nodes[j]) in self.root_deltas:
+                return self.root_deltas[id(nodes[j])]
+        return heading.NO_ROOT_MOVE
 
     def chained(self, node: ts3rec.Node, at: int) -> F:
         """A float of the context state an update starts from (read at `at`, left at `at` + 0x80): what the last

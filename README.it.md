@@ -13,8 +13,8 @@ pipeline in Python e confronta le due, osso per osso, al bit.
 Su tutte le registrazioni fatte finora (sedersi, computer, trasporto, frigo, abbracci, un bambino, un cane, un gatto)
 il motore dà le matrici delle ossa del gioco **identiche al bit**: campionamento dei clip, miscele, mixer, forma del
 corpo additiva, IK verso gli slot degli oggetti, sguardo, direzione, pose in cache e i nodi propri degli animali
-(respiro, root bind). Dal gioco vengono ancora solo dati in ingresso, non calcoli: il percorso, le scelte degli script
-(cosa guarda un Sim), i tempi del disegno, e alcuni pezzi degli animali (il loro sguardo, un modo della direzione).
+(respiro, root bind, il loro sguardo e la loro direzione). Dal gioco vengono ancora solo dati in ingresso, non
+calcoli: il percorso, le scelte degli script (cosa guarda un Sim) e i tempi del disegno.
 `docs/albero-pose.md` elenca ogni nodo e regola, con la funzione del gioco da cui viene.
 
 Manca ancora lo strumento per i modder: un comando che riproduce una scena di una mod (chiamate degli script →
