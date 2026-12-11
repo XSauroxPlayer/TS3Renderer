@@ -1,6 +1,8 @@
-"""Stick-figure viewer for .ts3rec recordings: every recorded object drawn as its bones in world space.
+"""Stick-figure viewer for .ts3rec recordings and for the scenes tools/scene.py plays (.npz): every object drawn as its
+bones in world space.
 
-    python tools/view.py <file.ts3rec> [--out sheet.png] [--frames 8] [--objects 0x3EDAFC90,...] [--video out.mp4]
+    python tools/view.py <file.ts3rec | scene.npz> [--out sheet.png] [--frames 8] [--objects 0x3EDAFC90,...]
+                         [--video out.mp4]
 
 The sheet has one row per object, framed on it (a 2.4 m box; nearby objects show too), with N frames evenly spread over
 the recording; --top adds a view from above under each row. The video (ffmpeg on PATH) frames the first object. World space: bone model matrix @ object world matrix (row vectors, translation in row 3, y up).
@@ -27,17 +29,13 @@ def world_bones(p: ts3rec.Pose) -> np.ndarray:
 
 
 class Track:
-    """One object's poses on a common time axis (seconds from the recording start)."""
+    """One object's bone positions (n, 3) in world space on a common time axis (seconds from the start)."""
 
-    def __init__(self, rec: ts3rec.Recording, obj: int, poses: list[ts3rec.Pose], label: str):
-        self.obj, self.label = obj, label
-        self.t = np.array([(p.qpc - rec.marks[0][0]) / rec.qpc_frequency for p in poses])
-        self.poses = poses
-        rig = rec.rigs.get(poses[0].rig)
-        self.parents = rig.parents if rig else [-1] * poses[0].matrices.shape[0]
+    def __init__(self, label: str, t: np.ndarray, positions: list[np.ndarray], parents: list[int]):
+        self.label, self.t, self.positions, self.parents = label, t, positions, parents
 
     def at(self, t: float) -> np.ndarray:
-        return world_bones(self.poses[int(np.abs(self.t - t).argmin())])
+        return self.positions[int(np.abs(self.t - t).argmin())]
 
 
 def tracks(rec: ts3rec.Recording, only: set[int] | None) -> list[Track]:
@@ -47,7 +45,24 @@ def tracks(rec: ts3rec.Recording, only: set[int] | None) -> list[Track]:
         if not obj or (only and obj not in only):
             continue
         name = tied[obj].name if obj in tied else ''
-        out.append(Track(rec, obj, poses, f'0x{obj:08X} {name}'.strip()))
+        rig = rec.rigs.get(poses[0].rig)
+        out.append(Track(f'0x{obj:08X} {name}'.strip(),
+                         np.array([(p.qpc - rec.marks[0][0]) / rec.qpc_frequency for p in poses]),
+                         [world_bones(p) for p in poses],
+                         rig.parents if rig else [-1] * poses[0].matrices.shape[0]))
+    return out
+
+
+def scene_tracks(path: str) -> list[Track]:
+    """The objects of a scene tools/scene.py played: a tick is 1/30 s."""
+    z = np.load(path)
+    out = []
+    for key in z.files:
+        if key.endswith('.matrices'):
+            name = key[:-len('.matrices')]
+            m, w = z[key], z[f'{name}.world']
+            out.append(Track(name, np.arange(len(m)) / 30, [b[:, 3, :3] @ w[:3, :3] + w[3, :3] for b in m],
+                             list(z[f'{name}.parents'])))
     return out
 
 
@@ -68,7 +83,7 @@ HALF = 1.2
 
 def frame_on(tr: Track) -> np.ndarray:
     """Box center for an object: middle of its bones over the recording, floor at its lowest bone."""
-    pts = np.concatenate([world_bones(p) for p in tr.poses[::10]])
+    pts = np.concatenate(tr.positions[::10])
     lo, hi = pts.min(0), pts.max(0)
     return np.array([(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2])
 
@@ -82,9 +97,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument('--video', default='')
     ap.add_argument('--top', action='store_true')
     a = ap.parse_args(argv[1:])
-    rec = ts3rec.read(a.rec)
     only = {int(x, 16) for x in a.objects.split(',')} if a.objects else None
-    trs = tracks(rec, only)
+    trs = scene_tracks(a.rec) if a.rec.endswith('.npz') else tracks(ts3rec.read(a.rec), only)
     if not trs:
         print('no objects to draw')
         return 1

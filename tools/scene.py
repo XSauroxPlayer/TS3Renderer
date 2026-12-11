@@ -128,6 +128,7 @@ def main(argv: list[str]) -> int:
         thing = s.things[hash64(o['id']) if 'id' in o else spec['objects'].index(o) + 1]
         arrays[f'{o["name"]}.matrices'] = np.stack(frames[thing.object_id])
         arrays[f'{o["name"]}.bones'] = np.array(thing.rig.names)
+        arrays[f'{o["name"]}.parents'] = np.array(thing.rig.parents)
         arrays[f'{o["name"]}.world'] = thing.world
     np.savez_compressed(out, **arrays)
     print(f'{spec.get("ticks", 60)} ticks; bone matrices in {out}')
