@@ -56,6 +56,8 @@ constexpr uint32_t kPoseIkTable = 0x44, kIkChains = 6, kIkEntryBytes = 0x3020, k
 constexpr uint32_t kNodeIk = 7, kNodeLookAt = 9;   // indices in kRvaNodeEvaluate
 constexpr uint32_t kLookAtId = 0x40, kLookAtSlot = 0x48;   // look-at node: uint64 target object id, int32 slot bone
 constexpr uint32_t kCompVtSlotMatrix = 0x2C;       // bool __thiscall comp->vt[11](int slotBone, float out[16])
+// The animation clock in seconds, read by pose nodes (FUN_005655e0, a pet's breathing); written through a pointer.
+constexpr uint32_t kClock = 0x11CEDA8;
 // Tunables and debug switches of the pose nodes, dumped once per recording (GLOB chunk).
 constexpr uint32_t kGlobals[][2] = { { 0x1150280, 0x3C0 }, { 0x11CE7F0, 0x20 } };   // {VA, bytes}
 // RigPose (0x19B30 bytes): +0x30 rig, +0x34 LOCAL (0x30 per bone: pos, quat, scale), +0x52 uint16 bone count,
@@ -134,7 +136,7 @@ enum InsideKind : uint32_t { kInSetState, kInDriver, kInActor, kInStarted, kInPr
 
 // File: FileHeader, then chunks {uint32 tag, uint32 size, payload[size]}. Little-endian, packed.
 constexpr char kMagic[8] = {'T', 'S', '3', 'R', 'E', 'C', 0, 0};
-constexpr uint32_t kVersion = 8;
+constexpr uint32_t kVersion = 9;
 constexpr uint32_t kTagPose = 0x45534F50;  // "POSE": PoseHeader + float[nBones][16]
 constexpr uint32_t kTagRig = 0x20474952;   // "RIG ": RigHeader + raw rig head + raw bone entries + names
                                            // (per bone: uint8 length + chars, v2)
@@ -213,6 +215,7 @@ struct NodeHeader {       // written when a node's Evaluate returns, inside a tr
     uint32_t nBones;       // 0 when the pose could not be read
     uint32_t additive;     // v4: index of the ADD chunk the ctx pointed at, kNoFrame without buffer
     uint32_t tableBytes;   // v4: bytes of IK table after LOCAL, 0 when the pose has none
+    float clock;           // v9: the animation clock (kClock) when the node returned; pets' breathing reads it
 };
 struct IkChainHeader { uint32_t entry, begin, end, nGroups; float total; };
 struct IkGroupHeader { uint32_t group, begin, end, nTargets; };

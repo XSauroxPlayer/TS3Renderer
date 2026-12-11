@@ -35,7 +35,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from engine import blend, bodyshape, heading, ik, lookat, mixer, pkg, pose, slots  # noqa: E402
+from engine import blend, bodyshape, heading, ik, lookat, mixer, pets, pkg, pose, slots  # noqa: E402
 from engine import clip as clipmod  # noqa: E402
 from engine import rig as rigmod  # noqa: E402
 from engine.f32 import F  # noqa: E402
@@ -51,8 +51,10 @@ from frameblend import trees_of  # noqa: E402
 
 VT_ADDITIVE, VT_FRAME_BLEND, VT_CACHED = 0xFC2174, 0xFC21F8, 0xFC2554
 VT_PET_PASS = 0xFC2848     # 0B1DC7DC, in a pet's tree above its IK: passes its child's pose (every recorded node)
+VT_ROOT_BIND = 0xFC29A8    # 0BFF764E, below it: engine/pets.py root_bind
+VT_BREATHING = 0xFC2950    # 0BB6D0A5, a pet's breathing: engine/pets.py breathing
 VT_HEADING = 0xFC2678
-IK_WEIGHT, HEADING_ANGLE = 0x90, 0x9C     # context states: read there, left 0x80 further
+IK_WEIGHT, HEADING_ANGLE, BREATH_PHASE = 0x90, 0x9C, 0xD0     # context states: read there, left 0x80 further
 VT_BLEND, VT_OUTGOING, VT_RESET = blendtool.VT_BLEND, blendtool.VT_OUTGOING, blendtool.VT_RESET
 VT_IK_SINGLE, VT_IK_LIMBS = iktool.VT_IK_SINGLE, iktool.VT_IK_LIMBS
 VT_LOOKAT, VT_MIXER = lookattool.VT_LOOKAT, mixertool.VT_MIXER
@@ -85,6 +87,7 @@ class Engine:
         self.shape_library: bodyshape.Library | None = None
         self.game_buffers = 0
         self.undefined = self.undefined_at_root = 0
+        self.species: dict[int, tuple] | None = None
         self.aims = {(t.update, t.object_id, t.slot): t for t in rec.targets}
         self.tables = iktable.Check(rec)
         self.tables.prints = 0
@@ -130,6 +133,15 @@ class Engine:
                 self.shape_library = bodyshape.Library()
             self.shapes[obj] = bodyshape.build(self.shape_library, rig, outfit)
         return self.shapes[obj]
+
+    def breath_tuning(self, flags: int) -> tuple | None:
+        if self.species is None:
+            self.species = {}
+            for path in reversed(pkg.game_packages()):       # a later pack's entry is not wanted over Pets'
+                for e in pkg.read_index(path):
+                    if e.type == pets.SPECIES_DEFINITIONS and e.group == 0x48000000:
+                        self.species.update(pets.species_breathing(pkg.read(e)))
+        return self.species.get(flags)
 
     def rig(self, obj: int) -> rigmod.Rig:
         key = self.rig_of[obj]
@@ -252,6 +264,21 @@ class Engine:
                 return RECORDED, node.local
             self.looks[node.obj] = (node.update, start, after)
             return 'look-at', out
+        elif vt == VT_ROOT_BIND and len(kids) == 1:
+            # The root delta at the end of the pose is the game's (written below, by the clips' root motion).
+            delta = np.frombuffer(node.pose_tail, '<f4', 8)
+            return 'root bind', pets.root_bind(rig, kids[0], delta, bool(node.ctx_before[0x54] & 2))
+        elif vt == VT_BREATHING and len(kids) == 1 and node.clock is not None:
+            flags = struct.unpack_from('<I', node.raw, 0x34)[0]
+            previous = self.chained(node, BREATH_PHASE)
+            if previous == 0:       # the game draws a random phase: take the one it left
+                previous = F(np.frombuffer(node.ctx, '<f4')[(BREATH_PHASE + 0x80) // 4])
+            self.leave(node, BREATH_PHASE, previous, previous)
+            if flags & 0xCF00 == 0x100 or not node.ctx_before[0x54] & 2:
+                return 'breathing', kids[0]
+            return 'breathing', pets.breathing(rig, kids[0], node.clock, previous,
+                                               struct.unpack_from('<f', node.raw, 0x30)[0],
+                                               self.breath_tuning(flags))
         elif vt == VT_RESET:
             return 'reset', pose.rest(rig)      # FUN_005744a0: the rig's rest pose (and a mask of 0 everywhere)
         elif vt == VT_FRAME_BLEND and len(kids) == 2:

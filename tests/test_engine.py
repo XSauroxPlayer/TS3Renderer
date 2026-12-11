@@ -366,3 +366,36 @@ def test_an_outfit_mark_gives_floats_bit_for_bit():
     assert (o.object_id, o.age_gender, o.parts) == (0xAB, 0x1120, [1, 2])
     assert o.shape == (0.0, 0.52734375, 0.3359375, 0.0)
     assert o.blends == [(0x94B75DE52A66F9BE, -0.7265625)]
+
+
+def test_a_pets_root_bind_turns_by_the_poses_root_delta_unless_it_is_the_identity():
+    from engine import pets
+    from engine import rig as rigmod
+    rig = rigmod.Rig(['b__ROOT__', 'b__ROOT_bind__'], [-1, 0], [1, 2], np.zeros((2, 3), np.float32),
+                     np.tile([0, 0, 0, 1], (2, 1)), np.ones((2, 3)))
+    local = np.zeros((2, 12), np.float32)
+    local[:, 7] = 1
+    identity = np.array([0, 0, 0, 1, 0, 0, 0, 0], np.float32)
+    assert np.array_equal(pets.root_bind(rig, local, identity, True), local)
+    half = np.float32(np.sqrt(0.5))
+    delta = np.array([0, half, 0, half, 0.5, 0, 0, 0], np.float32)       # 90 degrees about y, then 0.5 along x
+    out = pets.root_bind(rig, local, delta, True)
+    assert out[1, 0:4].tolist() == [0.5, 0, 0, 0] and out[1, 4:8].tolist() == [0, half, 0, half]
+    assert np.array_equal(out[0], local[0])
+    assert np.array_equal(pets.root_bind(rig, local, delta, False), local)      # the context did not ask
+
+
+def test_species_definitions_give_each_age_and_species_its_breathing():
+    import struct
+    from engine import pets
+
+    def entry(flags, rig, clip, breath):
+        floats = [0.0] * 15
+        floats[7:10] = breath
+        return (struct.pack('<I', flags) + bytes([len(rig)]) + rig.encode() + bytes([len(clip)]) + clip.encode()
+                + struct.pack('<15f', *floats) + bytes(48))
+    data = struct.pack('<2I', 7, 2) + entry(0x108, 'aurig', '', (0.08, 0.08, 1.0)) \
+        + entry(0x320, 'acrig', 'ac_pose_neutral_x', (0.005, 0.004, 1.5))
+    table = pets.species_breathing(data)
+    assert table[0x320] == (np.float32(0.005), np.float32(0.004), np.float32(1.5))
+    assert table[0x108] == (np.float32(0.08), np.float32(0.08), np.float32(1.0))

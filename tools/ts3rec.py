@@ -25,6 +25,7 @@ TREE_HEADER = struct.Struct('<QIIfIIII')
 # qpc, thread, obj, update, enter, depth, node, vtable, ctx, pose, local, nBones
 NODE_HEADER = struct.Struct('<QIIIIIIIIIII')
 NODE_EXTRA = struct.Struct('<II')            # version 4: ADD chunk index, IK table bytes
+NODE_CLOCK = struct.Struct('<f')             # version 9: the animation clock when the node returned
 CTX_BYTES_V3, CTX_BYTES, NODE_BYTES, POSE_HEAD_BYTES, POSE_TAIL_BYTES = 0x60, 0x200, 0x400, 0x60, 0x20
 IK_CHAIN_HEADER = struct.Struct('<IIIIf')    # entry, begin, end, nGroups, total weight
 IK_GROUP_HEADER = struct.Struct('<IIII')     # group, begin, end, nTargets
@@ -102,6 +103,7 @@ class Node:
     ctx_before: bytes = b''         # version 4: evaluation context before the evaluation
     additive: int | None = None     # version 4: index in Recording.additives of the buffer the ctx pointed at
     ik: list[IkChain] = field(default_factory=list)   # version 4: the pose's IK target table after the evaluation
+    clock: float | None = None      # version 9: the animation clock (0x11CEDA8) when the node returned
 
 
 @dataclass
@@ -324,8 +326,8 @@ def _ik_table(body: bytes, at: int, end: int) -> list[IkChain]:
 def read(path: str) -> Recording:
     data = open(path, 'rb').read()
     magic, version, stamp, freq = FILE_HEADER.unpack_from(data, 0)
-    if magic != MAGIC or version not in (1, 2, 3, 4, 5, 6, 7, 8):
-        raise ValueError(f'{path}: not a version 1-8 .ts3rec file')
+    if magic != MAGIC or version not in range(1, 10):
+        raise ValueError(f'{path}: not a version 1-9 .ts3rec file')
     pose_data = POSE_HEADER.size + (POSE_UPDATE.size if version >= 3 else 0)
     rec = Recording(stamp, freq)
     pos = FILE_HEADER.size
@@ -352,10 +354,13 @@ def read(path: str) -> Recording:
         elif tag == TAG_NODE:
             h = NODE_HEADER.unpack_from(body, 0)
             at = NODE_HEADER.size
-            additive, table_bytes, ctx_before = NO_FRAME, 0, b''
+            additive, table_bytes, ctx_before, clock = NO_FRAME, 0, b'', None
             if version >= 4:
                 additive, table_bytes = NODE_EXTRA.unpack_from(body, at)
                 at += NODE_EXTRA.size
+                if version >= 9:
+                    clock, = NODE_CLOCK.unpack_from(body, at)
+                    at += NODE_CLOCK.size
                 ctx_before, at = body[at:at + CTX_BYTES], at + CTX_BYTES
             ctx_bytes = CTX_BYTES if version >= 4 else CTX_BYTES_V3
             ctx, at = body[at:at + ctx_bytes], at + ctx_bytes
@@ -365,7 +370,7 @@ def read(path: str) -> Recording:
             local = np.frombuffer(body, '<f4', h[11] * 12, at).reshape(h[11], 12)
             at += h[11] * 48
             rec.nodes.append(Node(*h[:10], ctx=ctx, raw=raw, pose_head=head, pose_tail=tail, local=local,
-                                  ctx_before=ctx_before, additive=None if additive == NO_FRAME else additive,
+                                  ctx_before=ctx_before, additive=None if additive == NO_FRAME else additive, clock=clock,
                                   ik=_ik_table(body, at, at + table_bytes)))
         elif tag == TAG_ADDITIVE:
             index, update, buffer, n = ADDITIVE_HEADER.unpack_from(body, 0)

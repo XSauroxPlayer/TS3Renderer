@@ -345,6 +345,7 @@ void RecordNode(const UpdateCtx* u, int which, uint32_t enter, uint32_t depth, v
     h.ctx = (uint32_t)(uintptr_t)ctx;
     h.pose = (uint32_t)(uintptr_t)pose;
     h.additive = kNoFrame;
+    SafeCopy(&h.clock, (const void*)(uintptr_t)kClock, sizeof(h.clock));
     BYTE fixed[kCtxBytes + kPoseHeadBytes + kPoseTailBytes] = {};
     if (ctx)
         for (uint32_t at = 0; at < kCtxBytes; at += 0x80) SafeCopy(fixed + at, (BYTE*)ctx + at, 0x80);
