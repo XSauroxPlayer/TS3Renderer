@@ -23,6 +23,14 @@ controllato sulla registrazione `20261201-152529_clips.ts3rec` (formato 3, Pablo
   Il motore usa così le proprie pose: sulla registrazione `child`, 1516 cache su 1520 (le altre 4 sono di prima
   della registrazione).
 
+- **Gli alberi valutati sono quelli della simulazione** (`python tools/treematch.py <rec>`: su tutte le
+  registrazioni, ogni albero non in cache uguale nodo per nodo, campi serializzati compresi, alla memoria dei nodi
+  registrati). Il record `TREE` del fotogramma S porta l'albero di S − 1 (`cur`) e quello di S (`prev`). La chiave
+  di un clip nel record è tipo, gruppo, istanza; nel nodo istanza, tipo, gruppo. Le due quote della miscela sono
+  `1 − interp` e `interp` del record. Il miscelatore valuta gli strati solo fino al primo senza maschera (una clip
+  senza maschera di tracce, o un nodo che non ne ha nessuna sotto; il Reset ne ha una): gli strati sotto (spesso le
+  pose tenute a priorità 6000) restano nel record ma non vengono valutati.
+
 Conseguenza: **il tempo di clip non scorre in modo continuo**. Ogni albero porta il tempo di clip del suo
 fotogramma di simulazione (sempre un multiplo di 1/30 s, a meno dell'arrotondamento float32); la posa disegnata è
 la miscela di due pose intere secondo `interp`.
