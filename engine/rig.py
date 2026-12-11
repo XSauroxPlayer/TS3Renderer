@@ -40,6 +40,15 @@ class Rig:
     def index(self, name: str) -> int:
         return self.names.index(name)
 
+    def bone_index(self, name: str) -> int:
+        """The bone of that name, case ignored, or -1 (the game looks bones up by the hash of the lower-case
+        name, Rig::BoneIndexByHash)."""
+        if not hasattr(self, '_by_name'):
+            self._by_name = {}
+            for i, n in enumerate(self.names):
+                self._by_name.setdefault(n.lower(), i)
+        return self._by_name.get(name.lower(), -1)
+
 
 def read(data: bytes) -> Rig:
     major, _minor, n = struct.unpack_from('<III', data, 0)

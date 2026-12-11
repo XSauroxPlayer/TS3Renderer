@@ -302,3 +302,14 @@ def test_the_mixer_weighs_a_layers_ik_groups_by_what_the_layers_before_left():
     blended = iktargets.table()
     iktargets.blend_in(blended, src, np.float32(0.25))      # a two-clip blend weighs only the group
     assert blended[0].groups[0].weight == np.float32(0.25) and blended[0].groups[0].targets[0].weight == 0.5
+
+
+def test_a_clips_ik_table_names_actors_and_bones_the_simulation_turns_into_records():
+    from engine import iktargets
+    from engine import rig as rigmod
+    from engine import pkg as pkgmod
+    chair = rigmod.Rig(['root', '_IKtarget_sitTemplate_butt'], [-1, 0], [0, 0], np.zeros((2, 3)),
+                       np.tile([0, 0, 0, 1], (2, 1)), np.ones((2, 3)))
+    table = [[(0, 'x', 'missing'), (1, 'chair', '_IKtarget_sitTemplate_butt')], [(0, 'nobody', 'root')]]
+    actors = {pkgmod.fnv32('x'): 5, pkgmod.fnv32('chair'): 9}
+    assert iktargets.clip_records(table, actors, {9: chair}, 3) == [[(5, -1, 0), (9, 1, 1)], [(0, -1, 0)], []]

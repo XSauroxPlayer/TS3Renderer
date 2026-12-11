@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from . import f32, ik
+from . import f32, ik, pkg
 from . import rig as rigmod
 from .f32 import F
 
@@ -164,3 +164,21 @@ def blend_in(dst: list[ik.Request], src: list[ik.Request], weight) -> None:
         for g in request.groups:
             append(dst, c, ik.Group(g.targets, g.offset_pos, g.offset_quat, F(g.weight) * F(weight), g.weight_sum,
                                     g.mask))
+
+
+def clip_records(ik_table: list[list[tuple[int, str, str]]], actors: dict[int, int], rigs: dict[int, rigmod.Rig],
+                 chains: int) -> list[list[tuple[int, int, int]]]:
+    """The records the simulation side gives a clip node (FUN_005695a0), per chain in the clip's table order:
+    (object bound to the Jazz actor the target names, index of the slot bone in that object's rig, N).
+    `ik_table` is engine.clip.ik_table of the clip, `actors` {FNV32 of the actor name: object id} of the driver
+    that plays it, `rigs` {object id: rig}. An actor nobody bound gives object 0, a bone the rig lacks slot -1."""
+    out = []
+    for c in range(chains):
+        records = []
+        for n, actor, slot in ik_table[c] if c < len(ik_table) else ():
+            object_id = actors.get(pkg.fnv32(actor), 0)
+            rig = rigs.get(object_id)
+            bone = rig.bone_index(slot) if rig is not None else -1
+            records.append((object_id, bone, n))
+        out.append(records[:RECORDS])
+    return out

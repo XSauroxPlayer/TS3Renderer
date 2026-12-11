@@ -167,6 +167,15 @@ float32 nell'ordine di operazioni del gioco e usa le istruzioni `rsqrtss`/`rcpss
   origine dello slot per la matrice mondo dell'oggetto, `s.w*W3 + ((s.x*W0 + s.y*W1) + s.z*W2)`, più la posizione
   del Sim per -1, poi ruotata con l'inverso del quaternione mondo del Sim (`t = q×v + w·v`, `(q×t)*2 + v`).
   Quaternione: `unit(inv ⊗ unit(Qoggetto ⊗ unit(Qslot ⊗ bersaglio)))`, i quaternioni presi dalle matrici.
+- **I record del nodo clip** (lato simulazione, `FUN_005695a0`; `engine/clip.py: ik_table`,
+  `engine/iktargets.py: clip_records`, `python tools/cliprecords.py <rec>`): la risorsa del clip ha una tabella IK
+  (secondo scostamento dell'intestazione) con, per catena, bersagli `{N, attore, slot}` (due nomi da 512 byte). I
+  record seguono quell'ordine: oggetto = quello legato all'attore Jazz con quel nome (`SetActor` del driver che
+  suona il clip: `x` il Sim, `computer`, `chair`...), slot = indice dell'osso con quel nome nel rig dell'oggetto,
+  N com'è. Un clip suonato fuori da Jazz (le scale, `a2o_stairs_up_*`, del percorso) ha ogni attore (`y`, `z`,
+  `x1`) sul Sim stesso. Su tutte le registrazioni nessun record diverso; restano sconosciuti i legami fatti prima
+  della registrazione (`chairLiving` del divano) e il rig di un oggetto mai disegnato con una posa. Non visti:
+  gli `slots` e i `suffixes` del nodo Play, che riassegnano i bersagli.
 - **Dal clip ai gruppi** (`FUN_0054e950`; `engine/iktargets.py`, `python tools/iktargets.py <rec>`): 51.200
   valutazioni di nodi clip su tutte le registrazioni, tabella identica al bit. Il nodo clip ha per catena 11 record
   `{id oggetto, osso dello slot, N}` (+0x28, 0x10 byte ciascuno), scritti dal lato simulazione. Per catena un

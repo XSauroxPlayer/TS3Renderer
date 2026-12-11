@@ -163,3 +163,25 @@ def read(data: bytes) -> Clip:
         clip.tracks.setdefault(track, {})[kind] = Curve(kind, np.array(frames, np.int32), decoded,
                                                         (np.array(flags) & NO_BLEND) != 0)
     return clip
+
+
+def ik_table(data: bytes) -> list[list[tuple[int, str, str]]]:
+    """The clip's IK slot table (ClipIKInfo, at the header's second offset): per rig IK chain, its targets as
+    (index N, actor name, slot name), the slot a bone of that actor's rig. Each block is u32 count, then u32
+    offsets from after the count; a chain block starts with 0x7E7E7E7E, a target is u32 N and two 512-byte
+    zero-terminated names."""
+    at = _rel(data, 16)
+    if not at:
+        return []
+    count = struct.unpack_from('<i', data, at)[0]
+    chains = []
+    for c in range(count):
+        chain = at + 4 + struct.unpack_from('<I', data, at + 4 + 4 * c)[0]
+        n = struct.unpack_from('<i', data, chain + 4)[0]
+        targets = []
+        for k in range(n):
+            t = chain + 8 + struct.unpack_from('<I', data, chain + 8 + 4 * k)[0]
+            name = lambda o: data[o:data.index(b'\0', o)].decode('ascii', 'replace')
+            targets.append((struct.unpack_from('<i', data, t)[0], name(t + 4), name(t + 4 + 512)))
+        chains.append(targets)
+    return chains
