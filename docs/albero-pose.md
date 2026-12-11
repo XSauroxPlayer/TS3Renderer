@@ -167,6 +167,18 @@ float32 nell'ordine di operazioni del gioco e usa le istruzioni `rsqrtss`/`rcpss
   origine dello slot per la matrice mondo dell'oggetto, `s.w*W3 + ((s.x*W0 + s.y*W1) + s.z*W2)`, più la posizione
   del Sim per -1, poi ruotata con l'inverso del quaternione mondo del Sim (`t = q×v + w·v`, `(q×t)*2 + v`).
   Quaternione: `unit(inv ⊗ unit(Qoggetto ⊗ unit(Qslot ⊗ bersaglio)))`, i quaternioni presi dalle matrici.
+- **Dal clip ai gruppi** (`FUN_0054e950`; `engine/iktargets.py`, `python tools/iktargets.py <rec>`): 51.200
+  valutazioni di nodi clip su tutte le registrazioni, tabella identica al bit. Il nodo clip ha per catena 11 record
+  `{id oggetto, osso dello slot, N}` (+0x28, 0x10 byte ciascuno), scritti dal lato simulazione. Per catena un
+  gruppo: scostamento = osso `slotOffset` del clip, peso 1 se la catena ha quell'osso, maschera = osso `slotInfo`.
+  Un record con oggetto e slot diventa un bersaglio se l'osso `Info<N+1>` ha posizione z **positiva** (per la
+  maschera d'ossa del clip, se c'è): la soglia 2^-16 della specifica vale solo nel nodo IK, mentre il nodo clip
+  tiene anche 5,2e-8 (computer). Peso = quella z, rotazione = quella dell'osso Info, posizione 0. **Bersagli
+  mondo:** se il rig ha `world_offset` e il record nomina il Sim stesso con slot `rootWorld`, `L_footWorld` o
+  `R_footWorld`, il bersaglio è quell'osso del clip, più il buffer additivo (posizione e scala sommate,
+  quaternione sommato e normalizzato con `rsqrtss` e un passo di Newton, norma `((w² + y²) + z²) + x²` sopra
+  1e-12), composto con `world_offset` (`FUN_0054cbf0`), su oggetto 0 e slot -1: dove il clip mette radice e piedi.
+  Non visto: il bersaglio scartato perché il gioco non trova l'oggetto.
 - **Che cos'è lo slot** (`engine/slots.py`, `python tools/slots.py <rec>`): l'indice di un osso del rig
   dell'oggetto, non uno slot della RSLT. La matrice dello slot (`comp->vt[0x2C]`) è quella dell'osso, nello spazio
   del modello, nell'ultima posa con cui l'oggetto è stato disegnato prima dell'aggiornamento. Per un oggetto che si

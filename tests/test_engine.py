@@ -264,3 +264,22 @@ def test_a_target_slot_is_a_bone_of_the_object_in_its_current_pose():
     assert scene.resolve(7, 3) is None              # no such bone: the component answers false
     scene.drawn(7, world, model[::-1].copy())       # drawn again: the new pose counts
     assert np.array_equal(scene.resolve(7, 2)[1], model[0])
+
+
+def test_a_clip_node_turns_its_records_into_ik_groups():
+    from engine import iktargets
+    from engine import rig as rigmod
+    rig = rigmod.Rig(['a', 'L_Info1', 'L_Info2', 'off', 'info'], [-1, 0, 0, 0, 0], [0] * 5,
+                     np.zeros((5, 3)), np.tile([0, 0, 0, 1], (5, 1)), np.ones((5, 3)),
+                     [rigmod.IkChain([0], [1, 2] + [-1] * 9, -1, 4, 3, 1)])
+    local = np.zeros((5, 12), np.float32)
+    local[:, 7] = 1
+    local[2, 2], local[2, 4:8] = 0.5, (0, 1, 0, 0)     # Info2: weight 0.5, its rotation is the target's
+    local[3, 0:3] = (1, 2, 3)                           # slotOffset
+    records = [[(7, 4, 0), (9, 5, 1), (0, -1, 0)]]      # the self record's Info1 weighs 0: dropped
+    g = iktargets.clip_groups(rig, local, records, own=7)[0]
+    assert [(t.object_id, t.slot, t.info, float(t.weight)) for t in g.targets] == [(9, 5, 2, 0.5)]
+    assert list(g.targets[0].quat) == [0, 1, 0, 0] and list(g.offset_pos) == [1, 2, 3]
+    assert g.mask == 4 and g.weight == 1 and g.weight_sum == np.float32(0.5)
+    local[2, 2] = 0
+    assert iktargets.clip_groups(rig, local, records, own=7) == {}     # no weight: no group
