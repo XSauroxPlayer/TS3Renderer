@@ -13,7 +13,15 @@ controllato sulla registrazione `20261201-152529_clips.ts3rec` (formato 3, Pablo
 - I due alberi stanno sotto un miscelatore fisso (tipo D4E4CCF8) con pesi `1 - interp` e `interp`. La valutazione è
   `nodo->vt[2](ctx, posa)`; poi `FUN_00573430` costruisce le matrici.
 - La posa di un fotogramma di simulazione viene messa in cache: quando c'è, al posto dell'albero viene valutato un
-  nodo B3F291F8 che la copia.
+  nodo B3F291F8 che la copia. Quale fotogramma (misurato, `tools/compare.py`):
+  - un aggiornamento con fotogramma F valuta prima da soli gli alberi dei fotogrammi arrivati dall'ultimo
+    aggiornamento: F, oppure F − 1 e F;
+  - poi valuta la miscela di F − 1 (figlio 0) e F (figlio 1); dove c'è la cache, ogni figlio è l'uscita
+    dell'ultimo albero di quel fotogramma;
+  - un fotogramma rimandato sostituisce il vecchio.
+
+  Il motore usa così le proprie pose: sulla registrazione `child`, 1516 cache su 1520 (le altre 4 sono di prima
+  della registrazione).
 
 Conseguenza: **il tempo di clip non scorre in modo continuo**. Ogni albero porta il tempo di clip del suo
 fotogramma di simulazione (sempre un multiplo di 1/30 s, a meno dell'arrotondamento float32); la posa disegnata è
@@ -244,7 +252,10 @@ float32 nell'ordine di operazioni del gioco e usa le istruzioni `rsqrtss`/`rcpss
   o la 0 di un rig con una sola catena) con peso < 1: terza coordinata per il peso. Costanti a `0x1150620..34`.
 
 **Nodo sguardo** (`FUN_00559360`; `engine/lookat.py`, `python tools/lookat.py <rec>`): 2092 valutazioni, stato
-nel contesto e ossa identici al bit. Cambia solo i quaternioni di `b__Neck__`, `b__Head__`, `b__LeftEye__` e
+nel contesto e ossa identici al bit. Lo stato passa da un aggiornamento all'altro come quello degli altri nodi
+(sotto, "Contesto di valutazione"). Il bersaglio: lo slot su un oggetto disegnato si trova come quello dell'IK
+(`engine/slots.py`), la matrice di mondo dell'oggetto è dove il percorso lo mette al momento (un Sim che cammina e non
+viene più disegnato è altrove rispetto all'ultima posa). Cambia solo i quaternioni di `b__Neck__`, `b__Head__`, `b__LeftEye__` e
 `b__RightEye__`. Le ossa sono cercate per nome al caricamento del rig (`FUN_0057b6e0`: `b__Spine1__` a rig+0xBC,
 collo +0xC0, testa +0xC4, `b__EyeArea__` +0xCC, occhi +0xD0 e +0xD4; senza `b__Neck__` il rig usa
 `b__Neck0..3__` e `FUN_00556550`, mai visto). Passi:
@@ -318,7 +329,15 @@ Contesto di valutazione: +0x00 matrice mondo dell'oggetto, +0x40 rig, +0x44 comp
 oggetti per id (`vt[0](idLo, idHi)` rende il componente), +0x4C buffer additivo, +0x50 dt, +0x54 flag, +0x60 stato
 dei nodi dell'aggiornamento precedente, +0xE0 stato scritto da questo aggiornamento (stessa disposizione, 0x80
 byte dopo), +0x160 byte "stato scritto". L'IK legge il suo peso precedente a +0x90 e scrive il nuovo a +0x110; lo
-sguardo legge +0x60..+0x80 e scrive +0xE0..+0x100.
+sguardo legge +0x60..+0x80 e scrive +0xE0..+0x100; il heading legge l'angolo a +0x9C e lo scrive a +0x11C.
+
+Come passa lo stato (misurato su IK, heading e sguardo, su tutte le registrazioni; `tools/compare.py` lo usa):
+
+- ogni nodo di un aggiornamento legge lo stato lasciato dall'ultimo nodo dello stesso tipo nell'aggiornamento
+  precedente dell'oggetto; i nodi dello stesso aggiornamento non si vedono a vicenda;
+- la metà "scritta" riparte da 0 in ogni aggiornamento che valuta un albero, quindi se nel precedente il nodo non
+  c'era (il heading compare e scompare) lo stato è 0;
+- un aggiornamento con sole pose in cache non valuta alberi e lascia il contesto com'è: conta come se non ci fosse.
 
 ## Campionamento della clip (identico al bit)
 
