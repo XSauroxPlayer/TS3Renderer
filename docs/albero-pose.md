@@ -467,8 +467,8 @@ di oggetto (Sim, animale, oggetto: vedi sopra). Ogni nodo della catena pesa 1. I
 Verifica: `python tools/simtree.py <file.ts3rec> <id oggetto>`. Nei fotogrammi in cui `tools/sequence.py` dà gli
 strati, l'albero costruito è il record TREE campo per campo. Su sit, frigo, i due abbracci, i due bambini, gatto e
 cane (17 oggetti in tutto, da 400 a 580 fotogrammi ciascuno) non c'è nessuna differenza. I soli ingressi che
-mancano sono un attore legato prima della registrazione (`chairLiving`) e il rig di un oggetto mai disegnato in
-posa (il divano, un oggetto del bambino).
+mancano, nella seduta `182612_sit`, sono un attore legato prima della registrazione (`chairLiving`) e il rig del
+divano, mai disegnato in posa.
 
 ## Dal nodo Play di Jazz alla richiesta (FUN_007f8dc0)
 

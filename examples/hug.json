@@ -1,0 +1,220 @@
+{
+ "seed": 1,
+ "ticks": 150,
+ "objects": [
+  {
+   "name": "A",
+   "rig": "auRig",
+   "kind": "sim",
+   "position": [
+    832.06,
+    16.254,
+    1714.509
+   ],
+   "facing": [
+    -0.8489,
+    0.0,
+    -0.5285
+   ]
+  },
+  {
+   "name": "B",
+   "rig": "auRig",
+   "kind": "sim",
+   "position": [
+    830.22,
+    16.254,
+    1713.285
+   ],
+   "facing": [
+    0.798,
+    0.0,
+    0.6027
+   ]
+  }
+ ],
+ "drivers": [
+  {
+   "name": "social",
+   "machine": "0x559FB38B089A635E"
+  }
+ ],
+ "script": [
+  {
+   "tick": 0,
+   "driver": "social",
+   "do": "set_param",
+   "param": "0xA4B47A06",
+   "value": 1
+  },
+  {
+   "tick": 0,
+   "driver": "social",
+   "do": "set_param",
+   "param": "0x1DC85DFC",
+   "value": "0xA4135FF7"
+  },
+  {
+   "tick": 0,
+   "driver": "social",
+   "do": "set_param",
+   "param": "0xCFC7A746",
+   "value": "0x6377188C"
+  },
+  {
+   "tick": 0,
+   "driver": "social",
+   "do": "set_param",
+   "param": "0x4FF5CB95",
+   "value": "0xB976E27E"
+  },
+  {
+   "tick": 0,
+   "driver": "social",
+   "do": "set_param",
+   "param": "0xC141335B",
+   "value": "0xE7B516CC"
+  },
+  {
+   "tick": 0,
+   "driver": "social",
+   "do": "set_param",
+   "param": "0x9851FA66",
+   "value": "0xD7C763FD"
+  },
+  {
+   "tick": 0,
+   "driver": "social",
+   "do": "set_actor",
+   "actor": "x",
+   "object": "A"
+  },
+  {
+   "tick": 0,
+   "driver": "social",
+   "do": "set_param",
+   "param": "0x7C3E1811",
+   "value": "0x3A256B2B"
+  },
+  {
+   "tick": 0,
+   "driver": "social",
+   "do": "set_param",
+   "param": "0x75D26C07",
+   "value": "0x6377188C"
+  },
+  {
+   "tick": 0,
+   "driver": "social",
+   "do": "set_param",
+   "param": "0x6A1B69A4",
+   "value": "0xB976E27E"
+  },
+  {
+   "tick": 0,
+   "driver": "social",
+   "do": "set_param",
+   "param": "0x22E379C2",
+   "value": "0xE7B516CC"
+  },
+  {
+   "tick": 0,
+   "driver": "social",
+   "do": "set_param",
+   "param": "0xA04E711B",
+   "value": "0xD7C763FD"
+  },
+  {
+   "tick": 0,
+   "driver": "social",
+   "do": "set_actor",
+   "actor": "y",
+   "object": "B"
+  },
+  {
+   "tick": 0,
+   "driver": "social",
+   "do": "set_param",
+   "param": "0xF485EF51",
+   "value": "0x6377188C"
+  },
+  {
+   "tick": 0,
+   "driver": "social",
+   "do": "set_param",
+   "param": "0x16B991FC",
+   "value": "0x6377188C"
+  },
+  {
+   "tick": 0,
+   "driver": "social",
+   "do": "set_param",
+   "param": "0x5BA2C493",
+   "value": "0x6377188C"
+  },
+  {
+   "tick": 0,
+   "driver": "social",
+   "do": "set_param_string",
+   "param": "0x16A305CD",
+   "text": "Neutral"
+  },
+  {
+   "tick": 0,
+   "driver": "social",
+   "do": "set_param_string",
+   "param": "0x16A305CC",
+   "text": "Neutral"
+  },
+  {
+   "tick": 0,
+   "driver": "social",
+   "do": "enter_state",
+   "actor": "x",
+   "state": "0x8D31B469"
+  },
+  {
+   "tick": 0,
+   "driver": "social",
+   "do": "enter_state",
+   "actor": "y",
+   "state": "0x8D31B469"
+  },
+  {
+   "tick": 0,
+   "driver": "social",
+   "do": "set_param_string",
+   "param": "0x44DC48DE",
+   "text": "a2a_soc_Neutral_FriendlyHug_Friendly_Neutral_x"
+  },
+  {
+   "tick": 0,
+   "driver": "social",
+   "do": "set_param_string",
+   "param": "0x44DC48DF",
+   "text": "a2a_soc_Neutral_FriendlyHug_Friendly_Neutral_y"
+  },
+  {
+   "tick": 0,
+   "driver": "social",
+   "do": "request_state",
+   "actor": "x",
+   "state": "0x5EC025C8",
+   "flags": 64
+  },
+  {
+   "tick": 0,
+   "driver": "social",
+   "do": "request_state",
+   "actor": "y",
+   "state": "0x5EC025C8",
+   "flags": 98
+  },
+  {
+   "tick": 19,
+   "do": "unbridge",
+   "driver": "social",
+   "actor": "y"
+  }
+ ]
+}

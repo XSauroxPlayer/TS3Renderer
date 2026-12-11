@@ -22,8 +22,11 @@ gioco: driver Jazz → tracce (`engine/driver.py`, `engine/sequence.py`), tracce
 (`engine/simtree.py`, `tools/simtree.py`), albero di pose → posa disegnata (`engine/poser.py`,
 `tools/posercheck.py`, che esegue ogni aggiornamento registrato partendo dai soli alberi della simulazione).
 
-Manca ancora lo strumento per i modder: un comando che riproduce una scena di una mod lungo quella catena, e un
-visualizzatore. È il prossimo passo.
+`tools/scene.py` riproduce una scena lungo quella catena senza il gioco: gli oggetti, le macchine a stati Jazz
+che gli script guiderebbero e le chiamate degli script tick per tick (`examples/hug.json`, due Sim che si
+abbracciano). Scrive le matrici delle ossa di ogni oggetto per tick. Quello che il gioco deciderebbe altrove ha un
+valore predefinito: il caso da un seme, niente percorso, nessuno sguardo se non richiesto. Mancano ancora un
+visualizzatore con le mesh vere e un caso reale di mod.
 
 ## Requisiti
 
@@ -42,6 +45,7 @@ pip install -r requirements.txt
 python -m pytest -q tests                      # senza gioco
 python tools/compare.py <registrazione.ts3rec> # motore contro gioco su una registrazione, nodo per nodo
 python tools/posercheck.py <registrazione.ts3rec>   # le pose disegnate dai soli alberi della simulazione
+python tools/scene.py examples/hug.json             # una scena giocata dal solo motore: matrici delle ossa per tick
 python tools/bodyshape.py <registrazione.ts3rec>
 ```
 

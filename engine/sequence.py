@@ -38,6 +38,7 @@ class Out:
     step: F = ZERO
     mirrored: bool = False
     mask: object = None
+    source: object = field(default=None, compare=False, repr=False)    # the clip controller that wrote it
 
 
 class Clip:
@@ -78,7 +79,7 @@ class Clip:
         """0x569A30. Writing the node takes the seconds played since the last one."""
         step, self.unwritten = self.unwritten, ZERO
         return Out('clip', key=self.key, time=self.duration - self.local if self.backwards else self.local,
-                   step=step, mirrored=self.mirrored, mask=self.mask)
+                   step=step, mirrored=self.mirrored, mask=self.mask, source=self)
 
 
 class Hold:
