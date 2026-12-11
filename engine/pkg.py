@@ -13,8 +13,28 @@ import os
 import struct
 from dataclasses import dataclass
 
-GAME_ROOT = os.environ.get('TS3_ROOT', r'D:\Giochi\Electronic Arts')
 BASE = 'The Sims 3'
+
+
+def _installed_root() -> str:
+    r"""The folder holding "The Sims 3" and its packs: TS3_ROOT, else the parent of the base game's install folder
+    from the registry (HKLM\SOFTWARE\WOW6432Node\Sims\The Sims 3, "Install Dir"), else the default EA folder."""
+    if os.environ.get('TS3_ROOT'):
+        return os.environ['TS3_ROOT']
+    try:
+        import winreg
+        for view in (r'SOFTWARE\WOW6432Node\Sims\The Sims 3', r'SOFTWARE\Sims\The Sims 3'):
+            try:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, view) as key:
+                    return os.path.dirname(os.path.normpath(winreg.QueryValueEx(key, 'Install Dir')[0]))
+            except OSError:
+                continue
+    except ImportError:             # not Windows: set TS3_ROOT
+        pass
+    return r'C:\Program Files (x86)\Electronic Arts'
+
+
+GAME_ROOT = _installed_root()
 USER_ROOT = os.environ.get('TS3_USER', os.path.join(os.path.expanduser('~'), 'Documents', 'Electronic Arts', BASE))
 
 CLIP = 0x6B20C4F3

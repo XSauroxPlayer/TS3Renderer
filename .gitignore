@@ -1,3 +1,5 @@
 out/
 __pycache__/
 *.pyc
+CLAUDE.local.md
+*.ts3rec

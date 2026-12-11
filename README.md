@@ -1,12 +1,68 @@
 # TS3Renderer
 
-Strumento offline per implementare correttamente le animazioni di The Sims 3 tra Sim, creature e oggetti: registra
-dal gioco vero le pose di ogni attore, le riproduce con una replica della pipeline di animazione del motore e le mostra
-e misura senza aprire il gioco.
+[Italiano](README.it.md)
 
-Stato: F1 completa e verificata in gioco. F2 in corso: la clip pura sul corpo del Sim coincide con il gioco (0,1-0,2 cm, 0,3-0,6°), vedi `docs/motore.md`. Design in `docs/spec/2026-12-01-design.md`, registratore in `docs/registratore.md`. F3 in corso: il driver Jazz riprodotto (`engine/driver.py`) coincide col gioco in play, turni e aggiornamenti su 45 driver di sette registrazioni (sedersi, viso, idle, frigo, trasporto, tre abbracci, uno con un bambino, clip di oggetti), anche con le varianti d'età dei clip e con i clip suonati prima della registrazione, vedi `docs/jazz.md`; ultimo passaggio di consegne in `docs/handoff/2026-12-11-f4-ik-slot.md`. Verso F4 (usare il motore sulle mod): l'IK verso gli oggetti si calcola ora dalle sole risorse e dalle chiamate Jazz, identico al gioco su tutte le registrazioni (slot = ossa del rig dell'oggetto, tabella IK dal clip fino al nodo IK, `engine/slots.py`, `engine/iktargets.py`). La forma del corpo (buffer additivo) si calcola dai capi e dai cursori del viso (`engine/bodyshape.py`): ossa del corpo identiche al bit, viso entro 5e-8 finché la sonda non registra i valori veri.
+[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/xsauroxplayer)
 
-## Regole
-- Con l'utente si parla in italiano; codice, commenti e commit in inglese.
-- Git solo locale: niente remote.
-- Nessuna risorsa del gioco nel repo: si legge dall'installazione (`D:\Giochi\Electronic Arts\The Sims 3`).
+An offline replica of The Sims 3's animation engine, built to fix animations between Sims, pets and objects in mods
+without starting the game. It records what the real game computes (TS3W.exe 1.67), replays the same pipeline in
+Python and compares the two, bone by bone, to the bit.
+
+## Status
+
+On every recording made so far (sitting, computer, carrying, fridge, hugs, a child, a dog, a cat) the engine gives
+the game's bone matrices **bit for bit**: clip sampling, blends, mixer, additive body shape, IK onto object slots,
+look-at, heading, cached frames, and the pets' own nodes (breathing, root bind). What still comes from the game is
+input, not computation: routing, the script's choices (what a Sim looks at), draw timing, and a few pet pieces
+(pets' look-at, one heading mode). `docs/albero-pose.md` lists every node and rule, with the game function it comes
+from.
+
+Not there yet: the tool modders will want, a command that plays a scene of a mod (script calls → Jazz driver →
+tracks → pose tree → bones) and a viewer. That is the next step.
+
+## Requirements
+
+- Windows, Python 3.12+ with `numpy` (`pip install -r requirements.txt`). `engine/f32.py` runs the x86 `rsqrtss` /
+  `rcpss` instructions themselves, so the engine needs an x86-64 CPU.
+- The Sims 3 installed. Resources are read from the installed packages, never copied: the folder is found from the
+  registry, or set `TS3_ROOT` to the folder holding `The Sims 3` and its packs. `TS3_USER` overrides the Documents
+  folder (for mods).
+- To record: Visual Studio 2022 (C++ x86) for the recorder, .NET SDK and s3pe for the script probe (see
+  [CONTRIBUTING.md](CONTRIBUTING.md)).
+
+## Quick start
+
+```
+pip install -r requirements.txt
+python -m pytest -q tests                      # no game needed
+python tools/compare.py <recording.ts3rec>     # engine against game on a recording
+python tools/bodyshape.py <recording.ts3rec>   # a Sim's body shape from its outfit
+```
+
+Recordings are `.ts3rec` files written by the recorder in `Documents\Electronic Arts\The Sims 3\TS3Rec`. They hold
+data computed by the game, so they are not shared here: make your own (`docs/registratore.md`).
+
+## Layout
+
+| Folder | What |
+|---|---|
+| `engine/` | the replica: packages, clips, rigs, pose nodes, IK, look-at, Jazz driver, body shape, pets |
+| `tools/` | recording reader (`ts3rec.py`), comparisons with the game, builds of the recorder and probe |
+| `native/recorder/` | `TS3Rec.asi`, the in-game recorder (C++, MinHook) |
+| `src/TS3RendererProbe/` | script mod with the console commands that start recordings and golden scenes |
+| `docs/` | how each part of the engine works, in Italian (`albero-pose.md`, `jazz.md`, `registratore.md`, ...) |
+| `tests/` | unit tests, no game needed |
+
+## Contributing
+
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). The rule that keeps the engine honest: every
+change is checked against the game, to the bit, and says which game function it reproduces.
+
+## License
+
+MIT, see [LICENSE](LICENSE). MinHook (`third_party/minhook`) has its own BSD license. The Sims 3 and its data belong
+to their rights holders; nothing of the game is included.
+
+## Support
+
+If this tool helps you, you can support the work on [Ko-fi](https://ko-fi.com/xsauroxplayer).

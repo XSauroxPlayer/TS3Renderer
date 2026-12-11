@@ -6,7 +6,7 @@ pacchetti del gioco (letti dalla cartella di installazione, mai copiati nel repo
 ## Pezzi
 
 - `engine/pkg.py`: indice dei pacchetti del gioco (base Delta, base Full, poi ogni EP/SP; vince il primo), RefPack,
-  FNV. Cartella del gioco da `TS3_ROOT`, default `D:\Giochi\Electronic Arts`. Tutto il gioco in 0,8 s: 34.792 clip,
+  FNV. Cartella del gioco da `TS3_ROOT`, altrimenti dal registro. Tutto il gioco in 0,8 s: 34.792 clip,
   2.847 rig.
 - `engine/rig.py`: rig in chiaro (0x8EAF13DE). Il rig adulto D057FCC534C1BCBB letto dai pacchetti è identico a
   quello in memoria del gioco: stesse 257 ossa, stesso ordine e stessi genitori, stesse lunghezze delle ossa.

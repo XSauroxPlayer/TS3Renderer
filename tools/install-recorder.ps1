@@ -1,7 +1,13 @@
 # Copies out\TS3Rec.asi into the game's Game\Bin (loaded at start by the ASI loader, wininet.dll) and, when built,
 # out\TS3RendererProbe.package into Mods\Packages\TS3Renderer; -Remove takes both away. Refuses while TS3W.exe runs.
 # Nothing else in the game or Mods folders is touched.
-param([switch]$Remove, [string]$GameBin = $(if ($env:TS3_GAME_BIN) { $env:TS3_GAME_BIN } else { 'D:\Giochi\Electronic Arts\The Sims 3\Game\Bin' }))
+param([switch]$Remove, [string]$GameBin = $env:TS3_GAME_BIN)
+if (-not $GameBin) {
+    # The base game's install folder from the registry (as the game's own launcher writes it).
+    $key = Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Sims\The Sims 3' -ErrorAction SilentlyContinue
+    if ($key) { $GameBin = Join-Path $key.'Install Dir' 'Game\Bin' }
+}
+if (-not $GameBin) { throw 'Game\Bin of The Sims 3 not found: pass -GameBin or set TS3_GAME_BIN' }
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 if (Get-Process TS3W -ErrorAction SilentlyContinue) { throw 'TS3W.exe is running: close the game first' }

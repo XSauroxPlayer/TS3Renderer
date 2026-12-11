@@ -10,8 +10,8 @@
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <AssemblyName>TS3RendererProbe</AssemblyName>
     <RootNamespace>TS3RendererProbe</RootNamespace>
-    <!-- Publicized game DLLs generated in a sibling repo (TheSims3AspirationSystem tools\extract-game-dlls.ps1 + publicize.ps1). -->
-    <GameLib>E:\repos\TheSims3AspirationSystem\lib\public\</GameLib>
+    <!-- The game's script DLLs with their members made public: tools\build-probe.ps1 passes TS3_SCRIPT_LIBS. -->
+    <GameLib Condition="'$(GameLib)' == ''">$(TS3_SCRIPT_LIBS)\</GameLib>
     <BaseOutputPath>..\..\out\build\TS3RendererProbe\bin\</BaseOutputPath>
   </PropertyGroup>
   <ItemGroup>

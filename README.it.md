@@ -1,0 +1,57 @@
+# TS3Renderer
+
+[English](README.md)
+
+[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/xsauroxplayer)
+
+Una replica fuori dal gioco del motore di animazione di The Sims 3, per correggere nelle mod le animazioni tra Sim,
+animali e oggetti senza avviare il gioco. Registra quello che calcola il gioco vero (TS3W.exe 1.67), ripete la stessa
+pipeline in Python e confronta le due, osso per osso, al bit.
+
+## Stato
+
+Su tutte le registrazioni fatte finora (sedersi, computer, trasporto, frigo, abbracci, un bambino, un cane, un gatto)
+il motore dà le matrici delle ossa del gioco **identiche al bit**: campionamento dei clip, miscele, mixer, forma del
+corpo additiva, IK verso gli slot degli oggetti, sguardo, direzione, pose in cache e i nodi propri degli animali
+(respiro, root bind). Dal gioco vengono ancora solo dati in ingresso, non calcoli: il percorso, le scelte degli script
+(cosa guarda un Sim), i tempi del disegno, e alcuni pezzi degli animali (il loro sguardo, un modo della direzione).
+`docs/albero-pose.md` elenca ogni nodo e regola, con la funzione del gioco da cui viene.
+
+Manca ancora lo strumento per i modder: un comando che riproduce una scena di una mod (chiamate degli script →
+driver Jazz → tracce → albero di pose → ossa) e un visualizzatore. È il prossimo passo.
+
+## Requisiti
+
+- Windows, Python 3.12+ con `numpy` (`pip install -r requirements.txt`). `engine/f32.py` esegue le istruzioni x86
+  `rsqrtss` / `rcpss` stesse, quindi il motore richiede una CPU x86-64.
+- The Sims 3 installato. Le risorse si leggono dai pacchetti installati, mai copiate: la cartella si trova dal
+  registro, oppure `TS3_ROOT` indica quella che contiene `The Sims 3` e le espansioni. `TS3_USER` cambia la cartella
+  Documenti (per le mod).
+- Per registrare: Visual Studio 2022 (C++ x86) per il registratore, .NET SDK e s3pe per la sonda di script (vedi
+  [CONTRIBUTING.md](CONTRIBUTING.md)).
+
+## Per iniziare
+
+```
+pip install -r requirements.txt
+python -m pytest -q tests                      # senza gioco
+python tools/compare.py <registrazione.ts3rec> # motore contro gioco su una registrazione
+python tools/bodyshape.py <registrazione.ts3rec>
+```
+
+Le registrazioni sono file `.ts3rec` scritti dal registratore in `Documenti\Electronic Arts\The Sims 3\TS3Rec`.
+Contengono dati calcolati dal gioco, quindi non sono condivise qui: fatene di vostre (`docs/registratore.md`).
+
+## Contribuire
+
+I contributi sono benvenuti: vedi [CONTRIBUTING.md](CONTRIBUTING.md). La regola che tiene onesto il motore: ogni
+modifica si verifica contro il gioco, al bit, e dice quale funzione del gioco riproduce.
+
+## Licenza
+
+MIT, vedi [LICENSE](LICENSE). MinHook (`third_party/minhook`) ha la sua licenza BSD. The Sims 3 e i suoi dati
+appartengono ai rispettivi titolari dei diritti; nulla del gioco è incluso.
+
+## Supporto
+
+Se lo strumento ti è utile, puoi sostenere il lavoro su [Ko-fi](https://ko-fi.com/xsauroxplayer).
