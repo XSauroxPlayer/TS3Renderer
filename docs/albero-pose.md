@@ -63,7 +63,7 @@ scrittura/lettura comuni (0x54C5F0 / 0x54C3E0).
 |---|---|---|---|
 | FC210C | 13EA6F90 | 54CD70 | |
 | FC2174 | F40282A6 | 54D090 | sempre sopra il miscelatore |
-| FC21A0 | 33E02B1D | 54D210 | reimposta la posa (`FUN_005744a0`) e mette la maschera a 0 su ogni osso |
+| FC21A0 | 33E02B1D | 54D210 | reimposta la posa (`FUN_005744a0`: la posa di riposo del rig, misurato) e mette la maschera a 0 su ogni osso |
 | FC21CC | D3DFC020 | 54D380 | miscela due figli (sfumatura tra clip) |
 | FC21F8 | D4E4CCF8 | 54DAF0 | miscela i due fotogrammi di simulazione |
 | FC224C | 53DEEC77 | 54E950 | **clip**: chiave a +0x398, chiave della maschera di tracce (0x033260E3) a +0x3A8, tempo a +0x3C0, passo a +0x3C4, `u8` a +0x3C8 = clip **allo specchio** (`pose.mirror`, `FUN_00584470`: finito il campionamento, osso per osso nell'ordine del rig e secondo i suoi flag, 4/8/0x10 scambiano posizione/rotazione/scala con l'osso dell'altro lato, 1 riflette la posizione per `(-1, 1, 1, -1)`, 2 la rotazione in `(-x, y, z, -w)`; scena sit, 295 valutazioni a 0) |

@@ -6,7 +6,7 @@ from the leaves up and compared with what the game computed.
 Each tree is evaluated bottom-up with the engine alone: a node takes the engine's output of its children, not the
 recorded one, so a difference anywhere reaches the root. What the engine takes from the recording is the game's
 own input: clip key and time of the clip nodes, node weights, the additive buffer, a look-at target's bounding box,
-and the pose of the reset node. A cached frame (B3F291F8) is the engine's own pose of that simulation frame, computed
+The reset node gives the rig's rest pose. A cached frame (B3F291F8) is the engine's own pose of that simulation frame, computed
 when the frame's tree first came; only a frame from before the recording is taken from the game. The look-at state
 is the engine's too, carried from update to update, and so are the IK node's weight and the heading's angle; only
 an object's first comes from the game. A look-at target on
@@ -44,7 +44,7 @@ from frameblend import trees_of  # noqa: E402
 VT_ADDITIVE, VT_FRAME_BLEND, VT_CACHED = 0xFC2174, 0xFC21F8, 0xFC2554
 VT_HEADING = 0xFC2678
 IK_WEIGHT, HEADING_ANGLE = 0x90, 0x9C     # context states: read there, left 0x80 further
-VT_BLEND, VT_OUTGOING = blendtool.VT_BLEND, blendtool.VT_OUTGOING
+VT_BLEND, VT_OUTGOING, VT_RESET = blendtool.VT_BLEND, blendtool.VT_OUTGOING, blendtool.VT_RESET
 VT_IK_SINGLE, VT_IK_LIMBS = iktool.VT_IK_SINGLE, iktool.VT_IK_LIMBS
 VT_LOOKAT, VT_MIXER = lookattool.VT_LOOKAT, mixertool.VT_MIXER
 COLUMNS = blendtool.COLUMNS
@@ -158,9 +158,10 @@ class Engine:
             return 'mixer', mixer.evaluate(rig, [(local, mixertool.layer_weight(nodes[k]), self.masks.of(nodes, k, bones))
                                                  for local, k in zip(kids, below)])
         elif vt == VT_BLEND and len(kids) == 2:
-            # The bones the node does not write keep the buffer's old content, which only the recording has.
-            out, _ = blend.evaluate(rig, kids[0], kids[1], blendtool.child_weight(nodes[below[1]]),
-                                    self.masks.of(nodes, i, len(node.local)), node.local)
+            # The bones the node does not write keep the buffer's old content: NaN here. The mixer above never takes
+            # them (measured: every root equal without that content), so only the written bones are compared.
+            out, self.written = blend.evaluate(rig, kids[0], kids[1], blendtool.child_weight(nodes[below[1]]),
+                                               self.masks.of(nodes, i, len(node.local)))
             return 'blend of two', out
         elif vt in (VT_BLEND, VT_OUTGOING) and len(kids) == 1:
             return 'pass-through', kids[0]
@@ -213,6 +214,8 @@ class Engine:
                 return RECORDED, node.local
             self.looks[node.obj] = (node.update, start, after)
             return 'look-at', out
+        elif vt == VT_RESET:
+            return 'reset', pose.rest(rig)      # FUN_005744a0: the rig's rest pose (and a mask of 0 everywhere)
         elif vt == VT_FRAME_BLEND and len(kids) == 2:
             return 'frame blend', blend.frame_blend(kids[0], kids[1], blendtool.child_weight(nodes[below[1]]))
         elif vt == VT_CACHED and nodes[0].vtable == VT_FRAME_BLEND and node.depth == 1:
@@ -281,7 +284,9 @@ class Engine:
         label = f'{node.vtable:X} {trees.NODE_NAMES.get(trees.NODE_TYPES.get(node.vtable), "")}: {what}'
         self.count[label] = self.count.get(label, 0) + 1
         if what != RECORDED and len(node.local):
-            d = difference(out[:, COLUMNS], node.local[:, COLUMNS])
+            rows = self.written if what == 'blend of two' else slice(None)
+            d = np.zeros(len(out))
+            d[rows] = difference(out[rows][:, COLUMNS], node.local[rows][:, COLUMNS])
             b = int(d.argmax())
             self.worst[label] = max(self.worst.get(label, (0.0, '', 0)), (float(d[b]), self.rig(node.obj).names[b],
                                                                          node.update))
@@ -290,6 +295,9 @@ class Engine:
 
 def main(argv: list[str]) -> int:
     rec = ts3rec.read(argv[1])
+    if any(n.ctx_before == b'' for n in rec.nodes):
+        print('the nodes carry no evaluation context (format 3): nothing to compare')
+        return 0
     engine = Engine(rec)
     poses = {(p.obj, p.update): p for p in rec.poses if p.update is not None}
     worst_pose, worst_matrix, updates, evaluated = (0.0, '', 0), (0.0, '', 0), 0, 0
