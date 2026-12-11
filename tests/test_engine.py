@@ -45,13 +45,16 @@ def test_clip_decodes_the_game_formats():
         (0xDD, clipmod.SCALE, 0x0D, 0.0, 3.0, []),                # constant 1: the scale alone
         (0xEE, clipmod.ORIENTATION, 0x11, 0.0, 1.0, []),          # constant identity
         (0xFF, clipmod.ORIENTATION, 0x14, 0.0, 1.0, [(0, 0x24, q), (1, 0x48, q), (2, 0x10, q)]),
-        (0x99, clipmod.POSITION, 0x03, 0.0, 1.0, [(0, 0, bytes(6))]),       # a format not decoded
+        (0x88, clipmod.POSITION, 0x03, 0.5, 2.0, [(0, 0b0010, struct.pack('<3H', 0, 1, 2))]),   # indexed floats
+        (0x99, clipmod.POSITION, 0x01, 0.0, 1.0, [(0, 0, bytes(6))]),       # a format not decoded
     ], floats=(1.5, -2.0, 0.25))
     c = clipmod.read(data)
     assert (c.name, c.source, c.actor, c.frame_count) == ('clip_name', 'source.blend', 'x', 11)
     assert abs(c.duration - 10 / 30) < 1e-6
-    assert set(c.tracks) == {0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF}
-    assert c.skipped == [(0x99, clipmod.POSITION, 0x03)]
+    assert set(c.tracks) == {0x88, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF}
+    assert c.skipped == [(0x99, clipmod.POSITION, 0x01)]
+    # Format 3: each component an indexed float times its sign (bit 1 flips the second), then scale and offset.
+    assert c.tracks[0x88][clipmod.POSITION].values[0, :3].tolist() == [3.5, 4.5, 1.0]
     rot = c.tracks[0xAA][clipmod.ORIENTATION]
     assert rot.values.dtype == np.float32
     assert list(rot.frames) == [0, 10] and list(rot.no_blend) == [False, True]

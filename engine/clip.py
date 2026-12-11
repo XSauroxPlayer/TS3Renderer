@@ -13,12 +13,13 @@ Formats, from the game's own decoder (FUN_00585df0, a switch on the format byte)
   0x09-0x0C no keys, every component 0;
   0x0D-0x10 no keys, every component 1;
   0x11      no keys, (0, 0, 0, 1);
+  0x03      keys of 10 bytes: u16 frame, u16 flags, three u16 indices in the clip's indexed floats (the start of
+            the frame data, as many as the header's indexed float count);
   0x12 0x13 keys of 8 bytes: u16 frame, u16 flags, one u32 with three 10-bit values;
   0x14      keys of 12 bytes: u16 frame, u16 flags, four u16.
 Key flags: bits 0-3 the sign of each component; 0x10 all zero; 0x20 the signs alone (+-1); 0x40 (+-0, +-0, +-0,
 +-1); 0x80 no blend from the key before into this one. A component is float(raw) * sign * (1/1023 or 1/4095 as a
-float32 constant), then scale * v + offset, all in float32. The formats 1 to 8 have decoders that are not read
-yet: their curves are listed in Clip.skipped. Format 5 is seen only on morph curves (kind 7: pets' faces, the
+float32 constant), then scale * v + offset, all in float32. The formats 1, 2 and 4 to 8 have decoders that are not read yet: their curves are listed in Clip.skipped. Format 5 is seen only on morph curves (kind 7: pets' faces, the
 petting clip), which move no bone: a clip skipping only those samples to the game's pose bit for bit.
 """
 from __future__ import annotations
@@ -130,8 +131,10 @@ def read(data: bytes) -> Clip:
     actor_at = _rel(data, 20)
     actor = _zs(data, actor_at) if actor_at else ''
     c = base + 8
-    _version, _unk, frame_duration, max_frames, _unk2, n_curves, _n_floats = struct.unpack_from('<IIfHHII', data, c)
+    _version, _unk, frame_duration, max_frames, _unk2, n_curves, n_floats = struct.unpack_from('<IIfHHII', data, c)
     curve_at = _abs(data, c + 24, base)
+    floats_at = _abs(data, c + 28, base)      # the frame data starts with the indexed floats (format 3)
+    indexed = np.frombuffer(data, '<f4', n_floats, floats_at) if n_floats else np.zeros(0, np.float32)
     name = _zs(data, _abs(data, c + 32, base))
     source = _zs(data, _abs(data, c + 36, base))
     clip = Clip(name, source, actor, frame_duration, max_frames)
@@ -146,6 +149,19 @@ def read(data: bytes) -> Clip:
             values = [[F(1)] * 4]
         elif fmt == 0x11:
             values = [[F(0), F(0), F(0), F(1)]]
+        elif fmt == 0x03 and n_keys:
+            # Keys of 10 bytes: u16 frame, u16 flags, three u16 indices in the clip's indexed floats
+            # (FUN_00585450 / FUN_00584ab0); the signs and the flags 0x10, 0x20, 0x40 as in the other formats.
+            frames, flags, values = [], [], []
+            for i in range(n_keys):
+                frame, signs, *index = struct.unpack_from('<5H', data, key_at + 10 * i)
+                if signs & (ALL_ZERO | SIGNS_ONLY | W_ONLY):
+                    values.append(_key(signs, (), F(0)))
+                else:
+                    values.append([indexed[j] * (F(-1) if signs & (1 << c) else F(1)) for c, j in enumerate(index)]
+                                  + [F(0)])
+                frames.append(frame)
+                flags.append(signs)
         elif fmt in (0x12, 0x13, 0x14) and n_keys:
             frames, flags, values = [], [], []
             for i in range(n_keys):
