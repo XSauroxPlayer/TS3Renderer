@@ -269,6 +269,7 @@ class Driver:
         self.preloads: dict[tuple, int] = {}    # the same for the preloads (+0xA8), which no turn waits for
         self.pending: list[tuple[Actor, State, list]] = []      # +0x11C, graph work waiting for clips
         self.scheduled = False                  # in the manager's list for the next tick
+        self.agenda: list | None = None         # that list (the manager's +0x1C), shared by the drivers it updates
         self.updating = self.rerun = False      # the manager's +0x14 is this driver, its +0x18
         self.defer = False                      # +0x147
         self.ids = 0
@@ -391,7 +392,7 @@ class Driver:
                 break
         self.updating = False
         if self.rerun:
-            self.scheduled = True
+            self.enlist()
 
     def schedule(self, now: bool) -> None:
         """FUN_007fcf80 from the manager's update loop: asked while it updates, the driver runs again in the same
@@ -399,7 +400,14 @@ class Driver:
         if self.updating and not now:
             self.rerun = True
         else:
-            self.scheduled = True
+            self.enlist()
+
+    def enlist(self) -> None:
+        """In the manager's list for the next tick, once: the manager updates the drivers in the order they joined
+        it (FUN_007fcf80 appends, FUN_007fd0c0 copies the list, empties it and updates each)."""
+        self.scheduled = True
+        if self.agenda is not None and self not in self.agenda:
+            self.agenda.append(self)
 
     def update(self) -> None:
         """FUN_008040d0."""
@@ -757,6 +765,11 @@ class Driver:
                 if not self.loaded(key):
                     self.load(key)      # a clip the game already holds loads in no time and does not wait
                     if not self.loaded(key):
+                        # The Plays already queued start loading too: the actors of a synchronized state (a social's
+                        # x and y, parallel Plays of one graph) start their clips in the same tick in every recording.
+                        for other in work:
+                            if other is not None and other.kind == 'Play' and self.node_actor(actor, other):
+                                self.load(self.clip_key(other))
                         return [node] + work
                 self.play(actor, node)
                 work += node.next

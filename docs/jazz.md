@@ -13,7 +13,10 @@ In un tick, su un solo thread: il gestore aggiorna i driver in agenda (`Driver.t
 (`set_param`, `enter_state`, `request_state`).
 
 - **Agenda** (`FUN_007fcf80`): un driver chiesto mentre si aggiorna si riaggiorna nello stesso tick (fino a 10
-  aggiornamenti); chiesto «subito» dal ciclo del gestore, o da fuori, va al tick dopo. Il flag del driver +0x146 non
+  aggiornamenti); chiesto «subito» dal ciclo del gestore, o da fuori, va al tick dopo. L'agenda è una lista del
+  gestore (+0x1C) a cui il driver si accoda una volta sola; al tick dopo `FUN_007fd0c0` la copia (+0x2C), la svuota
+  e aggiorna i driver in quell'ordine. Così un driver messo in agenda durante l'aggiornamento di un altro gira al
+  tick dopo: nell'abbraccio l'idle di A libera col suo ponte la y del sociale al 3706, e il sociale gira al 3707. Il flag del driver +0x146 non
   torna mai a 0, quindi ogni `FUN_007ffd90` lo rimette in agenda.
 - **Aggiornamento** (`FUN_008040d0`): se il flag +0x147 è acceso lo spegne e rimanda al tick dopo; se non c'è lavoro
   in attesa e il contesto ha tutte le risorse caricate dà un turno a ogni attore col flag +0x0C; altrimenti si
@@ -113,7 +116,11 @@ Le radici del grafo sono la lista `parents` del blocco S_DG. I nodi si eseguono 
 fissa lo stato prossimo, `AcOp` (operazione 1) accende o spegne lo specchio dell'attore. Al primo `Play` il cui clip non è caricato il resto del
 grafo va in attesa (+0x11C, «SACS/DecisionGraph/pending») e riparte all'aggiornamento in cui il caricamento è finito;
 il clip resta poi caricato. Un clip che il gioco tiene già in memoria non fa attendere: il grafo prosegue nello
-stesso giro. A fine grafo, uno stato pubblico che lascia l'attore libero rimette in agenda il driver
+stesso giro. Dedotto dalle registrazioni, non letto: quando un `Play` va in attesa, cominciano a caricarsi anche i
+clip dei `Play` già in coda dietro di lui. Le dieci interazioni sincronizzate registrate (abbracci, bambino, cane,
+gatto: i `Play` paralleli di x e y, modo 2) partono tutte con i due clip nello stesso tick; caricando solo il primo,
+con un tick di caricamento il secondo partirebbe un tick dopo e senza sincronia (`jazzwalk` lo copriva scegliendo
+«0 tick» per il secondo). A fine grafo, uno stato pubblico che lascia l'attore libero rimette in agenda il driver
 (`FUN_00801cf0`).
 
 Dedotto dalle registrazioni, non letto: un `SNSN` non devia un attore che ha un arrivo (a 11758 il grafo di

@@ -27,7 +27,11 @@ scripts would drive, and the scripts' calls tick by tick (`examples/hug.json`, t
 object's bone matrices per tick. What the game would decide elsewhere has a default: chance from a seed, no routing,
 no look-at unless asked. A Sim's outfit in the scene gives its body shape and its meshes:
 `tools/meshview.py` draws them skinned by the scene's matrices (flat shading, no textures or fat/fit morphs).
-Not there yet: a real mod case.
+
+`tools/scenecheck.py` holds a scene against a recording of the same moment, drawing when the game drew. In
+`examples/hug.json` (two idles, the social, the bridge between them) the game's 86 ticks of the hug come out with every
+bone matrix of both Sims equal bit for bit, from four ticks after the clips start (before that, Pablo's head comes
+out of a look-at the scene does not have). Not there yet: a real mod case.
 
 ## Requirements
 
@@ -48,6 +52,7 @@ python tools/compare.py <recording.ts3rec>     # engine against game on a record
 python tools/posercheck.py <recording.ts3rec>  # the drawn poses from the simulation's trees alone
 python tools/scene.py examples/hug.json         # a scene played by the engine alone: bone matrices per tick
 python tools/meshview.py examples/hug.npz       # its Sims drawn with their outfits' meshes
+python tools/scenecheck.py examples/hug.json <hug recording> 3629 84   # the scene against the game
 python tools/bodyshape.py <recording.ts3rec>   # a Sim's body shape from its outfit
 ```
 

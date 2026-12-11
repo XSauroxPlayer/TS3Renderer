@@ -1,20 +1,37 @@
 {
  "seed": 1,
- "ticks": 150,
+ "ticks": 240,
  "objects": [
   {
    "name": "A",
+   "id": "0xD43300F42DCF7BD0",
    "rig": "auRig",
    "kind": "sim",
-   "position": [
-    830.779,
-    16.254,
-    1713.707
-   ],
-   "facing": [
-    -0.798,
-    0.0,
-    -0.6027
+   "world": [
+    [
+     -0.602675199508667,
+     0.0,
+     0.797986626625061,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     -0.797986626625061,
+     0.0,
+     -0.602675199508667,
+     0.0
+    ],
+    [
+     830.7789916992188,
+     16.25366973876953,
+     1713.70654296875,
+     1.0
+    ]
    ],
    "outfit": {
     "age_gender": "0x1120",
@@ -245,17 +262,34 @@
   },
   {
    "name": "B",
+   "id": "0xD43300F4DB5BEE60",
    "rig": "auRig",
    "kind": "sim",
-   "position": [
-    830.22,
-    16.254,
-    1713.285
-   ],
-   "facing": [
-    0.798,
-    0.0,
-    0.6027
+   "world": [
+    [
+     0.602675199508667,
+     0.0,
+     -0.797986626625061,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.797986626625061,
+     0.0,
+     0.602675199508667,
+     0.0
+    ],
+    [
+     830.2203979492188,
+     16.25366973876953,
+     1713.28466796875,
+     1.0
+    ]
    ],
    "outfit": {
     "age_gender": "0x1140",
@@ -430,6 +464,14 @@
  ],
  "drivers": [
   {
+   "name": "idleA",
+   "machine": "0xE9A2077ED45629FF"
+  },
+  {
+   "name": "idleB",
+   "machine": "0xE9A2077ED45629FF"
+  },
+  {
    "name": "social",
    "machine": "0x559FB38B089A635E"
   }
@@ -437,160 +479,351 @@
  "script": [
   {
    "tick": 0,
+   "do": "look_at",
+   "object": "A",
+   "target": "B",
+   "slot": 107
+  },
+  {
+   "tick": 0,
+   "do": "set_param",
+   "driver": "idleA",
+   "param": "0x1DC85DFC",
+   "value": "0xA4135FF7"
+  },
+  {
+   "tick": 0,
+   "do": "set_param",
+   "driver": "idleA",
+   "param": "0xCFC7A746",
+   "value": "0x6377188C"
+  },
+  {
+   "tick": 0,
+   "do": "set_param",
+   "driver": "idleA",
+   "param": "0x4FF5CB95",
+   "value": "0xB976E27E"
+  },
+  {
+   "tick": 0,
+   "do": "set_param",
+   "driver": "idleA",
+   "param": "0xC141335B",
+   "value": "0xE7B516CC"
+  },
+  {
+   "tick": 0,
+   "do": "set_param",
+   "driver": "idleA",
+   "param": "0x9851FA66",
+   "value": "0xA0482D0D"
+  },
+  {
+   "tick": 0,
+   "do": "set_actor",
+   "driver": "idleA",
+   "actor": "x",
+   "object": "A"
+  },
+  {
+   "tick": 0,
+   "do": "enter_state",
+   "driver": "idleA",
+   "actor": "x",
+   "state": "0xA0482D0D"
+  },
+  {
+   "tick": 0,
+   "do": "set_param",
+   "driver": "idleA",
+   "param": "0x7B622A98",
+   "value": "0x6377188C"
+  },
+  {
+   "tick": 0,
+   "do": "set_param",
+   "driver": "idleA",
+   "param": "0xCCEFF7C2",
+   "value": "0x6377188C"
+  },
+  {
+   "tick": 0,
+   "do": "set_param",
+   "driver": "idleA",
+   "param": "0xA6FB32C9",
+   "value": "0x6377188C"
+  },
+  {
+   "tick": 0,
+   "do": "set_param",
+   "driver": "idleA",
+   "param": "0xA4B47A06",
+   "value": 1
+  },
+  {
+   "tick": 0,
+   "do": "set_param_string",
+   "driver": "idleA",
+   "param": "0x2F78B51C",
+   "text": "a_idle_neutral_loop_2"
+  },
+  {
+   "tick": 0,
+   "do": "request_state",
+   "driver": "idleA",
+   "actor": "x",
+   "state": "0x7C345E4E",
+   "flags": 448
+  },
+  {
+   "tick": 0,
+   "do": "set_param",
+   "driver": "idleB",
+   "param": "0x1DC85DFC",
+   "value": "0xA4135FF7"
+  },
+  {
+   "tick": 0,
+   "do": "set_param",
+   "driver": "idleB",
+   "param": "0xCFC7A746",
+   "value": "0x6377188C"
+  },
+  {
+   "tick": 0,
+   "do": "set_param",
+   "driver": "idleB",
+   "param": "0x4FF5CB95",
+   "value": "0xB976E27E"
+  },
+  {
+   "tick": 0,
+   "do": "set_param",
+   "driver": "idleB",
+   "param": "0xC141335B",
+   "value": "0xE7B516CC"
+  },
+  {
+   "tick": 0,
+   "do": "set_param",
+   "driver": "idleB",
+   "param": "0x9851FA66",
+   "value": "0xA0482D0D"
+  },
+  {
+   "tick": 0,
+   "do": "set_actor",
+   "driver": "idleB",
+   "actor": "x",
+   "object": "B"
+  },
+  {
+   "tick": 0,
+   "do": "enter_state",
+   "driver": "idleB",
+   "actor": "x",
+   "state": "0xA0482D0D"
+  },
+  {
+   "tick": 0,
+   "do": "set_param",
+   "driver": "idleB",
+   "param": "0x7B622A98",
+   "value": "0x6377188C"
+  },
+  {
+   "tick": 0,
+   "do": "set_param",
+   "driver": "idleB",
+   "param": "0xCCEFF7C2",
+   "value": "0x6377188C"
+  },
+  {
+   "tick": 0,
+   "do": "set_param",
+   "driver": "idleB",
+   "param": "0xA6FB32C9",
+   "value": "0x6377188C"
+  },
+  {
+   "tick": 0,
+   "do": "set_param",
+   "driver": "idleB",
+   "param": "0xA4B47A06",
+   "value": 1
+  },
+  {
+   "tick": 0,
+   "do": "set_param_string",
+   "driver": "idleB",
+   "param": "0x2F78B51C",
+   "text": "a_idle_neutral_loop_2"
+  },
+  {
+   "tick": 0,
+   "do": "request_state",
+   "driver": "idleB",
+   "actor": "x",
+   "state": "0x7C345E4E",
+   "flags": 448
+  },
+  {
+   "tick": 60,
    "driver": "social",
    "do": "set_param",
    "param": "0xA4B47A06",
    "value": 1
   },
   {
-   "tick": 0,
+   "tick": 60,
    "driver": "social",
    "do": "set_param",
    "param": "0x1DC85DFC",
    "value": "0xA4135FF7"
   },
   {
-   "tick": 0,
+   "tick": 60,
    "driver": "social",
    "do": "set_param",
    "param": "0xCFC7A746",
    "value": "0x6377188C"
   },
   {
-   "tick": 0,
+   "tick": 60,
    "driver": "social",
    "do": "set_param",
    "param": "0x4FF5CB95",
    "value": "0xB976E27E"
   },
   {
-   "tick": 0,
+   "tick": 60,
    "driver": "social",
    "do": "set_param",
    "param": "0xC141335B",
    "value": "0xE7B516CC"
   },
   {
-   "tick": 0,
+   "tick": 60,
    "driver": "social",
    "do": "set_param",
    "param": "0x9851FA66",
    "value": "0xD7C763FD"
   },
   {
-   "tick": 0,
+   "tick": 60,
    "driver": "social",
    "do": "set_actor",
    "actor": "x",
    "object": "A"
   },
   {
-   "tick": 0,
+   "tick": 60,
    "driver": "social",
    "do": "set_param",
    "param": "0x7C3E1811",
    "value": "0x3A256B2B"
   },
   {
-   "tick": 0,
+   "tick": 60,
    "driver": "social",
    "do": "set_param",
    "param": "0x75D26C07",
    "value": "0x6377188C"
   },
   {
-   "tick": 0,
+   "tick": 60,
    "driver": "social",
    "do": "set_param",
    "param": "0x6A1B69A4",
    "value": "0xB976E27E"
   },
   {
-   "tick": 0,
+   "tick": 60,
    "driver": "social",
    "do": "set_param",
    "param": "0x22E379C2",
    "value": "0xE7B516CC"
   },
   {
-   "tick": 0,
+   "tick": 60,
    "driver": "social",
    "do": "set_param",
    "param": "0xA04E711B",
    "value": "0xD7C763FD"
   },
   {
-   "tick": 0,
+   "tick": 60,
    "driver": "social",
    "do": "set_actor",
    "actor": "y",
    "object": "B"
   },
   {
-   "tick": 0,
+   "tick": 60,
    "driver": "social",
    "do": "set_param",
    "param": "0xF485EF51",
    "value": "0x6377188C"
   },
   {
-   "tick": 0,
+   "tick": 60,
    "driver": "social",
    "do": "set_param",
    "param": "0x16B991FC",
    "value": "0x6377188C"
   },
   {
-   "tick": 0,
+   "tick": 60,
    "driver": "social",
    "do": "set_param",
    "param": "0x5BA2C493",
    "value": "0x6377188C"
   },
   {
-   "tick": 0,
+   "tick": 60,
    "driver": "social",
    "do": "set_param_string",
    "param": "0x16A305CD",
    "text": "Neutral"
   },
   {
-   "tick": 0,
+   "tick": 60,
    "driver": "social",
    "do": "set_param_string",
    "param": "0x16A305CC",
    "text": "Neutral"
   },
   {
-   "tick": 0,
+   "tick": 60,
    "driver": "social",
    "do": "enter_state",
    "actor": "x",
    "state": "0x8D31B469"
   },
   {
-   "tick": 0,
+   "tick": 60,
    "driver": "social",
    "do": "enter_state",
    "actor": "y",
    "state": "0x8D31B469"
   },
   {
-   "tick": 0,
+   "tick": 60,
    "driver": "social",
    "do": "set_param_string",
    "param": "0x44DC48DE",
    "text": "a2a_soc_Neutral_FriendlyHug_Friendly_Neutral_x"
   },
   {
-   "tick": 0,
+   "tick": 60,
    "driver": "social",
    "do": "set_param_string",
    "param": "0x44DC48DF",
    "text": "a2a_soc_Neutral_FriendlyHug_Friendly_Neutral_y"
   },
   {
-   "tick": 0,
+   "tick": 60,
    "driver": "social",
    "do": "request_state",
    "actor": "x",
@@ -598,7 +831,7 @@
    "flags": 64
   },
   {
-   "tick": 0,
+   "tick": 60,
    "driver": "social",
    "do": "request_state",
    "actor": "y",
@@ -606,10 +839,22 @@
    "flags": 98
   },
   {
-   "tick": 19,
-   "do": "unbridge",
-   "driver": "social",
-   "actor": "y"
+   "tick": 60,
+   "do": "request_state",
+   "driver": "idleA",
+   "actor": "x",
+   "state": "0xA0482D0D",
+   "flags": 2117,
+   "bridge": {
+    "driver": "social",
+    "actor": "y"
+   }
+  },
+  {
+   "tick": 71,
+   "do": "look_at",
+   "object": "A",
+   "target": null
   }
  ]
 }

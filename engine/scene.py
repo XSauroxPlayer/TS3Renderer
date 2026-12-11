@@ -73,6 +73,7 @@ class Scene:
         self.random = random.Random(seed)
         self.things: dict[int, Thing] = {}
         self.drivers: list[drv.Driver] = []
+        self.agenda: list[drv.Driver] = []      # the drivers the manager updates next tick, in order
         self.bound: dict[int, dict[int, int]] = {}      # id(driver) -> {actor name: object id}
         self.sync = sq.SyncRegistry()
         self.frame = 0
@@ -107,6 +108,7 @@ class Scene:
             self._clip_info = clip_info(self.assets.lib)
         machine = jazz.read(pkg.jazz().get(pkg.STATE_MACHINE, machine_instance))
         d = drv.Driver(machine, self._clip_info, self._choose, lambda key: 1, self._has_clip)
+        d.agenda = self.agenda
         self.drivers.append(d)
         self.bound[id(d)] = {}
         return d
@@ -125,12 +127,19 @@ class Scene:
     def enter_state(self, d: drv.Driver, name: int | str, state: int | str) -> None:
         d.enter_state(d.actor(actor_name(name)), actor_name(state))
 
-    def request_state(self, d: drv.Driver, name: int | str, state: int | str, flags: int = 0) -> None:
-        d.request_state(d.actor(actor_name(name)), actor_name(state), flags)
+    def request_state(self, d: drv.Driver, name: int | str, state: int | str, flags: int = 0,
+                      bridge: tuple[drv.Driver, int | str] | None = None) -> None:
+        """RequestState. With a bridge (driver, actor), the other driver's actor, waiting for a bridge (its own
+        request has flag 0x20), is freed once this actor is in `state`: the Sim's idle hands it to a social."""
+        target = actor_name(state)
+        b = None
+        if bridge is not None:
+            other, bridged = bridge
+            b = drv.Bridge(target, lambda: self.unbridge(other, bridged))
+        d.request_state(d.actor(actor_name(name)), target, flags, b)
 
     def unbridge(self, d: drv.Driver, name: int | str) -> None:
-        """Frees an actor that waits for a bridge (a RequestState with flag 0x20): in the game another driver's
-        actor does, when it reaches its state (a Sim's routing to the one it hugs)."""
+        """Frees an actor that waits for a bridge (a RequestState with flag 0x20), as a bridge does."""
         d.unbridge(d.actor(actor_name(name)))
 
     def _choose(self, kind: str, weights: list[float]) -> int:
@@ -144,7 +153,9 @@ class Scene:
     # ---- one tick ----
     def tick(self) -> None:
         self.frame += 1
-        for d in self.drivers:
+        due = list(self.agenda)                 # in the order they were scheduled since the last turn
+        self.agenda.clear()
+        for d in due:
             d.tick(self.frame)
         for thing in self.things.values():
             thing.tracks.update(drv.TICK)
@@ -184,13 +195,15 @@ class Scene:
         return False
 
     # ---- drawing ----
-    def draw(self, interp: float = 1.0) -> dict[int, np.ndarray]:
-        """Every object's model matrices (n, 4, 4) for the last tick."""
+    def draw(self, interp: float = 1.0, dt: float = drv.TICK, objects: list[int] | None = None) -> dict[int, np.ndarray]:
+        """Model matrices (n, 4, 4) of every object, or of those listed in that order, for the last tick: `interp`
+        between the tick before and this one (the game draws about twice a tick, near 0.5 and 1), `dt` the time
+        since the object's last draw."""
         out = {}
-        for thing in self.things.values():
+        for thing in (self.things.values() if objects is None else [self.things[o] for o in objects]):
             newer, newer_flags = thing.trees[self.frame]
             older, older_flags = thing.trees.get(self.frame - 1, (None, 0))
-            ctx = poser.Context(thing.world.ravel(), drv.TICK, ACTIVE, resolve=self.slots.resolve, aim=self._aim)
+            ctx = poser.Context(thing.world.ravel(), F(dt), ACTIVE, resolve=self.slots.resolve, aim=self._aim)
             local = thing.poser.update(ctx, poser.Frames(self.frame, older, older_flags, newer, newer_flags, interp))
             out[thing.object_id] = pose.matrices(thing.rig, local)
         for object_id, matrices in out.items():     # what other objects' slots are from now on

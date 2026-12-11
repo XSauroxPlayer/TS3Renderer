@@ -342,3 +342,29 @@ def test_a_needed_event_holds_the_watcher_until_it_fires():
     assert plays(run(m, 60, script, durations=durations, needs={0xA: F(0.2)})[0])[1][0] == 18
     # A starts at frame 4; its event at 0.9 s fires at frame 31, and B leaves with that turn.
     assert plays(run(m, 60, script, durations=durations, needs={0xA: F(0.9)})[0])[1][0] == 31
+
+
+def test_the_plays_queued_behind_one_that_waits_load_with_it():
+    # The actors of a synchronized state start their clips in the same tick in every recorded social: when a Play
+    # waits for its clip, the Plays already queued start loading too.
+    fridge = NS(name=0x8B5521B6)
+    roots = [play(0xA, flags=0), play(0xB, flags=0, actor=fridge)]
+    m = machine([state(1, jazz.ENTRY | jazz.PUBLIC), state(2, jazz.PUBLIC, roots)], {1: [2]})
+
+    def script(frame, d, a):
+        if frame == 1:
+            d.bind(fridge.name, sq.Tracks(sim=False, sync=a.tracks.sync), sim=False)
+            d.enter_state(a, 2)
+    d, a = run(m, 6, script)
+    assert [(f, key) for f, key, _ in plays(d)] == [(3, 0xA), (3, 0xB)]
+
+
+def test_the_manager_updates_drivers_in_the_order_they_were_scheduled():
+    m = machine([state(1, jazz.ENTRY | jazz.PUBLIC)], {})
+    agenda = []
+    first, second = (drv.Driver(m, lambda key: (F(1), False, None), lambda kind, w: 0) for _ in range(2))
+    first.agenda = second.agenda = agenda
+    second.schedule(False)
+    first.schedule(False)
+    second.schedule(False)
+    assert agenda == [second, first]

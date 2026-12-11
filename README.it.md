@@ -27,7 +27,12 @@ che gli script guiderebbero e le chiamate degli script tick per tick (`examples/
 abbracciano). Scrive le matrici delle ossa di ogni oggetto per tick. Quello che il gioco deciderebbe altrove ha un
 valore predefinito: il caso da un seme, niente percorso, nessuno sguardo se non richiesto. L'outfit di un Sim
 nella scena dà la sua forma del corpo e le sue mesh: `tools/meshview.py` le disegna deformate dalle matrici della
-scena (ombreggiatura piatta, senza texture né morph di grasso e muscoli). Manca ancora un caso reale di mod.
+scena (ombreggiatura piatta, senza texture né morph di grasso e muscoli).
+
+`tools/scenecheck.py` confronta una scena con una registrazione dello stesso momento, disegnandola quando il gioco
+ha disegnato. In `examples/hug.json` (due idle, il sociale, il ponte fra loro) gli 86 tick dell'abbraccio escono con
+ogni matrice delle ossa dei due Sim uguale bit per bit, da quattro tick dopo l'inizio delle clip (prima la testa di
+Pablo esce da uno sguardo che la scena non ha). Manca ancora un caso reale di mod.
 
 ## Requisiti
 
@@ -48,6 +53,7 @@ python tools/compare.py <registrazione.ts3rec> # motore contro gioco su una regi
 python tools/posercheck.py <registrazione.ts3rec>   # le pose disegnate dai soli alberi della simulazione
 python tools/scene.py examples/hug.json             # una scena giocata dal solo motore: matrici delle ossa per tick
 python tools/meshview.py examples/hug.npz           # i suoi Sim disegnati con le mesh dei loro outfit
+python tools/scenecheck.py examples/hug.json <registrazione abbraccio> 3629 84   # la scena contro il gioco
 python tools/bodyshape.py <registrazione.ts3rec>
 ```
 

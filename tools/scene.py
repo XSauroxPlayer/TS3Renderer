@@ -19,6 +19,8 @@ The scene file:
         {"tick": 0, "do": "set_param_string", "driver": "social", "param": "0x44DC48DE", "text": "a2a_..."},
         {"tick": 0, "do": "enter_state", "driver": "social", "actor": "x", "state": "0x8D31B469"},
         {"tick": 0, "do": "request_state", "driver": "social", "actor": "x", "state": "0x5EC025C8", "flags": 64},
+        {"tick": 0, "do": "request_state", "driver": "idle", "actor": "x", "state": "0xA0482D0D", "flags": 2117,
+         "bridge": {"driver": "social", "actor": "y"}},
         {"tick": 19, "do": "unbridge", "driver": "social", "actor": "y"},
         {"tick": 0, "do": "look_at", "object": "A", "target": "B", "slot": 107}
       ]
@@ -26,7 +28,8 @@ The scene file:
 
 Names and hashes: a rig, a machine are a 64-bit instance or a name (FNV64); an actor, a state, a parameter and a
 value are a 32-bit hash or a name (FNV32). "kind" is sim, pet (then "species": 0x300 cat, 0x400 dog) or object;
-"facing" is the object's forward direction on the ground. A Sim's "outfit" gives its body shape (the bone deltas
+"facing" is the object's forward direction on the ground, or "world" its whole world matrix (four rows, translation
+in the last, as the game keeps it: a recording's exact placement). A Sim's "outfit" gives its body shape (the bone deltas
 the game adds to every pose) and its meshes (tools/meshview.py):
 
     "outfit": {"age_gender": "0x1120", "shape": [0, 0.527, 0.336, 0],
@@ -79,7 +82,8 @@ def outfit(o: dict) -> bodyshape.Outfit:
                             [(hash64(face), float(amount)) for face, amount in o.get('blends', [])])
 
 
-def run(spec: dict) -> tuple[sc.Scene, dict, dict]:
+def setup(spec: dict) -> tuple[sc.Scene, dict, dict]:
+    """The scene's objects and drivers: the scene, drivers by name, object ids by name."""
     s = sc.Scene(seed=spec.get('seed', 0))
     ids = {}
     bonds = None
@@ -90,18 +94,26 @@ def run(spec: dict) -> tuple[sc.Scene, dict, dict]:
         if 'outfit' in o:                       # the body shape the game adds to every pose of the Sim
             bonds = bonds or bodyshape.Library()
             shape = bodyshape.build(bonds, s.assets.rig(hash64(o['rig'])), outfit(o['outfit']))
-        s.add(object_id, hash64(o['rig']), KINDS[o.get('kind', 'sim')], world(o.get('position'), o.get('facing')),
+        placed = np.array(o['world'], np.float32) if 'world' in o else world(o.get('position'), o.get('facing'))
+        s.add(object_id, hash64(o['rig']), KINDS[o.get('kind', 'sim')], placed,
               body_shape=shape, species=hash32(o.get('species', 0)))
     drivers = {d['name']: s.acquire(hash64(d['machine'])) for d in spec.get('drivers', [])}
-    script = sorted(spec.get('script', []), key=lambda c: c['tick'])
+    return s, drivers, ids
+
+
+def calls(s: sc.Scene, drivers: dict, ids: dict, spec: dict, tick: int) -> None:
+    """The script's calls of a tick (they run after it: tick 0 before the first)."""
+    for c in spec.get('script', []):
+        if c['tick'] == tick:
+            call(s, drivers, ids, c)
+
+
+def run(spec: dict) -> tuple[sc.Scene, dict, dict]:
+    """Plays the scene, drawing once after each tick: the scene, its drivers, each object's matrices per tick."""
+    s, drivers, ids = setup(spec)
     frames = {object_id: [] for object_id in ids.values()}
-    at = 0
-    for tick in range(spec.get('ticks', 60) + 1):
-        while at < len(script) and script[at]['tick'] <= tick:
-            call(s, drivers, ids, script[at])
-            at += 1
-        if tick == spec.get('ticks', 60):
-            break
+    for tick in range(spec.get('ticks', 60)):
+        calls(s, drivers, ids, spec, tick)
         s.tick()
         for object_id, matrices in s.draw().items():
             frames[object_id].append(matrices)
@@ -123,7 +135,9 @@ def call(s: sc.Scene, drivers: dict, ids: dict, c: dict) -> None:
     elif do == 'enter_state':
         s.enter_state(d, hash32(c['actor']), hash32(c['state']))
     elif do == 'request_state':
-        s.request_state(d, hash32(c['actor']), hash32(c['state']), c.get('flags', 0))
+        bridge = c.get('bridge')            # {"driver": ..., "actor": ...}: freed when this actor is there
+        s.request_state(d, hash32(c['actor']), hash32(c['state']), c.get('flags', 0),
+                        (drivers[bridge['driver']], hash32(bridge['actor'])) if bridge else None)
     elif do == 'unbridge':
         s.unbridge(d, hash32(c['actor']))
     else:
