@@ -36,6 +36,13 @@ controllato sulla registrazione `20261201-152529_clips.ts3rec` (formato 3, Pablo
   miscela; bit 1 (del record nuovo da solo, di uno dei due per la miscela) gli alberi passano dalla cache, altrimenti
   la miscela contiene i due alberi interi e li valuta a ogni aggiornamento (misurato: la regola spiega ogni
   aggiornamento di ogni registrazione).
+- Chi accende i bit (la simulazione; misurato su tutte le registrazioni, lo scrittore non è ancora letto):
+  - bit 3 sempre acceso;
+  - bit 1 (cache) mai quando l'albero nomina un altro oggetto (bersaglio dello sguardo, record IK delle clip su un
+    altro oggetto) né in un oggetto senza sguardo; acceso negli altri fotogrammi, tranne un tratto di 425 fotogrammi
+    di un gatto (`181410_cat`, formato 8) senza riferimenti esterni;
+  - bit 2 (da solo) in 70 record: uno stacco, una clip nuova a tempo 0 al posto di un'altra senza transizione;
+  - interp < 0 in circa un aggiornamento su dieci (dipende dai tempi del disegno).
 - La cache di un oggetto (`FUN_00573ea0`, `FUN_00573f20`) ha due posti (fotogramma, posa). Cercare il fotogramma f
   svuota ogni posto con fotogramma u tale che f − u > 2; un fotogramma nuovo prende il posto del più vecchio. Un
   oggetto «sporco» (`FUN_00573820`, il bit 0 di render state +0x34 o il byte +0x10 dell'oggetto a +0x24) la svuota
