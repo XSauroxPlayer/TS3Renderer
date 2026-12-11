@@ -31,6 +31,22 @@ controllato sulla registrazione `20261201-152529_clips.ts3rec` (formato 3, Pablo
   senza maschera di tracce, o un nodo che non ne ha nessuna sotto; il Reset ne ha una): gli strati sotto (spesso le
   pose tenute a priorità 6000) restano nel record ma non vengono valutati.
 
+- Il calendario (`FUN_00940b10`, riprodotto in `engine/poser.py`). Ogni record comincia con `u32 flags`: bit 0
+  c'è un albero; bit 2 del record nuovo (o interp < 0, o nessun albero vecchio) l'albero nuovo da solo, senza
+  miscela; bit 1 (del record nuovo da solo, di uno dei due per la miscela) gli alberi passano dalla cache, altrimenti
+  la miscela contiene i due alberi interi e li valuta a ogni aggiornamento (misurato: la regola spiega ogni
+  aggiornamento di ogni registrazione).
+- La cache di un oggetto (`FUN_00573ea0`, `FUN_00573f20`) ha due posti (fotogramma, posa). Cercare il fotogramma f
+  svuota ogni posto con fotogramma u tale che f − u > 2; un fotogramma nuovo prende il posto del più vecchio. Un
+  oggetto «sporco» (`FUN_00573820`, il bit 0 di render state +0x34 o il byte +0x10 dell'oggetto a +0x24) la svuota
+  all'inizio dell'aggiornamento (`FUN_00573f80`): 1 o 2 volte per registrazione.
+- **`python tools/posercheck.py <rec>`**: `engine/poser.py` esegue ogni aggiornamento dai soli record TREE, senza i
+  nodi registrati, e la posa disegnata, le matrici e gli stati lasciati sono identici al bit su tutte le
+  registrazioni di formato 9 (circa 2300 aggiornamenti ciascuna). Dalla registrazione prende solo gli ingressi del
+  gioco: il contesto (mondo, dt, flag), l'orologio e la fase casuale del respiro, la scena (slot degli altri
+  oggetti, bersagli dello sguardo), la forma del corpo quando manca l'outfit, gli stati e le pose in cache di prima
+  della registrazione, e quando il gioco ha svuotato la cache.
+
 Conseguenza: **il tempo di clip non scorre in modo continuo**. Ogni albero porta il tempo di clip del suo
 fotogramma di simulazione (sempre un multiplo di 1/30 s, a meno dell'arrotondamento float32); la posa disegnata è
 la miscela di due pose intere secondo `interp`.

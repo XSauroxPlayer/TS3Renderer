@@ -77,8 +77,8 @@ class Tree:
     interp: float
     obj: int
     update: int
-    cur: bytes              # record of simulation frame sim_frame (prev: of the next one, despite the names):
-                            # int32 size, then the body; empty when not read
+    cur: bytes              # record of the older frame, sim_frame - 1 (prev: of sim_frame, despite the names):
+                            # int32 size, u32 flags, the tree (engine/tree.py); empty when not read
     prev: bytes
 
 
