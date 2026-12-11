@@ -18,7 +18,8 @@ Formats, from the game's own decoder (FUN_00585df0, a switch on the format byte)
 Key flags: bits 0-3 the sign of each component; 0x10 all zero; 0x20 the signs alone (+-1); 0x40 (+-0, +-0, +-0,
 +-1); 0x80 no blend from the key before into this one. A component is float(raw) * sign * (1/1023 or 1/4095 as a
 float32 constant), then scale * v + offset, all in float32. The formats 1 to 8 have decoders that are not read
-yet: their curves are listed in Clip.skipped.
+yet: their curves are listed in Clip.skipped. Format 5 is seen only on morph curves (kind 7: pets' faces, the
+petting clip), which move no bone: a clip skipping only those samples to the game's pose bit for bit.
 """
 from __future__ import annotations
 

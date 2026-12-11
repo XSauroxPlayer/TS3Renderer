@@ -342,6 +342,23 @@ def test_body_shape_keeps_each_bones_longest_part_delta_and_adds_face_modifiers(
     assert out[1, 8:11].tolist() == [0, 0, -0.25]
 
 
+def test_a_face_modifier_gives_the_entries_of_the_sims_species_age_and_gender():
+    import struct
+    from engine import bodyshape
+    # FACE version 8: u32, 7-bit name (empty), 4 + 16 bytes, entries (region, geometries, bones), then the key table
+    # at 8 + offset. Species is a field: 0 in the human entries, cat 0x300, dog 0x400, little dog 0x500.
+    flags = [0x11020, 0x3320, 0x3420, 0x3520, 0x3404]
+    body = struct.pack('<I', 0) + b'\x00' + bytes(20) + struct.pack('<3I', 1, 0, 0) + struct.pack('<I', len(flags))
+    body += b''.join(struct.pack('<IfI', f, 1.0, k) for k, f in enumerate(flags))
+    keys = struct.pack('<I', len(flags)) + b''.join(struct.pack('<IIQ', bodyshape.VPXY, 0x48000000, 100 + k)
+                                                    for k in range(len(flags)))
+    data = struct.pack('<2I', 8, len(body)) + body + keys
+    assert bodyshape.face_vpxys(data, 0x1120) == [(0x48000000, 100)]       # human adult male
+    assert bodyshape.face_vpxys(data, 0x1320) == [(0x48000000, 101)]       # cat adult male
+    assert bodyshape.face_vpxys(data, 0x2420) == [(0x48000000, 102)]       # dog adult female
+    assert bodyshape.face_vpxys(data, 0x1404) == [(0x48000000, 104)]       # puppy
+
+
 def test_an_outfit_mark_gives_floats_bit_for_bit():
     from engine import bodyshape
     o = bodyshape.parse_outfit('outfit 00000000000000AB 1120 00000000 3F070000 3EAC0000 00000000 parts 1,2 '

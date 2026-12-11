@@ -28,8 +28,10 @@ from . import pkg
 from . import rig as rigmod
 
 BOND, CASP, FACE, VPXY = 0x0355E0A6, 0x034AEECB, 0x0358B08A, 0x736884F1
+PET_FACE = 0x93D84841     # a pet's face modifier (Pets): the same layout as FACE
 ADULT, MALE, FEMALE = 0x20, 0x1000, 0x2000
-AGE_MASK, GENDER_MASK = 0x7F, 0x3000
+AGE_MASK, GENDER_MASK, SPECIES_MASK = 0x7F, 0x3000, 0xF00
+HUMAN = 0x100           # species is a field, not bits: human 1, horse 2, cat 3, dog 4, little dog 5 (<< 8)
 
 F = np.float32
 ONE = F(1)
@@ -68,9 +70,12 @@ def _seven_bit_end(data: bytes, at: int) -> int:
             return at + length
 
 
-def casp_bonds(data: bytes) -> list[int | None]:
-    """The BOND instances of a CASP, in its bone-delta list order (normal, then the four shapes); None for a
-    reference without a type (2052 EA parts have only those)."""
+Key = tuple[int, int]        # (group, instance): a resource's key without its type
+
+
+def casp_bonds(data: bytes) -> list[Key | None]:
+    """The BOND keys of a CASP, in its bone-delta list order (normal, then the four shapes); None for a reference
+    without a type (2052 EA parts have only those)."""
     offset = struct.unpack_from('<I', data, 4)[0]
     refs_at = 8 + offset
     refs = [struct.unpack_from('<QII', data, refs_at + 1 + 16 * k) for k in range(data[refs_at])]
@@ -90,11 +95,11 @@ def casp_bonds(data: bytes) -> list[int | None]:
     for _ in range(4):                                          # diffuse, specular, diffuse 2, specular 2
         at += 1 + data[at]
     deltas = list(data[at + 1:at + 1 + data[at]])
-    return [refs[i][0] if refs[i][2] == BOND else None for i in deltas]
+    return [(refs[i][1], refs[i][0]) if refs[i][2] == BOND else None for i in deltas]
 
 
-def vpxy_bonds(data: bytes) -> list[int]:
-    """The BOND instances a VPXY refers to (its key table: u32 count, then type, group, instance u64)."""
+def vpxy_bonds(data: bytes) -> list[Key]:
+    """The BOND keys a VPXY refers to (its key table: u32 count, then type, group, instance u64)."""
     n_ext, n_int = struct.unpack_from('<2I', data, 12)
     at = 20 + 16 * (n_ext + n_int)
     chunk = struct.unpack_from('<I', data, at)[0]
@@ -102,14 +107,14 @@ def vpxy_bonds(data: bytes) -> list[int]:
     count = struct.unpack_from('<I', data, keys)[0]
     out = []
     for k in range(count):
-        t, _g, inst = struct.unpack_from('<IIQ', data, keys + 4 + 16 * k)
+        t, group, inst = struct.unpack_from('<IIQ', data, keys + 4 + 16 * k)
         if t == BOND:
-            out.append(inst)
+            out.append((group, inst))
     return out
 
 
-def face_vpxys(data: bytes, age_gender: int) -> list[int]:
-    """The VPXY instances a FACE modifier (version 8) gives a Sim of these age and gender flags: its bone entries
+def face_vpxys(data: bytes, age_gender: int) -> list[Key]:
+    """The VPXY keys a FACE modifier (version 8) gives a Sim of these age and gender flags: its bone entries
     whose flags hold the Sim's age and gender."""
     version, offset = struct.unpack_from('<2I', data, 0)
     keys_at = 8 + offset
@@ -125,8 +130,9 @@ def face_vpxys(data: bytes, age_gender: int) -> list[int]:
         bones = struct.unpack_from('<I', data, at)[0]
         for k in range(bones):
             flags, _amount, index = struct.unpack_from('<IfI', data, at + 4 + 12 * k)
-            if flags & age_gender & AGE_MASK and flags & age_gender & GENDER_MASK:
-                out.append(keys[index][2])
+            if flags & age_gender & AGE_MASK and flags & age_gender & GENDER_MASK \
+                    and ((flags & SPECIES_MASK) or HUMAN) == age_gender & SPECIES_MASK:
+                out.append((keys[index][1], keys[index][2]))
         at += 4 + 12 * bones
     return out
 
@@ -138,28 +144,48 @@ class Library:
     def __init__(self, paths: list[str] | None = None) -> None:
         if paths is None:
             paths = pkg.mod_packages() + pkg.game_packages()
-        self.lib = pkg.Library(paths, types=(BOND, CASP, FACE, VPXY))
+        self.lib = pkg.Library(paths, types=(BOND, CASP, FACE, PET_FACE, VPXY))
+
+    def get(self, rtype: int, key: Key | int) -> bytes | None:
+        """A resource by (group, instance); a bare instance takes the first package's copy. The group matters: a
+        pack can hold another resource under the same type and instance (Pets: group 0x48000000)."""
+        if isinstance(key, int):
+            return self.lib.get(rtype, key)
+        group, instance = key
+        for e in self.lib.all.get((rtype, instance), ()):
+            if e.group == group:
+                return pkg.read(e)
+        return None
 
     @functools.cache
-    def bond(self, instance: int) -> dict[int, Delta] | None:
-        data = self.lib.get(BOND, instance)
+    def bond(self, key: Key) -> dict[int, Delta] | None:
+        data = self.get(BOND, key)
         return read_bond(data) if data else None
 
-    def part(self, casp: int) -> list[dict[int, Delta] | None]:
+    def part(self, casp: Key | int) -> list[dict[int, Delta] | None]:
         """The five BONDs of a CASP (None where it has none)."""
-        data = self.lib.get(CASP, casp)
+        data = self.get(CASP, casp)
         if not data:
-            raise KeyError(f'CASP {casp:016X} not installed')
+            raise KeyError(f'CASP {casp} not installed')
         return [self.bond(b) if b is not None else None for b in casp_bonds(data)]
 
-    def modifier(self, face: int, age_gender: int) -> list[dict[int, Delta]]:
+    def face(self, face: Key | int, age_gender: int) -> bytes | None:
+        """A FACE (or a pet's PET_FACE) modifier. A bare instance, as older recordings have it, takes the copy that
+        has entries for these flags: the packs hold one per species group under the same instance."""
+        if not isinstance(face, int):
+            return self.get(FACE, face) or self.get(PET_FACE, face)
+        copies = self.lib.all.get((FACE, face), []) + self.lib.all.get((PET_FACE, face), [])
+        datas = [pkg.read(e) for e in copies]
+        return next((d for d in datas if face_vpxys(d, age_gender)), datas[0] if datas else None)
+
+    def modifier(self, face: Key | int, age_gender: int) -> list[dict[int, Delta]]:
         """The BONDs a FACE modifier gives a Sim of these flags."""
-        data = self.lib.get(FACE, face)
+        data = self.face(face, age_gender)
         if not data:
-            raise KeyError(f'FACE {face:016X} not installed')
+            raise KeyError(f'FACE {face} not installed')
         out = []
         for v in face_vpxys(data, age_gender):
-            vp = self.lib.get(VPXY, v)
+            vp = self.get(VPXY, v)
             for b in vpxy_bonds(vp) if vp else ():
                 bond = self.bond(b)
                 if bond is not None:

@@ -281,6 +281,9 @@ def evaluate(rig: rigmod.Rig, local: np.ndarray, world, prev: State, dt, aim: Ai
     rest: list = [None] * n
     rebuild(rig, rest_local, rest, range(n))
 
+    if 'b__Neck__' not in rig.names:
+        # A rig with b__Neck0..3__ (pets) takes another routine (FUN_00556550), not reproduced yet.
+        raise NotImplementedError('look-at on a rig without b__Neck__')
     spine, neck, head = rig.index('b__Spine1__'), rig.index('b__Neck__'), rig.index('b__Head__')
     eye_area = rig.index('b__EyeArea__')
     wf = frame_of(world)

@@ -4,18 +4,26 @@ from the leaves up and compared with what the game computed.
     python tools/compare.py <file.ts3rec>
 
 Each tree is evaluated bottom-up with the engine alone: a node takes the engine's output of its children, not the
-recorded one, so a difference anywhere reaches the root. What the engine takes from the recording is the game's
-own input: clip key and time of the clip nodes, node weights, the additive buffer, a look-at target's bounding box,
-The reset node gives the rig's rest pose. A cached frame (B3F291F8) is the engine's own pose of that simulation frame, computed
-when the frame's tree first came; only a frame from before the recording is taken from the game. The look-at state
-is the engine's too, carried from update to update, and so are the IK node's weight and the heading's angle; only
-an object's first comes from the game. A look-at target on
-a drawn object takes its slot from the object's last drawn pose as an IK target does (engine/slots.py); the object's
-world matrix is where routing has it at the lookup, the game's input. The IK target
-table is the engine's (engine/iktargets.py, from the clip nodes' records up), and a target on another object takes
-that object's slot from its last drawn pose (engine/slots.py); an object never drawn posed in the recording takes the
-world and slot matrices the game recorded for it. Compared: every node's local pose, and at the root of an update's last tree the bone matrices the
-game handed to the renderer. A difference of 0 means equal to the bit.
+recorded one, so a difference anywhere reaches the root.
+
+What the engine takes from the recording is the game's own input:
+- the tree's shape, the clip key and time of the clip nodes and the node weights (engine/sequence.py makes them, see
+  tools/sequence.py, except for clips started before the recording);
+- routing: an object's world matrix, the heading's wish angle, the IK node's wish weight, the context's dt;
+- the look-at target the script chose, with its bounding box;
+- the additive buffer, only in a recording without the probe's "outfit" marks (else engine/bodyshape.py builds it);
+- an object's first look-at, IK weight and heading state, and cached frames from before the recording;
+- the world and slot matrices of an object never drawn posed in the recording.
+
+Everything else is the engine's:
+- the reset node gives the rig's rest pose;
+- a cached frame (B3F291F8) is the engine's own pose of that simulation frame, computed when its tree first came;
+- the look-at state, the IK weight and the heading angle carry from update to update (docs/albero-pose.md);
+- the IK target table comes from the clip nodes' records up (engine/iktargets.py);
+- a target or look-at slot on another object comes from that object's last drawn pose (engine/slots.py).
+
+Compared: every node's local pose, and at the root of an update's last tree the bone matrices the game handed to the
+renderer. A difference of 0 means equal to the bit.
 """
 from __future__ import annotations
 
@@ -27,7 +35,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from engine import blend, heading, ik, lookat, mixer, pkg, pose, slots  # noqa: E402
+from engine import blend, bodyshape, heading, ik, lookat, mixer, pkg, pose, slots  # noqa: E402
 from engine import clip as clipmod  # noqa: E402
 from engine import rig as rigmod  # noqa: E402
 from engine.f32 import F  # noqa: E402
@@ -42,6 +50,7 @@ import ts3rec  # noqa: E402
 from frameblend import trees_of  # noqa: E402
 
 VT_ADDITIVE, VT_FRAME_BLEND, VT_CACHED = 0xFC2174, 0xFC21F8, 0xFC2554
+VT_PET_PASS = 0xFC2848     # 0B1DC7DC, in a pet's tree above its IK: passes its child's pose (every recorded node)
 VT_HEADING = 0xFC2678
 IK_WEIGHT, HEADING_ANGLE = 0x90, 0x9C     # context states: read there, left 0x80 further
 VT_BLEND, VT_OUTGOING, VT_RESET = blendtool.VT_BLEND, blendtool.VT_OUTGOING, blendtool.VT_RESET
@@ -68,6 +77,14 @@ class Engine:
         self.rigs: dict[int, rigmod.Rig] = {}
         self.clips: dict[int, clipmod.Clip | None] = {}
         self.buffers = {a.index: a for a in rec.additives}
+        # A Sim's body shape: built from the outfit the probe recorded (format with "outfit" marks), else the game's.
+        self.outfits = {o.object_id: o for o in (bodyshape.parse_outfit(text) for _, text in rec.marks
+                                                 if text.startswith('outfit '))}
+        self.object_ids = {obj: m.object_id for obj, m in ts3rec.identify(rec).items()}
+        self.shapes: dict[int, np.ndarray] = {}
+        self.shape_library: bodyshape.Library | None = None
+        self.game_buffers = 0
+        self.undefined = self.undefined_at_root = 0
         self.aims = {(t.update, t.object_id, t.slot): t for t in rec.targets}
         self.tables = iktable.Check(rec)
         self.tables.prints = 0
@@ -102,6 +119,17 @@ class Engine:
         self.looks: dict[int, tuple[int, lookat.State, lookat.State]] = {}  # object -> (update, state in, last out)
         self.count: dict[str, int] = {}
         self.worst: dict[str, tuple[float, str, int]] = {}
+
+    def body_shape(self, obj: int, rig: rigmod.Rig) -> np.ndarray | None:
+        """The Sim's additive buffer from its recorded outfit (engine/bodyshape.py), or None without one."""
+        if obj not in self.shapes:
+            outfit = self.outfits.get(self.object_ids.get(obj))
+            if outfit is None:
+                return None
+            if self.shape_library is None:
+                self.shape_library = bodyshape.Library()
+            self.shapes[obj] = bodyshape.build(self.shape_library, rig, outfit)
+        return self.shapes[obj]
 
     def rig(self, obj: int) -> rigmod.Rig:
         key = self.rig_of[obj]
@@ -151,7 +179,8 @@ class Engine:
         vt, below = node.vtable, blendtool.children(nodes, i)
         if vt == trees.VT_CLIP:
             clip = self.clip(node)
-            if clip is not None and not clip.skipped:
+            # Morph curves (kind 7) drive no bone: a clip whose only undecoded curves are those is sampled.
+            if clip is not None and all(kind == clipmod.MORPH for _, kind, _ in clip.skipped):
                 return 'clip', pose.sample(rig, clip, trees.clip_time(node), mirrored=bool(node.raw[trees.CLIP_FLAGS]))
         elif vt == VT_MIXER and kids:
             bones = len(node.local)
@@ -159,22 +188,31 @@ class Engine:
                                                  for local, k in zip(kids, below)])
         elif vt == VT_BLEND and len(kids) == 2:
             # The bones the node does not write keep the buffer's old content: NaN here. The mixer above never takes
-            # them (measured: every root equal without that content), so only the written bones are compared.
-            out, self.written = blend.evaluate(rig, kids[0], kids[1], blendtool.child_weight(nodes[below[1]]),
-                                               self.masks.of(nodes, i, len(node.local)))
+            # them (measured: every root equal without that content).
+            out, _ = blend.evaluate(rig, kids[0], kids[1], blendtool.child_weight(nodes[below[1]]),
+                                    self.masks.of(nodes, i, len(node.local)))
             return 'blend of two', out
-        elif vt in (VT_BLEND, VT_OUTGOING) and len(kids) == 1:
+        elif vt in (VT_BLEND, VT_OUTGOING, VT_PET_PASS) and len(kids) == 1:
             return 'pass-through', kids[0]
         elif vt == VT_HEADING and len(kids) == 1:
             before = np.frombuffer(node.ctx_before, '<f4')
             previous = self.chained(node, HEADING_ANGLE)
-            out, angle = heading.evaluate(rig, kids[0], struct.unpack_from('<I', node.raw, 0x50)[0],
-                                          struct.unpack_from('<f', node.raw, 0x38)[0], previous,
-                                          before[0x50 // 4], bool(node.ctx_before[0x54] & heading.ACTIVE))
+            try:
+                out, angle = heading.evaluate(rig, kids[0], struct.unpack_from('<I', node.raw, 0x50)[0],
+                                              struct.unpack_from('<f', node.raw, 0x38)[0], previous,
+                                              before[0x50 // 4], bool(node.ctx_before[0x54] & heading.ACTIVE))
+            except NotImplementedError:
+                # A mode not modelled: the game's output, and the angle the game left goes on.
+                self.leave(node, HEADING_ANGLE, previous, F(np.frombuffer(node.ctx, '<f4')[(HEADING_ANGLE + 0x80) // 4]))
+                return RECORDED, node.local
             self.leave(node, HEADING_ANGLE, previous, angle if angle is not None else previous)
             return 'heading', out
-        elif vt == VT_ADDITIVE and len(kids) == 1 and node.additive in self.buffers:
-            return 'additive', pose.add_deltas(kids[0], self.buffers[node.additive].local)
+        elif vt == VT_ADDITIVE and len(kids) == 1 and (node.obj in self.shapes or node.additive in self.buffers):
+            deltas = self.body_shape(node.obj, rig)
+            if deltas is None:
+                self.game_buffers += 1
+                deltas = self.buffers[node.additive].local
+            return 'additive', pose.add_deltas(kids[0], deltas)
         elif vt in (VT_IK_SINGLE, VT_IK_LIMBS) and len(kids) == 1:
             reqs = self.tables.table(nodes, below[0])
             before = np.frombuffer(node.ctx_before, '<f4')
@@ -284,7 +322,11 @@ class Engine:
         label = f'{node.vtable:X} {trees.NODE_NAMES.get(trees.NODE_TYPES.get(node.vtable), "")}: {what}'
         self.count[label] = self.count.get(label, 0) + 1
         if what != RECORDED and len(node.local):
-            rows = self.written if what == 'blend of two' else slice(None)
+            # A bone the engine leaves NaN is one nothing below defines (the old content of a blend's buffer, passed
+            # up by the nodes that copy it); it is counted, not compared. The root must have none.
+            rows = ~np.isnan(out[:, COLUMNS]).any(axis=1)
+            self.undefined += int((~rows).sum())
+            self.undefined_at_root += int((~rows).sum()) if i == 0 else 0
             d = np.zeros(len(out))
             d[rows] = difference(out[rows][:, COLUMNS], node.local[rows][:, COLUMNS])
             b = int(d.argmax())
@@ -322,6 +364,10 @@ def main(argv: list[str]) -> int:
           f'{worst_pose[2]}); bone matrices of {updates} updates worst {worst_matrix[0]:.2e} ({worst_matrix[1]}, '
           f'update {worst_matrix[2]})')
     print(f'  slots of objects never drawn posed, taken from the game: {engine.recorded_slots}')
+    print(f'  bones left undefined by a blend (old buffer content), not compared: {engine.undefined}, at a '
+          f'root: {engine.undefined_at_root}')
+    print(f'  body shapes built from the recorded outfit: {len(engine.shapes)}; additive buffers taken from the game: '
+          f'{engine.game_buffers}')
     print(f'  cached frames from before the recording, taken from the game: {engine.cached_before}')
     print(f'  look-at slots from the engine\'s scene: {engine.engine_aims}')
     print(f'  context states the engine left different from the game: {engine.chain_differs or 0}')

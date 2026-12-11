@@ -77,9 +77,9 @@ scrittura/lettura comuni (0x54C5F0 / 0x54C3E0).
 | FC25D8 | 06662B00 | 55D4B0 | |
 | FC2604 | 06B264EA | 55DCB0 | sopra una clip che sta uscendo (peso che scende) |
 | FC2678 | 073BB514 | 55E8A0 | **direzione** (`engine/heading.py`; scena sit, 907 valutazioni a 0): passa la posa del figlio; se il contesto lo chiede (byte +0x54, bit 2) porta l'angolo che tiene (+0x38) in -π..π, lo tiene entro ±π/2, lo avvicina dall'angolo precedente (contesto +0x9C) di al più `dt / 0,1 * π` e lo lascia nel contesto (+0x11C, byte +0x160 a 1). Nei modi (+0x50) 0x100, 0x10000, 0x900, 0xA00, 0xB00 gira attorno al secondo asse `b__Neck__` di 0,66 volte l'angolo e `b__Spine0__` di 0,33 (`q_giro ⊗ q_osso`, seno e coseno x87 del mezzo angolo, nessuna normalizzazione). Modo 0x800: niente. Gli altri modi (secondo angolo a +0x3C, contesto +0xA0/+0x120) mai visti, non riprodotti |
-| FC2848 | 0B1DC7DC | 562970 | |
-| FC2950 | 0BB6D0A5 | 5655E0 | |
-| FC29A8 | 0BFF764E | 565980 | |
+| FC2848 | 0B1DC7DC | 562970 | solo negli animali, fra lo sguardo e FC29A8: passa la posa del figlio (2886 nodi su 2886, cane e gatto) |
+| FC2950 | 0BB6D0A5 | 5655E0 | solo negli animali, fra l'additivo e il mixer: cambia solo la scala y e z di `b__Chest__` (circa 1,0056: il respiro?); da leggere |
+| FC29A8 | 0BFF764E | 565980 | solo negli animali, fra FC2848 e l'IK radice: passa la posa, ma nel gatto ruota di poco `b__ROOT_bind__` (285 nodi su 1982); da leggere |
 
 In registrazione compaiono anche le vtable FC3488 e FC3448: due sottoclassi del nodo IK (stessa valutazione
 0x550920, stesso corpo nel flusso), la prima radice dell'albero di un fotogramma, la seconda sotto 87EB0331.
@@ -155,8 +155,11 @@ SSE, float32 operazione per operazione:
    `1 − (((a + b) + d') + c)` con `d' = min(1 − a, d)`; le forme entrano solo con peso > 0. Il delta del capo
    sostituisce quello tenuto finora solo se più lungo (`(z² + y²) + x²`, strettamente): per ogni osso vince il
    capo che lo sposta di più (le scarpe il dito del piede, i pantaloni il ginocchio).
-2. *Modificatori del viso* (i `Blends` della SimOutfit: risorse FACE). Ognuno dà, per età e sesso del Sim, una
-   VPXY e da lì le BOND. Per osso, nell'ordine della lista: `pos += b.pos · q`, `quat += b.quat · q`,
+2. *Modificatori del viso* (i `Blends` della SimOutfit: risorse FACE, per gli animali anche 0x93D84841 con la
+   stessa forma). Ognuno dà le VPXY delle voci che hanno età e sesso del Sim e la sua specie, e da lì le BOND. La
+   specie è un campo (0xF00: umano 1, cavallo 2, gatto 3, cane 4, cane piccolo 5), non bit; nelle voci umane vale
+   0. Le chiavi contano anche il gruppo: Animali & Co rimette la stessa istanza FACE, VPXY, BOND o CASP nel
+   gruppo 0x48000000 con le voci per gli animali. Per osso, nell'ordine della lista: `pos += b.pos · q`, `quat += b.quat · q`,
    `scala += b.scala · q`, con q la quantità del cursore (anche negativa) e quaternione e scala che partono da 0.
 
 Verifica senza conoscere il vestito: lo strumento cerca capi e pesi. Le risorse vanno lette anche dalle mod,
@@ -166,10 +169,12 @@ perché i Sim indossano capi personalizzati. Risultati, tutto il resto è viso:
   le altre 40, del viso, tornano entro 5e-9 con quantità per lo più n/256.
 - Samuel Oak (anziano maschio): 225 ossa al bit, viso entro 5e-8.
 - La bambina della scena `child`: 224 ossa al bit, con un capo di una mod; viso entro 3e-8. Per ricostruire il viso al
-bit servono i valori veri: la sonda ora scrive alla partenza, per ogni Sim, un marcatore
+bit servono i valori veri: la sonda scrive alla partenza, per ogni Sim, un marcatore
 `outfit <id> <età|sesso|specie> <A> <B> <C> <D> parts … blends …` (float come bit esadecimali). Con quello
-`tools/bodyshape.py` ricostruisce il buffer e lo confronta osso per osso. Da confermare alla prossima
-registrazione: l'ordine A..D rispetto alle quattro BOND di forma, e che l'ordine dei `Blends` sia quello della somma.
+`tools/bodyshape.py` ricostruisce il buffer e `tools/compare.py` lo usa al posto di quello registrato. Registrazioni
+del 2026-12-11: **identico al bit su ogni osso** per Pablo (257), il bambino della scena `child` (257), il cane
+(215) e il gatto (215). Il marcatore dà solo l'istanza di capi e modificatori: di un modificatore il motore prende
+la copia che ha voci per il Sim, di un capo quella del primo pacchetto (sempre giusta finora).
 
 **Nodo IK** (`FUN_00550920`, risolutore `FUN_0057d990`; `engine/ik.py`, `python tools/ik.py <rec>`): 2092
 valutazioni per ciascuno dei due nodi, uscita identica al bit su tutte le ossa. Per arrivarci il motore lavora in
@@ -258,7 +263,7 @@ nel contesto e ossa identici al bit. Lo stato passa da un aggiornamento all'altr
 viene più disegnato è altrove rispetto all'ultima posa). Cambia solo i quaternioni di `b__Neck__`, `b__Head__`, `b__LeftEye__` e
 `b__RightEye__`. Le ossa sono cercate per nome al caricamento del rig (`FUN_0057b6e0`: `b__Spine1__` a rig+0xBC,
 collo +0xC0, testa +0xC4, `b__EyeArea__` +0xCC, occhi +0xD0 e +0xD4; senza `b__Neck__` il rig usa
-`b__Neck0..3__` e `FUN_00556550`, mai visto). Passi:
+`b__Neck0..3__` e `FUN_00556550`: sono i rig di cane e gatto, non ancora riprodotto). Passi:
 
 - **Stato:** il nodo legge dal contesto bersaglio (+0x60), peso (+0x70), imbardata, beccheggio e rollio
   dell'aggiornamento prima (+0x78, +0x7C, +0x80) e scrive quelli nuovi a +0xE0, +0xF0, +0xF8, +0xFC, +0x100
