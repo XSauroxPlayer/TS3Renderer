@@ -42,6 +42,9 @@ controllato sulla registrazione `20261201-152529_clips.ts3rec` (formato 3, Pablo
     altro oggetto) né in un oggetto senza sguardo; acceso negli altri fotogrammi, tranne un tratto di 425 fotogrammi
     di un gatto (`181410_cat`, formato 8) senza riferimenti esterni;
   - bit 2 (da solo) in 70 record: uno stacco, una clip nuova a tempo 0 al posto di un'altra senza transizione;
+    anche senza stacco quando gli script spostano un oggetto di colpo (`20261202-092529_fridge`, 4022: Pablo, con la
+    sua clip che continua, all'evento `fridge_get` a 0,6667 s, quando la vaschetta gli passa in mano). Una scena lo
+    riceve come chiamata `cut` (`tools/rec2scene.py --looks` la legge dalla registrazione);
   - interp < 0 in circa un aggiornamento su dieci (dipende dai tempi del disegno).
 - La cache di un oggetto (`FUN_00573ea0`, `FUN_00573f20`) ha due posti (fotogramma, posa). Cercare il fotogramma f
   svuota ogni posto con fotogramma u tale che f − u > 2; un fotogramma nuovo prende il posto del più vecchio. Un

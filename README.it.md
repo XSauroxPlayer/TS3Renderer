@@ -39,7 +39,13 @@ l'output degli strumenti.
 `tools/scenecheck.py` confronta una scena con una registrazione dello stesso momento, disegnandola quando il gioco
 ha disegnato. In `examples/hug.json` (due idle, il sociale, il ponte fra loro) gli 86 tick dell'abbraccio escono con
 ogni matrice delle ossa dei due Sim uguale bit per bit, da quattro tick dopo l'inizio delle clip (prima la testa di
-Pablo esce da uno sguardo che la scena non ha). Manca ancora un caso reale di mod.
+Pablo esce da uno sguardo che la scena non ha). `tools/rec2scene.py` scrive una scena da un tratto di una
+registrazione: gli oggetti dove il gioco li aveva, i driver acquisiti nel tratto con il loro caso, le chiamate degli
+script e, con le opzioni, quello che gli script hanno fatto fuori da Jazz (bersagli dello sguardo, stacchi, altre
+richieste alle tracce) e quello che tracce e stati della posa tenevano all'inizio del tratto. Il frigorifero (Pablo
+lo apre, prende la vaschetta del gelato, lo chiude: due macchine, tre oggetti) esce uguale bit per bit dal terzo
+tick fino a quando il gioco porta via Pablo col percorso, 127 tick, con ogni richiesta alle tracce dei tre oggetti
+uguale. Manca ancora un caso reale di mod.
 
 ## Requisiti
 
@@ -61,6 +67,7 @@ python tools/posercheck.py <registrazione.ts3rec>   # le pose disegnate dai soli
 python tools/scene.py examples/hug.json             # una scena giocata dal solo motore: matrici delle ossa per tick
 python tools/meshview.py examples/hug.npz           # i suoi Sim disegnati con le mesh dei loro outfit
 python tools/scenecheck.py examples/hug.json <registrazione abbraccio> 3629 84   # la scena contro il gioco
+python tools/rec2scene.py <reg> <primo> <ultimo> <id oggetti> --choices --looks --others --before --out s.json
 python tools/bodyshape.py <registrazione.ts3rec>
 ```
 

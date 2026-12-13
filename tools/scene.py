@@ -43,7 +43,16 @@ starts a clip straight on one of an object's tracks:
     {"tick": 0, "do": "play", "object": "A", "clip": "a_idle_neutral_loop_1", "priority": 10000, "mode": "now",
      "blend_in": -1, "blend_out": -1, "speed": 1.0, "age": "Elder"}
 
-A "stop" call stops one track of an object ("priority") or all of them. A call at tick t runs after tick t (tick 0:
+and optionally "interruptible", "hold", "loops" (0: for ever), "mirrored", "mask" (a track mask instance),
+"backwards", "length" and "start" (seconds), as a recorded request has them.
+
+A "look_at" call ({"object", "target", "slot", "offset"}) says what a Sim looks at: a bone of the target, or
+with slot -1 the whole target (it needs "box", its bounding box in its own space: [[min x, y, z, w], [max ...]]), or a
+point "offset" in the target's space; no target: nothing. An object of kind "still" is only looked at: "world" or
+"position" and "box", no rig. A "cut" call ({"object"}) draws the object's next tree alone, without blending from the one
+before, as the game does when the scripts move an object at once. A "carry" call ({"object", "floats": {"0x..": value}, "look": [9 values]}) gives an object the states its
+pose context had before the scene (tools/rec2scene.py --before reads them from a recording). A "stop" call stops one
+track of an object ("priority") or all of them. A call at tick t runs after tick t (tick 0:
 before the first).
 """
 from __future__ import annotations
@@ -107,8 +116,12 @@ def setup(spec: dict) -> tuple[sc.Scene, dict, dict]:
             bonds = bonds or bodyshape.Library()
             shape = bodyshape.build(bonds, s.assets.rig(hash64(o['rig'])), outfit(o['outfit']))
         placed = np.array(o['world'], np.float32) if 'world' in o else world(o.get('position'), o.get('facing'))
+        box = np.array(o['box'], np.float32) if 'box' in o else None
+        if o.get('kind') == 'still':            # only looked at: no rig, never drawn
+            s.place(object_id, placed, box)
+            continue
         s.add(object_id, hash64(o['rig']), KINDS[o.get('kind', 'sim')], placed,
-              body_shape=shape, species=hash32(o.get('species', 0)))
+              body_shape=shape, species=hash32(o.get('species', 0)), box=box)
     drivers = {d['name']: s.acquire(hash64(d['machine']), d.get('choices')) for d in spec.get('drivers', [])}
     return s, drivers, ids
 
@@ -200,14 +213,23 @@ def run(spec: dict) -> tuple[sc.Scene, dict, dict]:
 
 def call(s: sc.Scene, drivers: dict, ids: dict, c: dict) -> None:
     do = c['do']
+    if do == 'cut':
+        s.cut(ids[c['object']])
+        return
+    if do == 'carry':
+        s.carry(ids[c['object']], {int(k, 16): v for k, v in c.get('floats', {}).items()}, c.get('look'))
+        return
     if do == 'look_at':
-        s.look_at(ids[c['object']], ids[c['target']] if c.get('target') else 0, c.get('slot', -1))
+        s.look_at(ids[c['object']], ids[c['target']] if c.get('target') else 0, c.get('slot', -1),
+                  c.get('offset', (0.0, 0.0, 0.0)))
         return
     if do == 'play':
         clip = c['clip']
         s.play(ids[c['object']], int(clip, 16) if clip.lower().startswith('0x') else pkg.clip_instance(clip),
                c.get('priority', 10000), MODES[c.get('mode', 'now')], c.get('blend_in', -1.0), c.get('blend_out', -1.0),
-               c.get('interruptible', True), c.get('hold', True), c.get('speed'), hash32(c['age']) if 'age' in c else None)
+               c.get('interruptible', True), c.get('hold', True), c.get('speed'), hash32(c['age']) if 'age' in c else None,
+               c.get('loops', 1), c.get('mirrored', False), hash64(c['mask']) if c.get('mask') else None,
+               c.get('backwards', False), c.get('length'), c.get('start', 0.0))
         return
     if do == 'stop':
         s.stop(ids[c['object']], c.get('priority'))
@@ -249,6 +271,8 @@ def main(argv: list[str]) -> int:
     out = Path(argv[2]) if len(argv) > 2 else Path(argv[1]).with_suffix('.npz')
     arrays = {}
     for o in spec['objects']:
+        if o.get('kind') == 'still':
+            continue
         thing = s.things[hash64(o['id']) if 'id' in o else spec['objects'].index(o) + 1]
         arrays[f'{o["name"]}.matrices'] = np.stack(frames[thing.object_id])
         arrays[f'{o["name"]}.bones'] = np.array(thing.rig.names)

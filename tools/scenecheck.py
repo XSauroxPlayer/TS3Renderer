@@ -2,7 +2,7 @@
 (each traced update's frame, interpolation and dt), and every object's bone matrices are compared with the game's.
 
     python tools/scenecheck.py <scene.json> <recording.ts3rec> <game frame of tick 0> [first tick to compare]
-                               [--steps] [--plays]
+                               [--last tick] [--steps] [--plays]
 
 The scene's objects need the game's ids ("id"). The game's frame numbering is the TREE record's: the scene's tick T
 is game frame `start + T`, and a draw of that frame blends ticks T - 1 and T. Before the first compared tick the
@@ -11,6 +11,10 @@ scene still draws as the game did, so the states the poser carries (blends, smoo
 Prints, per draw, the largest difference of any element of any bone matrix of the object and the bone (0 everywhere:
 the bone shown is the first), then each object's worst.
 
+A draw of an object that the game traced but did not draw (out of view: no pose in the recording) leaves that
+object's slots where its last draw left them, as in the game.
+
+--last: the last tick compared (say, before the game routes the Sim away).
 --steps: the scene's objects make the animation steps the game made in each frame (none, or a long one after a
 hitch), not one of a tick.
 --plays: compares, per object, the requests that reached its tracks from the first compared tick on: tick,
@@ -70,6 +74,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument('recording')
     ap.add_argument('start', type=int)
     ap.add_argument('first', type=int, nargs='?', default=0)
+    ap.add_argument('--last', type=int)
     ap.add_argument('--steps', action='store_true')
     ap.add_argument('--plays', action='store_true')
     a = ap.parse_args(argv[1:])
@@ -77,7 +82,7 @@ def main(argv: list[str]) -> int:
     rec = ts3rec.read(a.recording)
     start, first = a.start, a.first
     ids = {o: m.object_id for o, m in ts3rec.identify(rec).items()}
-    names = {scenetool.hash64(o['id']): o['name'] for o in spec['objects'] if 'id' in o}
+    names = {scenetool.hash64(o['id']): o['name'] for o in spec['objects'] if 'id' in o and o.get('kind') != 'still'}
     # The game's draws of the scene's objects: per frame, the updates in order, each with its interp and dt.
     dt = {}
     for n in rec.nodes:
@@ -96,15 +101,20 @@ def main(argv: list[str]) -> int:
     made: dict[int, list] = defaultdict(list)
     if a.plays:
         listen(s, made)
-    for tick in range(spec.get('ticks', 60)):
+    # What the tracks held before the scene (tools/rec2scene.py --before) is no request of the scene's.
+    before = {(ids_of[c['object']], int(c['clip'], 16)) for c in spec.get('script', []) if c.get('before')}
+    ticks = spec.get('ticks', 60) if a.last is None else min(spec.get('ticks', 60), a.last)
+    for tick in range(ticks):
         scenetool.calls(s, drivers, ids_of, spec, tick)
         frame = start + s.frame + 1
         s.tick({o: steps.get((o, frame), []) for o in stepped} if steps is not None else None)
         line = []
         for update, obj, interp, step in draws.get(start + s.frame, []):
             object_id = ids[obj]
-            drawn = s.draw(interp, step if step is not None else 1 / 60, [object_id])[object_id]
             p = poses.get((obj, update))
+            # A traced update without a pose is one the game did not draw (out of view): its slots stay.
+            drawn = s.draw(interp, step if step is not None else 1 / 60, [object_id],
+                           frozenset() if p is not None else frozenset([object_id]))[object_id]
             if p is None or s.frame < first:
                 continue
             name = names[object_id]
@@ -119,6 +129,8 @@ def main(argv: list[str]) -> int:
     for name, (d, bone, tick) in worst.items():
         print(f'{name}: worst {d:.4f} at {bone}, tick {tick}')
     if a.plays:
+        for object_id, log in made.items():
+            log[:] = [m for m in log if not (m[0] == 0 and m[1] == 'play' and (object_id, m[4]) in before)]
         return compare_plays(rec, names, made, start, first, s.frame)
     return 0
 

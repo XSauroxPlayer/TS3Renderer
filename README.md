@@ -37,7 +37,12 @@ installed game's script assemblies and writes them to `out/` for the tools' outp
 `tools/scenecheck.py` holds a scene against a recording of the same moment, drawing when the game drew. In
 `examples/hug.json` (two idles, the social, the bridge between them) the game's 86 ticks of the hug come out with every
 bone matrix of both Sims equal bit for bit, from four ticks after the clips start (before that, Pablo's head comes
-out of a look-at the scene does not have). Not there yet: a real mod case.
+out of a look-at the scene does not have). `tools/rec2scene.py` writes a scene from a stretch of a recording: the
+objects where the game had them, the drivers acquired in the stretch with their chance, the scripts' calls, and
+with options what the scripts did beside Jazz (look-at targets, cuts, other requests to the tracks) and what the
+tracks and pose states held when the stretch starts. The fridge (Pablo opens it, takes out the ice cream carton,
+closes it: two machines, three objects) comes out equal bit for bit from its third tick until the game routes
+Pablo away, 127 ticks, with every request to the three objects' tracks equal. Not there yet: a real mod case.
 
 ## Requirements
 
@@ -59,6 +64,7 @@ python tools/posercheck.py <recording.ts3rec>  # the drawn poses from the simula
 python tools/scene.py examples/hug.json         # a scene played by the engine alone: bone matrices per tick
 python tools/meshview.py examples/hug.npz       # its Sims drawn with their outfits' meshes
 python tools/scenecheck.py examples/hug.json <hug recording> 3629 84   # the scene against the game
+python tools/rec2scene.py <rec> <first> <last> <object ids> --choices --looks --others --before --out s.json
 python tools/bodyshape.py <recording.ts3rec>   # a Sim's body shape from its outfit
 ```
 

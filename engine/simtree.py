@@ -30,6 +30,7 @@ class Chain:
     ik_applies: bool = True         # IK nodes byte +0x28
     look_target: int = 0            # look-at +0x40: the object looked at (the script's LookAtManager), 0 none
     look_slot: int = -1             # +0x48: a bone of that object's rig, -1 its origin
+    look_offset: tuple = (0.0, 0.0, 0.0)    # +0x30: a point in the target's space
     species: int = 0                # pets: 0x300 cat, 0x400 dog
     breath_rate: float = 1.0        # FC2950 +0x30
 
@@ -91,5 +92,6 @@ def wrap(kind: str, below: tree.Node, chain: Chain) -> tree.Node:
         pet = {0x30: PET_BITS, 0x34: chain.species, 0x28: chain.own, 0x38: 0}
         n = tree.Node(tree.ROOT_BIND, 1.0, dict(pet), [n])
         n = tree.Node(tree.PET_PASS, 1.0, {**pet, 0x40: (0, 0, 0, 0)}, [n])
-    n = tree.Node(tree.LOOK_AT, 1.0, {0x30: (0.0, 0.0, 0.0), 0x40: chain.look_target, 0x48: chain.look_slot}, [n])
+    n = tree.Node(tree.LOOK_AT, 1.0, {0x30: tuple(chain.look_offset), 0x40: chain.look_target, 0x48: chain.look_slot},
+                  [n])
     return tree.Node(tree.IK_ROOT, 1.0, dict(ik), [n])

@@ -1,5 +1,5 @@
-"""The calls that give a scene's Sim its idle and face drivers, the replayed choices, a scene's recorded steps and
-the birth plays of old recordings (no game data)."""
+"""The calls that give a scene's Sim its idle and face drivers, the replayed choices, a scene's recorded steps, the
+birth plays of old recordings and the inputs a scene takes from before it starts (no game data)."""
 import os
 import struct
 import sys
@@ -93,3 +93,36 @@ def test_mark_births():
                  anim(8, ts3rec.SCALED_VTABLE, clip=(1, 0, 2)), anim(9, 0xFC2BB0), anim(10, ts3rec.SCALED_VTABLE, mode=0)]
     ts3rec.mark_births(rec)
     assert [a.birth for a in rec.anims] == [True, False, False, False, False]
+
+
+def test_scene_inputs_from_before():
+    """What a scene takes from before it starts: a cut draws the next tree alone, carried states reach the poser,
+    an unseen object keeps its slots, a still object is only placed."""
+    assets = poser.Assets()
+    assets.rigs[0x10] = make_rig()
+    s = scene.Scene(assets=assets)
+    s.add(1, 0x10, simtree.OBJECT)
+    s.cut(1)
+    s.tick()
+    assert s.things[1].trees[1][1] & poser.ALONE
+    s.tick()
+    assert not s.things[1].trees[2][1] & poser.ALONE
+
+    s.carry(1, {poser.IK_WEIGHT: 0.5}, [1, 2, 3, 1, 0, 0.1, 0.2, 0.3])
+    incoming = s.things[1].poser.incoming
+    assert incoming.float(poser.IK_WEIGHT) == np.float32(0.5) and incoming.look.target == (1, 2, 3)
+    assert incoming.look.roll == np.float32(0.3)
+
+    s.draw(objects=[1])
+    s.things[1].world = s.things[1].world.copy()
+    s.things[1].world[3, 0] = 5
+    s.draw(objects=[1], unseen=frozenset([1]))
+    assert s.slots.resolve(1, 0)[0][3, 0] == 0          # not drawn: where its last draw left it
+    s.draw(objects=[1])
+    assert s.slots.resolve(1, 0)[0][3, 0] == 5
+
+    world = np.eye(4, dtype=np.float32)
+    world[3, :3] = (7, 0, 0)
+    s.place(9, world, np.array([[0, 0, 0, 1], [1, 2, 1, 1]], np.float32))
+    assert s.slots.resolve(9, 0)[0][3, 0] == 7 and 9 in s.boxes
+    assert 9 not in s.things

@@ -11,7 +11,9 @@ What the game would take from elsewhere has a plain default here:
 - a clip loads in one tick (the commonest case in the recordings);
 - objects stand where they are put: no routing, so no heading node and IK wish weight 1;
 - a Sim looks at nothing unless told (`look_at`);
-- the record flags follow the measured rule: bit 1 (cache) unless the tree names another object;
+- the record flags follow the measured rule: bit 1 (cache) unless the tree names another object; bit 2 (drawn
+  alone) only when told (`cut`);
+- the pose context starts with no states unless given (`carry`), and every object is in view (`draw`'s `unseen`);
 - each draw comes right after its tick (interp 1).
 """
 from __future__ import annotations
@@ -81,6 +83,7 @@ class Thing:
     poser: poser.Poser
     chain: simtree.Chain
     trees: dict[int, tuple[tree.Node, int]] = field(default_factory=dict)     # frame -> (tree, record flags)
+    cut: bool = False           # the next tree is drawn alone, not blended with the one before
     matrices: np.ndarray | None = None  # (n, 4, 4) model matrices of its last draw
 
 
@@ -95,14 +98,18 @@ class Scene:
         self.sync = sq.SyncRegistry()
         self.frame = 0
         self.slots = slots.Scene()
+        self.boxes: dict[int, np.ndarray] = {}      # object id -> bounding box, for a look-at at the whole object
         self._clip_info = None
         self._has: dict[tuple, bool] = {}
         self._tables: dict[int, list] = {}
 
     # ---- objects ----
     def add(self, object_id: int, rig_instance: int, kind: str = simtree.SIM, world: np.ndarray | None = None,
-            body_shape: np.ndarray | None = None, species: int = 0) -> Thing:
-        """An object with the rig of that instance. A Sim or pet without a body shape gets none (zero deltas)."""
+            body_shape: np.ndarray | None = None, species: int = 0, box: np.ndarray | None = None) -> Thing:
+        """An object with the rig of that instance. A Sim or pet without a body shape gets none (zero deltas).
+        `box`: its bounding box, for a look-at at it."""
+        if box is not None:
+            self.boxes[object_id] = np.asarray(box, np.float32)
         rig = self.assets.rig(rig_instance)
         if kind != simtree.OBJECT and body_shape is None:
             body_shape = np.zeros((len(rig.names), 12), np.float32)
@@ -113,27 +120,55 @@ class Scene:
         self.slots.drawn(object_id, world, slots.rest_matrices(rig))
         return thing
 
-    def look_at(self, object_id: int, target: int = 0, slot: int = -1) -> None:
-        """What the object looks at: a bone of the target's rig (`slot`), 0 for nothing. The engine reproduces a
-        target with a slot (the look-at of a whole object needs its bounding box)."""
+    def place(self, object_id: int, world: np.ndarray, box: np.ndarray | None = None) -> None:
+        """An object that is only looked at: its world matrix and its bounding box in its own space ((2, 4), min and
+        max), which a look-at at the whole object needs. It has no rig and is never drawn."""
+        world = np.asarray(world, np.float32)
+        self.slots.drawn(object_id, world, np.eye(4, dtype=np.float32)[None])
+        if box is not None:
+            self.boxes[object_id] = np.asarray(box, np.float32)
+
+    def cut(self, object_id: int) -> None:
+        """The object's next tree is drawn alone, without blending from the one before (record bit 2): the game
+        does it when the scripts move an object at once, such as the carton put in Pablo's hand at the clip's
+        `fridge_get` event in `20261202-092529_fridge`."""
+        self.things[object_id].cut = True
+
+    def carry(self, object_id: int, floats: dict[int, float], look: tuple | None = None) -> None:
+        """The states the object's last draw before the scene left in its pose context (engine/poser.py): the
+        floats by offset (IK weight, heading, side angle, breathing phase) and the look-at's (target x, y, z,
+        weight, deviation, yaw, pitch, roll). Without them a scene starts from none: a look-at turns from straight
+        ahead, smoothed over the first half second."""
+        state = lookat.State(tuple(F(v) for v in look[:3]), *(F(v) for v in look[3:])) if look else None
+        self.things[object_id].poser.incoming = poser.States({at: F(v) for at, v in floats.items()}, state)
+
+    def look_at(self, object_id: int, target: int = 0, slot: int = -1,
+                offset: tuple[float, float, float] = (0.0, 0.0, 0.0)) -> None:
+        """What the object looks at (the scripts' LookAtManager): a bone of the target's rig (`slot`), or with -1
+        the whole object (its bounding box, see `place`), or a point `offset` in its space; 0 for nothing."""
         chain = self.things[object_id].chain
-        chain.look_target, chain.look_slot = target, slot
+        chain.look_target, chain.look_slot, chain.look_offset = target, slot, tuple(float(v) for v in offset)
 
     def play(self, object_id: int, clip: int, priority: int = 10000, mode: int = sq.NOW, blend_in: float = -1.0,
              blend_out: float = -1.0, interruptible: bool = True, hold: bool = True, speed: float | None = None,
-             age: int | None = None) -> None:
+             age: int | None = None, loops: int = 1, mirrored: bool = False, mask: int | None = None,
+             backwards: bool = False, length: float | None = None, start: float = 0.0) -> None:
         """A clip played straight on one of the object's tracks, as the game's code does outside Jazz: `clip` is the
         adult instance, `age` (a Jazz age hash) picks the game's variant for that age if there is one; `speed`
         plays it through the controller that scales time (routing's, and a Sim's first idle). Blends of -1 are
-        the track's own."""
+        the track's own. `mask` is a track mask instance (pkg.TRACK_MASK), `length` the time it plays for (the
+        clip's own by default), as a recorded request has them; `start` the time it starts from."""
         key = (pkg.CLIP, 0, clip)
-        mask = jazz.age_mask(age, None)
-        if mask and self._has_clip(jazz.age_variant(key, mask << 8)):
-            key = jazz.age_variant(key, mask << 8)
+        variant = jazz.age_variant(key, jazz.age_mask(age, None) << 8)
+        if variant != key and self._has_clip(variant):
+            key = variant
         if self._clip_info is None:
             self._clip_info = clip_info(self.assets.lib)
         duration, moves, _ = self._clip_info(key)
-        controller = sq.Clip(key, duration, 1, moves=moves)
+        controller = sq.Clip(key, duration if length is None else length, loops, mirrored=mirrored,
+                             mask=(pkg.TRACK_MASK, 0, mask) if mask else None, backwards=backwards, moves=moves)
+        if start:
+            controller.update(F(start))
         if speed is not None:
             controller = sq.Scaled(controller, speed)
         self.things[object_id].tracks.play(priority, mode, controller, blend_in, blend_out,
@@ -211,8 +246,9 @@ class Scene:
         self.sync.flush()
         for thing in self.things.values():
             root = simtree.wrap(thing.kind, simtree.mixer(thing.tracks.nodes(), self._records(thing)), thing.chain)
-            thing.trees[self.frame] = root, tree.HAS_TREE | ALWAYS | (0 if self._outside(root, thing) else
-                                                                         poser.CACHED)
+            alone, thing.cut = poser.ALONE if thing.cut else 0, False
+            thing.trees[self.frame] = root, tree.HAS_TREE | ALWAYS | alone | (0 if self._outside(root, thing) else
+                                                                                 poser.CACHED)
             thing.trees.pop(self.frame - 2, None)
 
     def _records(self, thing: Thing):
@@ -244,10 +280,13 @@ class Scene:
         return False
 
     # ---- drawing ----
-    def draw(self, interp: float = 1.0, dt: float = drv.TICK, objects: list[int] | None = None) -> dict[int, np.ndarray]:
+    def draw(self, interp: float = 1.0, dt: float = drv.TICK, objects: list[int] | None = None,
+             unseen: frozenset = frozenset()) -> dict[int, np.ndarray]:
         """Model matrices (n, 4, 4) of every object, or of those listed in that order, for the last tick: `interp`
         between the tick before and this one (the game draws about twice a tick, near 0.5 and 1), `dt` the time
-        since the object's last draw."""
+        since the object's last draw. The objects in `unseen` are posed but not drawn, as the game skips the draw
+        of an object out of view: their slots stay where their last draw left them (the fridge of
+        `20261202-092529_fridge` is drawn once, and Pablo's hand reaches for its handle with the door shut)."""
         out = {}
         for thing in (self.things.values() if objects is None else [self.things[o] for o in objects]):
             newer, newer_flags = thing.trees[self.frame]
@@ -256,6 +295,8 @@ class Scene:
             local = thing.poser.update(ctx, poser.Frames(self.frame, older, older_flags, newer, newer_flags, interp))
             out[thing.object_id] = pose.matrices(thing.rig, local)
         for object_id, matrices in out.items():     # what other objects' slots are from now on
+            if object_id in unseen:
+                continue
             thing = self.things[object_id]
             thing.matrices = matrices
             self.slots.drawn(object_id, thing.world, matrices)
@@ -265,4 +306,4 @@ class Scene:
         found = self.slots.resolve(object_id, max(slot, 0))
         if found is None:
             return None
-        return lookat.Aim(found[0], found[1] if slot != -1 else None)
+        return lookat.Aim(found[0], found[1] if slot != -1 else None, self.boxes.get(object_id))
