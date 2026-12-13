@@ -31,6 +31,7 @@ from .f32 import F
 ALWAYS = 8                  # record flag bit 3, set in every record
 MOVES = 2                   # bit of a clip resource's flags (header +0x1C): the clip carries its object along
 ACTIVE = 2                  # the evaluation context's byte +0x54
+LOAD_TICKS = (1, 0, 2)      # ticks a clip load takes, by the index tools/jazzwalk.py prints among its choices
 
 
 def clip_info(lib: pkg.Library):
@@ -47,6 +48,22 @@ def clip_info(lib: pkg.Library):
             cache[key] = (F(F(c.frame_count - 1) * F(c.frame_duration)), moves, clipmod.last_needed_event(data))
         return cache[key]
     return info
+
+
+def replay(choices: list[int], fallback) -> tuple:
+    """A driver's chance and load times (`choose(kind, weights)`, `load(clip key)`) from a list of outcomes, as
+    tools/jazzwalk.py prints them: one per chance and one per load (an index into LOAD_TICKS), in the order the
+    driver meets them. Past the list, chance comes from `fallback` and a load takes one tick."""
+    given = iter(choices)
+
+    def choose(kind: str, weights: list[float]) -> int:
+        choice = next(given, None)
+        return fallback(kind, weights) if choice is None else choice
+
+    def load(key: tuple) -> int:
+        choice = next(given, None)
+        return 1 if choice is None else LOAD_TICKS[choice]
+    return choose, load
 
 
 def actor_name(name: int | str) -> int:
@@ -102,12 +119,40 @@ class Scene:
         chain = self.things[object_id].chain
         chain.look_target, chain.look_slot = target, slot
 
+    def play(self, object_id: int, clip: int, priority: int = 10000, mode: int = sq.NOW, blend_in: float = -1.0,
+             blend_out: float = -1.0, interruptible: bool = True, hold: bool = True, speed: float | None = None,
+             age: int | None = None) -> None:
+        """A clip played straight on one of the object's tracks, as the game's code does outside Jazz: `clip` is the
+        adult instance, `age` (a Jazz age hash) picks the game's variant for that age if there is one; `speed`
+        plays it through the controller that scales time (routing's, and a Sim's first idle). Blends of -1 are
+        the track's own."""
+        key = (pkg.CLIP, 0, clip)
+        mask = jazz.age_mask(age, None)
+        if mask and self._has_clip(jazz.age_variant(key, mask << 8)):
+            key = jazz.age_variant(key, mask << 8)
+        if self._clip_info is None:
+            self._clip_info = clip_info(self.assets.lib)
+        duration, moves, _ = self._clip_info(key)
+        controller = sq.Clip(key, duration, 1, moves=moves)
+        if speed is not None:
+            controller = sq.Scaled(controller, speed)
+        self.things[object_id].tracks.play(priority, mode, controller, blend_in, blend_out,
+                                           interruptible=interruptible, hold=hold)
+
+    def stop(self, object_id: int, priority: int | None = None) -> None:
+        """Stops one of the object's tracks, or all of them (the component's StopAllAnimation)."""
+        self.things[object_id].tracks.stop(priority)
+
     # ---- Jazz ----
-    def acquire(self, machine_instance: int) -> drv.Driver:
+    def acquire(self, machine_instance: int, choices: list[int] | None = None) -> drv.Driver:
+        """A driver of that machine. `choices` replays a run of tools/jazzwalk.py: the outcomes it printed, in
+        order, for every chance the driver meets and every clip load (index into LOAD_TICKS); once they run out,
+        chance comes from the seeded generator and loads take one tick."""
         if self._clip_info is None:
             self._clip_info = clip_info(self.assets.lib)
         machine = jazz.read(pkg.jazz().get(pkg.STATE_MACHINE, machine_instance))
-        d = drv.Driver(machine, self._clip_info, self._choose, lambda key: 1, self._has_clip)
+        choose, load = (self._choose, lambda key: 1) if choices is None else replay(choices, self._choose)
+        d = drv.Driver(machine, self._clip_info, choose, load, self._has_clip)
         d.agenda = self.agenda
         self.drivers.append(d)
         self.bound[id(d)] = {}
@@ -151,14 +196,18 @@ class Scene:
         return self._has[key]
 
     # ---- one tick ----
-    def tick(self) -> None:
+    def tick(self, steps: dict[int, list[float]] | None = None) -> None:
+        """One simulation frame. `steps` gives, per object, the animation steps of this frame (a recording's: the
+        game may make none, or a long one after a hitch, 0.333 s at 11507 in `20261211-180409_child`); an object
+        not in it makes one step of a tick."""
         self.frame += 1
         due = list(self.agenda)                 # in the order they were scheduled since the last turn
         self.agenda.clear()
         for d in due:
             d.tick(self.frame)
         for thing in self.things.values():
-            thing.tracks.update(drv.TICK)
+            for dt in (steps or {}).get(thing.object_id, [drv.TICK]):
+                thing.tracks.update(F(dt))
         self.sync.flush()
         for thing in self.things.values():
             root = simtree.wrap(thing.kind, simtree.mixer(thing.tracks.nodes(), self._records(thing)), thing.chain)

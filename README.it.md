@@ -27,7 +27,14 @@ che gli script guiderebbero e le chiamate degli script tick per tick (`examples/
 abbracciano). Scrive le matrici delle ossa di ogni oggetto per tick. Quello che il gioco deciderebbe altrove ha un
 valore predefinito: il caso da un seme, niente percorso, nessuno sguardo se non richiesto. L'outfit di un Sim
 nella scena dà la sua forma del corpo e le sue mesh: `tools/meshview.py` le disegna deformate dalle matrici della
-scena (ombreggiatura piatta, senza texture né morph di grasso e muscoli).
+scena (ombreggiatura piatta, senza texture né morph di grasso e muscoli). Un Sim con `"life": true` riceve ciò che
+il gioco dà a ogni Sim che crea: il primo idle, poi i driver dell'idle e del viso con la sua età e il suo sesso;
+verificato su tutti i 13 Sim nati nelle registrazioni, le cui richieste alle tracce escono uguali a quelle del gioco
+(`tools/scenecheck.py --plays --steps`, con il caso dell'idle preso da `tools/jazzwalk.py`). Le `"choices"` di un
+driver rigiocano una corsa così; una chiamata `"play"` fa partire un clip direttamente su una traccia. I file di
+scena possono usare i nomi di stati, parametri e valori (`"param": "x:Age", "value": "Adult"`); `tools/jazznames.py` trova i nomi
+della maggior parte degli hash Jazz negli assembly degli script del gioco installato e li scrive in `out/` per
+l'output degli strumenti.
 
 `tools/scenecheck.py` confronta una scena con una registrazione dello stesso momento, disegnandola quando il gioco
 ha disegnato. In `examples/hug.json` (due idle, il sociale, il ponte fra loro) gli 86 tick dell'abbraccio escono con

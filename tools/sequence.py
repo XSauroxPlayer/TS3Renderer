@@ -23,11 +23,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import jazzlog
 import timeline
 import ts3rec
+from engine import clip as clipmod
+from engine import pkg
 from engine import sequence as sq
 from engine import tree
 from engine.f32 import F
 
-OWNER_ID_AT = 0x38      # in the raw request: the id of the object the component belongs to
+OWNER_ID_AT = ts3rec.OWNER_ID_AT
 # In the clip controller's state (0x30 bytes from +0x5D0): mask, duration and loops, then the flag bytes.
 MASK_AT, LENGTH_AT, MIRRORED_AT, MOVES_AT, BACKWARDS_AT = 4, 0x18, 0x29, 0x2B, 0x2D
 KINDS = {tree.BLEND: 'blend', tree.LEAVING: 'leaving', tree.RESET: 'reset'}
@@ -52,8 +54,21 @@ class Foreign:
         return sq.Out(self.kind)
 
 
+BIRTH_IDLE = 'a_idle_neutral_loop_1'
+
+
+def birth_idle() -> sq.Scaled:
+    """A Sim's first idle (ts3rec.mark_births): the adult clip, once, at speed 1. The age variant of a child or an
+    elder born in a recording before 2026-12-04 is not known."""
+    key = (pkg.CLIP, 0, pkg.clip_instance(BIRTH_IDLE))
+    c = clipmod.read(pkg.game().get(key[0], key[2]))
+    return sq.Scaled(sq.Clip(key, F(F(c.frame_count - 1) * F(c.frame_duration)), 1), 1.0)
+
+
 def controller(a: ts3rec.Anim):
     if not a.clip:
+        if a.birth:
+            return birth_idle()
         return sq.Reset() if a.controller_vtable == RESET_VTABLE else Foreign(a.controller_vtable)
     s = a.clip_state
     length, loops = struct.unpack_from('<fI', s, LENGTH_AT)

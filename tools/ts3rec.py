@@ -42,6 +42,7 @@ INSIDE_HEADER = struct.Struct('<QIIIIIii4I6I')   # version 8, see Inside
 INSIDE_KINDS = ('set_state', 'driver', 'actor', 'started', 'progress', 'ended')
 STEP_HEADER = struct.Struct('<QIIIIf')       # version 7: qpc, thread, frame, component, owner, dt
 SCALED_VTABLE = 0xFC3140     # a controller played at a speed
+OWNER_ID_AT = 0x38           # in a component request's raw bytes: the id of the object it belongs to
 ANIM_KINDS = ('play', 'stop_track', 'stop_all', 'seq_queue', 'seq_next', 'seq_now', 'seq_stop')
 TARGET_BOX = struct.Struct('<8f')            # version 5: the object's bounding box, min and max
 RIG_HEAD_BYTES, BONE_ENTRY = 0x40, 0x70
@@ -227,6 +228,7 @@ class Anim:
     clip_state: bytes       # ClipController + 0x5D0
     raw: bytes              # component: its first 0x30 bytes, 0x40 of its owner, the track manager pointer;
                             # SequenceController: its 0x70 bytes
+    birth: bool = False     # a Sim's first idle whose inner clip was not recorded (see mark_births)
 
     @property
     def speed(self) -> float | None:
@@ -240,6 +242,11 @@ class Anim:
     def owner(self) -> int:
         """The object a component request is for (its address)."""
         return struct.unpack_from('<I', self.raw, 4)[0]
+
+    @property
+    def owner_id(self) -> int:
+        """The id of the object a component request is for."""
+        return struct.unpack_from('<Q', self.raw, OWNER_ID_AT)[0] if len(self.raw) >= OWNER_ID_AT + 8 else 0
 
     def floats(self) -> tuple[float, ...]:
         return struct.unpack(f'<{len(self.args)}f', struct.pack(f'<{len(self.args)}I', *self.args))
@@ -429,7 +436,23 @@ def read(path: str) -> Recording:
             rec.objs[obj] = Obj(obj, comp, body[8:8 + OBJ_HEAD_BYTES], body[8 + OBJ_HEAD_BYTES:])
         elif tag == TAG_MARK:
             rec.marks.append((struct.unpack_from('<Q', body, 0)[0], body[8:].decode('ascii', 'replace')))
+    mark_births(rec)
     return rec
+
+
+def mark_births(rec: Recording) -> None:
+    """Marks the plays that start a Sim's life but lack their inner clip. When the game creates a Sim it plays,
+    before any of its drivers, a_idle_neutral_loop_1 on its body track through the controller that scales time, at
+    speed 1, now: 13 of the 13 Sims born in the recordings that keep the inner clip (from 2026-12-04). Before, the
+    recorder did not keep it: an object's first play of that controller, with no clip, is such a play."""
+    seen: set[int] = set()
+    for a in rec.anims:
+        if a.kind != 'play':
+            continue
+        owner = a.owner_id
+        if owner not in seen:
+            seen.add(owner)
+            a.birth = a.controller_vtable == SCALED_VTABLE and a.clip is None and a.args[0] == 10000 and a.args[2] == 2
 
 
 @dataclass

@@ -65,6 +65,7 @@ def clip_info(lib):
 # How many ticks a clip takes to load: usually one, none if the game holds it already, sometimes two (the carry
 # machine's a_idle_JazzUtility, preloaded at 4132, plays at 4134).
 LOAD_TICKS, LOAD_WEIGHTS = (1, 0, 2), [3.0, 1.0, 0.25]
+REPLAY_ONLY = ('held', 'left loop')     # choices about the state before the recording, not the driver's
 
 
 @dataclass
@@ -347,6 +348,7 @@ class Replay:
         """Replays with these choices. Raises NeedChoice when it needs one more, Diverged when a play differs."""
         used = iter(choices)
         self.asked = []
+        self.kinds = []         # what each choice decided: the driver's chance and loads, or the replay's unknowns
 
         def choose(kind, weights):
             try:
@@ -354,6 +356,7 @@ class Replay:
             except StopIteration:
                 raise NeedChoice(weights) from None
             self.asked.append(weights)
+            self.kinds.append(kind)
             return choice
 
         # How long a clip takes to load is not recorded: searched (LOAD_TICKS).
@@ -710,6 +713,9 @@ def main() -> int:
     after = [w for w in want if replay.end is not None and w[0] > replay.end]
     want = [w for w in want if w not in after]
     print('choices', choices)
+    # Without what only the replay had to guess (clips from before the recording), the choices a scene's driver
+    # makes (tools/scene.py "choices").
+    print('driver choices', [c for c, kind in zip(choices, replay.kinds) if kind not in REPLAY_ONLY])
     for m in made:
         print(f'{m[0]} mode {m[2]} {label(m[1])}' + (' mirrored' if m[4] else ''))
     print('plays', len(made), 'equal' if same(made, want) else 'DIFFERENT')

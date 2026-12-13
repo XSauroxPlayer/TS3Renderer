@@ -27,6 +27,12 @@ scripts would drive, and the scripts' calls tick by tick (`examples/hug.json`, t
 object's bone matrices per tick. What the game would decide elsewhere has a default: chance from a seed, no routing,
 no look-at unless asked. A Sim's outfit in the scene gives its body shape and its meshes:
 `tools/meshview.py` draws them skinned by the scene's matrices (flat shading, no textures or fat/fit morphs).
+A Sim with `"life": true` gets what the game gives every Sim it creates: its first idle, then the idle and face
+drivers with its age and sex; checked on all 13 Sims born in the recordings, whose requests to their tracks come out
+equal to the game's (`tools/scenecheck.py --plays --steps`, with the idle's chance from `tools/jazzwalk.py`). A
+driver's `"choices"` replays such a run; a `"play"` call starts a clip straight on a track. Scene files may name
+states, parameters and values (`"param": "x:Age", "value": "Adult"`); `tools/jazznames.py` finds the names of most Jazz hashes in the
+installed game's script assemblies and writes them to `out/` for the tools' output.
 
 `tools/scenecheck.py` holds a scene against a recording of the same moment, drawing when the game drew. In
 `examples/hug.json` (two idles, the social, the bridge between them) the game's 86 ticks of the hug come out with every

@@ -329,6 +329,30 @@ Dopo che l'attore è arrivato nello stato d'uscita (grafo vuoto, niente da fare)
 successivi dello stesso clip (`a_idle_neutral_loop_1` a 11890) vengono dalla macchina degli idle e non si
 confrontano.
 
+**Nascita di un Sim.** Quando il gioco crea un Sim, prima di ogni driver suona sulla sua traccia 10000
+`a_idle_neutral_loop_1` col controllore a velocità (velocità 1), subito, con le sfumature −1 della traccia,
+interrompibile e con la tenuta della posa. Non è una chiamata Jazz. Così tutti i 13 Sim nati nelle registrazioni dal
+4 dicembre in poi; prima il registratore non teneva il clip interno di quel controllore, e `ts3rec.mark_births`
+prende per nascita il primo play di un oggetto fatto con quel controllore, a 10000 e subito, senza clip
+(`tools/sequence.birth_idle`). Nello stesso tick gli script acquisiscono:
+
+- l'idle E9A2077ED45629FF (`Idle`): `x:Age`, `x:InBadMood` = No, `x:Sex`, `x:Species` = Human, `x:ScriptPosture` =
+  Standing, `SetActor x`, `EnterState x Standing`, poi `IsFairy` = No e `HighLOD` = No;
+- il viso F145720134D0738E (`facial_idle`): `Mirrored` = No, gli stessi cinque parametri, `SetActor x`, `EnterState
+  x Enter`.
+
+Due tick dopo chiedono all'idle `standing_idle` (flag 0x1C0); poi rimettono `x:InBadMood` ogni 40–50 tick circa. Il
+viso resta in Enter finché gli script non chiedono la faccia dell'umore (`FacialNone`, `FacialHappy`, flag 0x46).
+L'idle gira subito fino a D1FE865E e lì aspetta il cancello del loop (`FUN_00800150`): finché il primo idle ha più
+di 60 fotogrammi da suonare, 16 tick. I nomi vengono da `tools/jazznames.py`.
+
+`tools/scene.py` dà tutto questo a un Sim con `"life"` (età e sesso dall'outfit; giovane adulto come Adult, non
+visto). Con le scelte dell'idle trovate da `tools/jazzwalk.py` (`"idle_choices"`) e i passi d'animazione registrati
+(`tools/scenecheck.py --plays --steps`), tutti i 13 Sim nati in `20261204-102424_hug`, `20261211-180409_child`,
+`-181301_dog` e `-184301_cat` hanno le richieste alle tracce uguali al gioco (tick, priorità, modo, clip). I passi
+contano: a 11507 di `20261211-180409_child` il gioco fa un passo di 0,333 s dopo un singhiozzo, e senza di lui gli
+idle seguenti escono 9 tick dopo.
+
 Viso del Sim, macchina F145720134D0738E (priorità 17500), il suo attore parte da 490F64F3 con attesa −1:
 
 - `20261201-185946_sit.ts3rec`, handle 206256A7: **6 play su 6** (compreso lo `Stop` a 11759), **24 turni su 24**,
@@ -451,9 +475,10 @@ hanno suonato sull'oggetto un clip della macchina, se c'è.
   velocità, 0x56F960 e 0x56F980). Il modello lo suona con `sequence.Scaled`; dal 4 dicembre il registratore salva
   il clip interno nei campi del clip e la velocità a `raw + 0x7C` (`Anim.speed`). In `20261204-102424_hug` tre Sim
   di passaggio suonano `a_idle_neutral_loop_1` così (velocità 1), e i loro idle coincidono (sotto). Nelle
-  registrazioni precedenti il clip interno manca e per il modello dura 0: gli idle di D43300F5EA941770
-  (`20261202-093221_hug`, handle 2059BDD2: il gioco suona a 3795, il modello a 3782) e di D43300F5EA672C50
-  (`20261202-090143_sit`, handle 20CB9D6B: 4818 contro 4809) restano diversi. Il nodo della posa del controllore
+  registrazioni precedenti il clip interno manca e per il modello dura 0, salvo il primo play di un Sim, che è il suo
+  idle di nascita (sopra, «Nascita di un Sim»): così gli idle di D43300F5EA941770 (`20261202-093221_hug`, handle
+  2059BDD2) e di D43300F5EA672C50 (`20261202-090143_sit`, handle 20CB9D6B), prima diversi di 13 e 9 tick, ora
+  coincidono: **6/6, 52/52, 58/58** e **8/8, 66/66, 74/74**. Il nodo della posa del controllore
   non è letto.
 - **Caricamento**: quanto dura è stato della simulazione (I/O e cache): un tick, nessuno per un clip già
   tenuto, raramente due (il precarico del trasporto a 4132).
