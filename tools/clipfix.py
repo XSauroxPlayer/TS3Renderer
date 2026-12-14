@@ -32,53 +32,121 @@ from engine import rig as rigmod  # noqa: E402
 import ikfix  # noqa: E402
 
 AURIG = pkg.fnv64('auRig')
-HELPERS = ('noBind', 'slot', 'Target', 'ROOT', 'carry', 'Prop')
+HELPERS = ('noBind', 'slot', 'Target', 'carry', 'Prop')    # and b__ROOT__ itself
 TURN, BACK, SPAN = 90.0, 30.0, 3
+# A smaller turn counts as a spike when it is isolated: it comes back within ISOLATED of its size and the bone moves
+# less than that in the key before it and in the key after its return (the reNuYu's upper arm, 71 degrees for one
+# key: the hand 60 cm away and back; a shaking hand moves as much in the keys around and is left alone).
+LOW, ISOLATED = 45.0, 0.2
+# Only for the bones that carry the hands, feet and head: the game's own clips move fingers, eyelids, lips and
+# skirts that fast (a grip snapping shut, a blink: 60 of its 3343 adult clips).
+LIMBS = ('L_Clavicle', 'R_Clavicle', 'L_UpperArm__', 'R_UpperArm__', 'L_Forearm__', 'R_Forearm__', 'L_Hand__',
+         'R_Hand__', 'L_Thigh__', 'R_Thigh__', 'L_Calf__', 'R_Calf__', 'L_Foot__', 'R_Foot__', 'Neck', 'Head__',
+         'Spine', 'Pelvis', 'ROOT_bind')
 
 
 def _angle(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.degrees(2 * np.arccos(min(1.0, abs(float(np.dot(a, b)))))))
 
 
+def _spikes(name: str, q: np.ndarray) -> tuple[list[tuple[int, int]], list[str]]:
+    """The spikes of one bone's keys: (first key, key it is back at) each, and a line per turn that stays."""
+    found, stays = [], []
+    k = 1
+    while k < len(q):
+        turn = _angle(q[k - 1], q[k])
+        back = None
+        if turn > TURN:
+            # the spike may start a key or two before its largest turn (a spin the long way round: 76, 137, 147
+            # degrees, back where it was): the earliest start that comes back within SPAN keys of it
+            for start in range(max(1, k - SPAN + 1), k + 1):
+                back = next((j for j in range(k + 1, min(start + SPAN + 1, len(q)))
+                             if _angle(q[start - 1], q[j]) < BACK), None)
+                if back is not None:
+                    found.append((start, back))
+                    break
+            if back is None:
+                stays.append((k, turn))
+            else:
+                k = back + 1
+                continue
+        elif turn > LOW and any(name.startswith(f'b__{x}') for x in LIMBS):
+            small = ISOLATED * turn
+            back = next((j for j in range(k + 1, min(k + SPAN + 1, len(q))) if _angle(q[k - 1], q[j]) < small), None)
+            if back is not None and ((k >= 2 and _angle(q[k - 2], q[k - 1]) >= small) or
+                                     (back + 1 < len(q) and _angle(q[back], q[back + 1]) >= small)):
+                back = None
+        if back is not None:
+            found.append((k, back))
+            k = back
+        k += 1
+    return found, stays
+
+
 def despike(rig: rigmod.Rig, c: cm.Clip) -> tuple[dict, list[str]]:
     """Skinned bones that turn more than TURN degrees from one key to the next and come back within BACK degrees
-    of where they were in at most SPAN keys (a flipped wrist for a frame or two): those keys get the rotation
-    between the two around them, in place in the clip. Returns the curves changed and a line each; turns that do
-    not come back are left alone and listed."""
+    of where they were in at most SPAN keys (a flipped wrist for a frame or two), or a limb bone's smaller isolated
+    turn (LOW, ISOLATED): those keys get the rotation between the two around them, in place in the clip, and so do
+    the bone's descendants (a body flipped with its pelvis keeps its legs on it). Returns the curves changed and a
+    line each; turns that do not come back are left alone and listed."""
     names = dict(zip(rig.hashes, rig.names))
-    changed, lines = {}, []
+    curves = {}
     for track, kinds in c.tracks.items():
         name = names.get(track, '')
         curve = kinds.get(cm.ORIENTATION)
-        if not name.startswith('b__') or any(h in name for h in HELPERS) or curve is None or len(curve.frames) < 3:
+        if not name.startswith('b__') or name == 'b__ROOT__' or any(h in name for h in HELPERS) or curve is None \
+                or len(curve.frames) < 3:
             continue
-        q = curve.values.astype(np.float64)
-        k, fixed_here = 1, []
-        while k < len(q):
-            if _angle(q[k - 1], q[k]) > TURN:
-                back = next((j for j in range(k + 1, min(k + SPAN + 1, len(q))) if _angle(q[k - 1], q[j]) < BACK),
-                            None)
-                if back is None:
-                    lines.append(f'{name}: turns {_angle(q[k - 1], q[k]):.0f}° at frame {int(curve.frames[k])} '
-                                 f'and stays (left alone)')
-                else:
-                    a, b = q[k - 1], q[back] * (1 if np.dot(q[k - 1], q[back]) >= 0 else -1)
-                    f0, f1 = curve.frames[k - 1], curve.frames[back]
-                    for j in range(k, back):
-                        t = (curve.frames[j] - f0) / (f1 - f0)
-                        v = (1 - t) * a + t * b
-                        q[j] = v / np.linalg.norm(v)
-                    fixed_here.append(f'{int(curve.frames[k])}' + (f'-{int(curve.frames[back - 1])}'
-                                                                  if back - k > 1 else ''))
-                    k = back
-            k += 1
-        if fixed_here:
-            values = curve.values.copy()
-            values[:, :4] = q.astype(np.float32)
-            new = cm.Curve(cm.ORIENTATION, curve.frames, values, curve.no_blend)
-            kinds[cm.ORIENTATION] = new
-            changed[(track, cm.ORIENTATION)] = new
-            lines.append(f'{name}: spike smoothed at frame {", ".join(fixed_here)}')
+        curves[track] = (name, curve, curve.values.astype(np.float64)[:, :4].copy())
+    lines, ranges = [], {}
+    for track, (name, curve, q) in curves.items():
+        found, stays = _spikes(name, q)
+        for k, turn in stays:
+            lines.append(f'{name}: turns {turn:.0f}° at frame {int(curve.frames[k])} and stays (left alone)')
+        for k, back in found:
+            ranges.setdefault(rig.names.index(name), []).append((int(curve.frames[k - 1]), int(curve.frames[back])))
+    # each range smooths its bone and the bone's descendants over the same frames
+    children = {}
+    for i, parent in enumerate(rig.parents):
+        children.setdefault(int(parent), []).append(i)
+
+    def below(i):
+        out, todo = [], [i]
+        while todo:
+            j = todo.pop()
+            out.append(j)
+            todo += children.get(j, [])
+        return out
+    done = {}
+    for bone, spans in ranges.items():
+        for f0, f1 in spans:
+            for j in below(bone):
+                if rig.hashes[j] not in curves:
+                    continue
+                name, curve, q = curves[rig.hashes[j]]
+                frames = [int(f) for f in curve.frames]
+                if f0 not in frames or f1 not in frames:
+                    continue
+                k0, k1 = frames.index(f0), frames.index(f1)
+                a, b = q[k0], q[k1] * (1 if np.dot(q[k0], q[k1]) >= 0 else -1)
+                for k in range(k0 + 1, k1):
+                    t = (frames[k] - f0) / (f1 - f0)
+                    v = (1 - t) * a + t * b
+                    q[k] = v / np.linalg.norm(v)
+                if k1 - k0 > 1:
+                    done.setdefault(name, set()).add((f0 + 1, f1 - 1, j == bone))
+    changed = {}
+    for track, (name, curve, q) in curves.items():
+        if name not in done:
+            continue
+        values = curve.values.copy()
+        values[:, :4] = q.astype(np.float32)
+        new = cm.Curve(cm.ORIENTATION, curve.frames, values, curve.no_blend)
+        c.tracks[track][cm.ORIENTATION] = new
+        changed[(track, cm.ORIENTATION)] = new
+        own = sorted((a, b) for a, b, mine in done[name] if mine)
+        if own:
+            lines.append(f'{name}: spike smoothed at frame ' + ', '.join(f'{a}' if a == b else f'{a}-{b}' for a, b in own))
     return changed, lines
 
 
