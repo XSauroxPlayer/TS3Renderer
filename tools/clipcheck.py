@@ -4,14 +4,16 @@ scene and no game: a quick first pass before tools/animcheck.py.
     python tools/clipcheck.py <package or folder> ... [--turn 90] [--json out.json] [--all]
 
 Per clip that moves a Sim (it keys b__Pelvis__):
-  ik     the IK chains the game's standing clips carry and this one lacks: the feet and root (L/R_footWorld,
+  ik     (adult clips, named a...) the IK chains the game's standing clips carry and this one lacks: the feet and root (L/R_footWorld,
          rootWorld; 793 of 800 of the game's adult a2o clips have them) and the arms (711 of 800). Without them the
          body jumps when the blend in from the idle ends: the idle's targets hold it alone until then (the Smart
          Milk in game: 5 to 11 cm, a hand 50 to 90). tools/ikfix.py shows the clip with them.
   poles  IK chains without their limb's export pole keyed: the 3-bone IK bends the elbow or knee in the rest pole's
          plane, not the clip's.
-  turn   a skinned bone turning more than --turn degrees in one frame (the game's a2o clips: 99% under 70, the most
-         110, a finger): a flipped wrist, a hand pose switched in one frame.
+  turn   a skinned bone turning more than --turn degrees in one key (in 600 of the game's a2o clips 99% of the
+         turns stay under 70): either it comes back within three keys (a wrist flipped for a frame, which
+         tools/clipfix.py smooths; 21 of 2500 game clips have one, 74 of 416 converted rewards) or it stays (a
+         hand pose switched in one frame: look at it).
 --all lists the clips without findings too.
 """
 from __future__ import annotations
@@ -21,14 +23,13 @@ import json
 import sys
 from pathlib import Path
 
-import numpy as np
-
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from engine import clip as cm, pkg  # noqa: E402
 from engine import rig as rigmod  # noqa: E402
+import clipfix  # noqa: E402
 
 AURIG = pkg.fnv64('auRig')
-HELPERS = ('noBind', 'slot', 'Target', 'ROOT', 'carry', 'Prop')
 WORLD = ('L_footWorld', 'R_footWorld', 'rootWorld')
 
 
@@ -48,28 +49,20 @@ def check(rig: rigmod.Rig, data: bytes, turn: float) -> tuple[str, list[str]] | 
     found = []
     table = cm.ik_table(data)
     slots = {s for chain in table for _, _, s in chain}
-    missing = [w for w in WORLD if w not in slots]
+    adult = c.name.lower().startswith('a')       # the game's child clips mostly have no IK (173 of 200 c2o_)
+    missing = [w for w in WORLD if w not in slots] if adult else []
     if missing:
         found.append('ik: no ' + ', '.join(missing) + ' chain (the body jumps when the blend in ends)')
-    if not (len(table) > 1 and table[0] and table[1]):
+    if adult and not (len(table) > 1 and table[0] and table[1]):
         found.append('ik: no target on ' + ' and '.join(s for k, s in enumerate(('left', 'right'))
                                                         if not (len(table) > k and table[k])) + ' arm chain')
     for k, chain in enumerate(rig.chains[:len(table)]):
         if table[k] and chain.pole >= 0 and rig.hashes[chain.pole] not in c.tracks:
             found.append(f'poles: chain {k} has targets, {rig.names[chain.pole]} is not keyed')
-    for h, kinds in c.tracks.items():
-        name = names.get(h)
-        cv = kinds.get(cm.ORIENTATION)
-        if name is None or not name.startswith('b__') or any(s in name for s in HELPERS) or cv is None \
-                or len(cv.frames) < 2:
-            continue
-        q = cv.values.astype(np.float64)
-        step = np.degrees(2 * np.arccos(np.abs(np.sum(q[1:] * q[:-1], axis=1)).clip(0, 1)))
-        step /= np.diff(cv.frames).clip(1, None)
-        over = np.nonzero(step > turn)[0]
-        if len(over):
-            frames = ', '.join(f'{int(cv.frames[i + 1])} ({step[i]:.0f}°)' for i in over[:6])
-            found.append(f'turn: {name} at frame {frames}' + (' ...' if len(over) > 6 else ''))
+    clipfix.TURN = turn
+    for line in clipfix.despike(rig, c)[1]:
+        found.append('turn: ' + line.replace('spike smoothed', 'turns and comes back (clipfix.py smooths it)')
+                     .replace(' (left alone)', ''))
     return c.name, found
 
 

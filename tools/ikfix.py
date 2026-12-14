@@ -62,24 +62,27 @@ def _poses(rig: rigmod.Rig, c: cm.Clip) -> tuple[list[np.ndarray], list[list]]:
     return locals_, models
 
 
-def _track(c: cm.Clip, name: str, kind: int, values) -> None:
+def _track(c: cm.Clip, added: dict, name: str, kind: int, values) -> None:
     v = np.array(values, np.float32)
     c.tracks.setdefault(pkg.fnv32(name.lower()), {})[kind] = cm.Curve(kind, np.arange(len(v)), v)
+    added[(pkg.fnv32(name.lower()), kind)] = v
 
 
 def fix(rig: rigmod.Rig, c: cm.Clip, arms: bool = True, poles: bool = True, arm_slot: str = 'b__ROOT__',
-        table: list[list[tuple[int, str, str]]] | None = None) -> list[list[tuple[int, str, str]]]:
-    """Adds the channels to the clip in place; returns its new IK table (engine.clip.ik_table's form). A chain
+        table: list[list[tuple[int, str, str]]] | None = None) -> tuple[list, dict]:
+    """Adds the channels to the clip in place; returns its new IK table (engine.clip.ik_table's form) and the
+    curves added ({(track hash, kind): values a frame}, for engine/clipwrite.py). A chain
     that already has targets in `table` (the clip's own: a hand on an object) keeps them where they weigh, the
     clip's own hand elsewhere; channels the clip already keys (world bones, poles) are kept."""
     table = [list(t) for t in (table or [])] + [[] for _ in range(5 - len(table or []))]
     locals_, models = _poses(rig, c)
+    added: dict = {}
     for w, bone in WORLD.items():
         if table[2 + ['L_footWorld', 'R_footWorld', 'rootWorld'].index(w)] or pkg.fnv32(w.lower()) in c.tracks:
             continue
         i = rig.names.index(bone)
-        _track(c, w, cm.POSITION, [[*m[i][0:3], 0.0] for m in models])
-        _track(c, w, cm.ORIENTATION, [m[i][4:8] for m in models])
+        _track(c, added, w, cm.POSITION, [[*m[i][0:3], 0.0] for m in models])
+        _track(c, added, w, cm.ORIENTATION, [m[i][4:8] for m in models])
         table[2 + ['L_footWorld', 'R_footWorld', 'rootWorld'].index(w)] = [(0, 'x', w)]
     if arms:
         slot = rig.names.index(arm_slot)
@@ -103,9 +106,9 @@ def fix(rig: rigmod.Rig, c: cm.Clip, arms: bool = True, poles: bool = True, arm_
                 pos.append([*o, 0.0])
                 rot.append(ik._unit4(ik._qmul(_conj(sq), tuple(m[hand][4:8]))))
                 weight.append([0.0, 0.0, 1.0, 0.0])
-            _track(c, rig.names[offset], cm.POSITION, pos)
-            _track(c, rig.names[offset], cm.ORIENTATION, rot)
-            _track(c, rig.names[chain.info[mine]], cm.POSITION, weight)
+            _track(c, added, rig.names[offset], cm.POSITION, pos)
+            _track(c, added, rig.names[offset], cm.ORIENTATION, rot)
+            _track(c, added, rig.names[chain.info[mine]], cm.POSITION, weight)
             table[k] = table[k] + [(mine, 'x', arm_slot)]
     if poles:
         for chain in rig.chains:
@@ -123,8 +126,8 @@ def fix(rig: rigmod.Rig, c: cm.Clip, arms: bool = True, poles: bool = True, arm_
                 p = pb + (last if last is not None else np.zeros(3)) * POLE_DISTANCE
                 pm = m[parent]
                 pos.append([*_rotate(_conj(tuple(pm[4:8])), tuple(p - np.array(pm[0:3], np.float64))), 0.0])
-            _track(c, rig.names[chain.pole], cm.POSITION, pos)
-    return table
+            _track(c, added, rig.names[chain.pole], cm.POSITION, pos)
+    return table, added
 
 
 def main(argv: list[str]) -> int:
@@ -149,7 +152,7 @@ def main(argv: list[str]) -> int:
     own = cm.ik_table(data) if data else []
     if any(own):
         print('the clip\'s own IK chains, kept:', {k: t for k, t in enumerate(own) if t})
-    s._tables[instance] = fix(sims[0].rig, c, not a.no_arms, not a.no_poles, a.arm_slot, own)
+    s._tables[instance], _ = fix(sims[0].rig, c, not a.no_arms, not a.no_poles, a.arm_slot, own)
     frames = {object_id: [] for object_id in ids.values()}
     for tick in range(spec.get('ticks', 60)):
         scenetool.calls(s, drivers, ids, spec, tick)

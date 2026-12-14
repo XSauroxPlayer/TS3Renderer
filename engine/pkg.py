@@ -87,6 +87,52 @@ def read_index(path: str) -> list[Entry]:
     return out
 
 
+def copy_package(src: str, dst: str, replace: dict[tuple[int, int, int], bytes]) -> None:
+    """A copy of a package with the resources of `replace` ({(type, group, instance): data}) in place of its own,
+    written uncompressed; every other resource is copied as it is stored (compressed or not)."""
+    with open(src, 'rb') as f:
+        whole = f.read()
+    count, size, at = (struct.unpack_from('<I', whole, o)[0] for o in (36, 44, 64))
+    index = whole[at:at + size]
+    flags = struct.unpack_from('<I', index, 0)[0]
+    p = 4
+    const = {}
+    for bit, name in enumerate(('type', 'group', 'ihi')):
+        if flags & (1 << bit):
+            const[name] = struct.unpack_from('<I', index, p)[0]
+            p += 4
+    body, rows = bytearray(b'\0' * 96), []
+    for _ in range(count):
+        e = {}
+        for name in ('type', 'group', 'ihi'):
+            e[name] = const[name] if name in const else struct.unpack_from('<I', index, p)[0]
+            p += 0 if name in const else 4
+        ilo, offset, file_size, mem_size = struct.unpack_from('<IIII', index, p)
+        compression, committed = struct.unpack_from('<HH', index, p + 16)
+        p += 20
+        key = (e['type'], e['group'], (e['ihi'] << 32) | ilo)
+        if key in replace:
+            raw = replace[key]
+            mem_size, compression = len(raw), 0
+        else:
+            raw = whole[offset:offset + (file_size & 0x7FFFFFFF)]
+        rows.append(struct.pack('<IIIIIIIHH', e['type'], e['group'], e['ihi'], ilo, len(body),
+                                len(raw) | 0x80000000, mem_size, compression, committed))
+        body += raw
+    index_at = len(body)
+    body += struct.pack('<I', 0) + b''.join(rows)
+    head = bytearray(96)
+    head[0:4] = b'DBPF'
+    struct.pack_into('<II', head, 4, 2, 0)
+    struct.pack_into('<I', head, 36, count)
+    struct.pack_into('<I', head, 44, len(body) - index_at)
+    struct.pack_into('<I', head, 60, 3)
+    struct.pack_into('<I', head, 64, index_at)
+    body[0:96] = head
+    with open(dst, 'wb') as f:
+        f.write(body)
+
+
 def refpack(data: bytes) -> bytes:
     """RefPack (QFS) decompression; TS3 streams start with the 0x10FB header, no size prefix."""
     pos = 0

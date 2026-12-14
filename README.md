@@ -54,7 +54,9 @@ game shows too: the idle's IK (hands on the thighs, feet and root held in the wo
 `tools/ikfix.py` plays the scene again with the clip given the IK channels the game's own clips carry (computed from
 its pose: world bones, hand offsets, poles): no jump left, and after the blend the pose stays the clip's (0.09 cm on
 average). `tools/clipcheck.py` reads every Sim clip of a mod's packages, no scene needed: missing IK chains, unkeyed
-poles, bones turning more in one frame than the game's clips ever do (a flipped wrist).
+poles, bones turning more in one frame than the game's clips do (a flipped wrist). `tools/clipfix.py` writes the
+fix: a copy of the package whose adult Sim clips carry those IK channels and have their one-frame flips smoothed,
+every clip read back and checked, every other resource copied as it is.
 
 ## Requirements
 
@@ -81,6 +83,7 @@ python tools/bodyshape.py <recording.ts3rec>   # a Sim's body shape from its out
 python tools/animcheck.py s.npz --start <tick>  # defects of a played scene: inside objects, floor, slides, jumps
 python tools/ikfix.py s.json <clip> fixed.npz     # the same scene with the clip given the game's IK channels
 python tools/clipcheck.py <mod package or folder> # quick check of a mod's Sim clips, no scene
+python tools/clipfix.py mod.package fixed.package  # the mod's adult Sim clips with the fixes written
 ```
 
 Recordings are `.ts3rec` files written by the recorder in `Documents\Electronic Arts\The Sims 3\TS3Rec`. They hold
