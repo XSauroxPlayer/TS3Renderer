@@ -284,6 +284,13 @@ def main(argv: list[str]) -> int:
             if what == 'play':
                 print(f'tick {frame}: {name} plays {clip_name(s, x[0].clip)} on track {x[0].priority}')
     out = Path(argv[2]) if len(argv) > 2 else Path(argv[1]).with_suffix('.npz')
+    save(spec, s, frames, out)
+    print(f'{spec.get("ticks", 60)} ticks; bone matrices in {out}')
+    return 0
+
+
+def save(spec: dict, s: sc.Scene, frames: dict, out: Path) -> None:
+    """The scene's bone matrices per tick, with what tools/meshview.py and tools/animcheck.py need to draw them."""
     arrays = {}
     for o in spec['objects']:
         if o.get('kind') == 'still':
@@ -300,8 +307,6 @@ def main(argv: list[str]) -> int:
             arrays[f'{o["name"]}.model'] = np.uint64(hash64(o['objd']))
     arrays['packages'] = np.array(spec.get('packages', []), dtype=str)
     np.savez_compressed(out, **arrays)
-    print(f'{spec.get("ticks", 60)} ticks; bone matrices in {out}')
-    return 0
 
 
 if __name__ == '__main__':

@@ -51,6 +51,10 @@ from the moment the converted clip starts. `tools/animcheck.py` looks for the de
 inside an object or itself, feet under the floor or sliding, sudden jumps. On the Smart Milk it finds the jump the
 game shows too: the idle's IK (hands on the thighs, feet and root held in the world) lets go at once when the
 0.53 s blend into a converted clip without IK chains ends (`docs/handoff/2026-12-14-f4-clip-di-mod.md`).
+`tools/ikfix.py` plays the scene again with the clip given the IK channels the game's own clips carry (computed from
+its pose: world bones, hand offsets, poles): no jump left, and after the blend the pose stays the clip's (0.09 cm on
+average). `tools/clipcheck.py` reads every Sim clip of a mod's packages, no scene needed: missing IK chains, unkeyed
+poles, bones turning more in one frame than the game's clips ever do (a flipped wrist).
 
 ## Requirements
 
@@ -75,6 +79,8 @@ python tools/scenecheck.py examples/hug.json <hug recording> 3629 84   # the sce
 python tools/rec2scene.py <rec> <first> <last> <object ids> --choices --looks --others --before --out s.json
 python tools/bodyshape.py <recording.ts3rec>   # a Sim's body shape from its outfit
 python tools/animcheck.py s.npz --start <tick>  # defects of a played scene: inside objects, floor, slides, jumps
+python tools/ikfix.py s.json <clip> fixed.npz     # the same scene with the clip given the game's IK channels
+python tools/clipcheck.py <mod package or folder> # quick check of a mod's Sim clips, no scene
 ```
 
 Recordings are `.ts3rec` files written by the recorder in `Documents\Electronic Arts\The Sims 3\TS3Rec`. They hold

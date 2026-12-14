@@ -54,7 +54,11 @@ TheSims3AspirationSystem (il GeniaLatte, una clip del Sim e quella accoppiata de
 difetti di una scena: il corpo dentro un oggetto o dentro sé stesso, piedi sotto il pavimento o che scivolano, salti
 improvvisi. Sul GeniaLatte trova il salto che si vede anche nel gioco: l'IK dell'idle (mani sulle cosce, piedi e
 radice fermi nel mondo) molla tutto in un colpo quando finisce la fusione di 0,53 s verso una clip convertita senza
-catene IK (`docs/handoff/2026-12-14-f4-clip-di-mod.md`).
+catene IK (`docs/handoff/2026-12-14-f4-clip-di-mod.md`). `tools/ikfix.py` rigioca la scena dando alla clip i
+canali IK che hanno le clip del gioco (calcolati dalla sua posa: ossa world, offset delle mani, poli): nessuno scatto,
+e dopo la fusione la posa resta quella della clip (0,09 cm in media). `tools/clipcheck.py` legge tutte le clip del
+Sim dei pacchetti di una mod, senza scena: catene IK mancanti, poli non animati, ossa che in un fotogramma ruotano più
+di quanto facciano mai le clip del gioco (un polso che si capovolge).
 
 ## Requisiti
 
