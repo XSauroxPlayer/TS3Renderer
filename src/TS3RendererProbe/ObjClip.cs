@@ -8,7 +8,7 @@ using Sims3.SimIFace;
 
 namespace TS3RendererProbe
 {
-    // "ts3r_objclip <objd> <machine> <sim clip> <object clip|-> <x> <z> <fx> <fz> [actor] [seconds]": a mod's object
+    // "ts3r_objclip x<objd> <machine> <sim clip> <object clip|-> <x> <z> <fx> <fz> [actor] [seconds]": a mod's object
     // and a Sim clip played with it, as a golden scene for tools/rec2scene.py and tools/scenecheck.py.
     //
     // The object (its OBJD instance, in hex) is made two metres in front of the active Sim; the Sim is put on the spot
@@ -29,10 +29,11 @@ namespace TS3RendererProbe
         internal static string Start(object[] p)
         {
             if (p.Length < 8)
-                return "ts3r_objclip <objd> <machine> <sim clip> <object clip|-> <x> <z> <fx> <fz> [actor] [seconds]";
+                return "ts3r_objclip x<objd> <machine> <sim clip> <object clip|-> <x> <z> <fx> <fz> [actor] [seconds]";
             Sim sim = Sim.ActiveActor;
             if (sim == null) return "no active Sim";
-            ulong objd = Convert.ToUInt64(Text(p[0]).Replace("0x", ""), 16);
+            // The console turns a word that starts with a digit into a number (0 for most OBJDs): write it as x<hex>.
+            ulong objd = Convert.ToUInt64(Text(p[0]).Replace("0x", "").TrimStart('x', 'X'), 16);
             string machine = Text(p[1]), simClip = Text(p[2]), objectClip = Text(p[3]);
             float x = Number(p[4]), z = Number(p[5]), fx = Number(p[6]), fz = Number(p[7]);
             string actor = p.Length > 8 ? Text(p[8]) : "ts2object";
@@ -69,6 +70,25 @@ namespace TS3RendererProbe
         }
 
         private static void Run(Sim sim, GameObject obj, string machine, string simClip, string objectClip,
+            string actor, float after)
+        {
+            // The machine runs outside the Sim's queue: without this the Sim's own autonomy goes on beside it (a phone
+            // idle at a higher priority hid the clip for 3.7 s, an interaction ended the clip early, 2026-12-14).
+            sim.InteractionQueue.CancelAllInteractions();
+            sim.Autonomy.IncrementAutonomyDisabled();
+            try
+            {
+                Record(sim, obj, machine, simClip, objectClip, actor, after);
+            }
+            finally
+            {
+                sim.Autonomy.DecrementAutonomyDisabled();
+                // Gone at the end, or the next objclip finds no free spot in front of the Sim.
+                obj.Destroy();
+            }
+        }
+
+        private static void Record(Sim sim, GameObject obj, string machine, string simClip, string objectClip,
             string actor, float after)
         {
             Scenes.Wait(kSettle);

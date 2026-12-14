@@ -16,7 +16,7 @@ namespace TS3RendererProbe
     //   ts3r_stop                    stops the running recording
     //   ts3r_clips <seconds> <clip>… records the active Sim playing clips (PlayClips)
     //   ts3r_scene <name> [seconds]  records a golden scene (Scenes)
-    //   ts3r_objclip <objd> ...      records a mod's object and a Sim clip played with it (ObjClip)
+    //   ts3r_objclip x<objd> ...      records a mod's object and a Sim clip played with it (ObjClip)
     public static class Boot
     {
 #pragma warning disable CS0414   // read by the game's tuning loader, not by code
@@ -36,7 +36,7 @@ namespace TS3RendererProbe
             Register("ts3r_stop", "TS3Renderer: ts3r_stop stops the running recording.", OnStop);
             Register("ts3r_clips", "TS3Renderer: ts3r_clips <seconds> <clip> [+clip ...] records the active Sim playing clips (+ = with blend).", OnClips);
             Register("ts3r_scene", "TS3Renderer: ts3r_scene sit|computer|carry|fridge|hug|child|dog|puppy|cat [seconds] records a golden scene.", OnScene);
-            Register("ts3r_objclip", "TS3Renderer: ts3r_objclip <objd> <machine> <sim clip> <object clip|-> <x> <z> <fx> <fz> [actor] [seconds] records a mod object's clip with the active Sim.", OnObjClip);
+            Register("ts3r_objclip", "TS3Renderer: ts3r_objclip x<objd> <machine> <sim clip> <object clip|-> <x> <z> <fx> <fz> [actor] [seconds] records a mod object's clip with the active Sim.", OnObjClip);
             Recorder.Info("commands registered");
             Simulator.AddObject(new Sims3.Gameplay.OneShotFunctionTask(Status, StopWatch.TickStyles.Seconds, 5f));
         }
@@ -171,6 +171,8 @@ namespace TS3RendererProbe
 
         internal static void Notify(string text)
         {
+            // In the log too: a run in the background cannot see the notification.
+            Recorder.Info(text);
             try
             {
                 if (GameStates.IsInWorld())
