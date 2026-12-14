@@ -42,7 +42,15 @@ objects where the game had them, the drivers acquired in the stretch with their 
 with options what the scripts did beside Jazz (look-at targets, cuts, other requests to the tracks) and what the
 tracks and pose states held when the stretch starts. The fridge (Pablo opens it, takes out the ice cream carton,
 closes it: two machines, three objects) comes out equal bit for bit from its third tick until the game routes
-Pablo away, 127 ticks, with every request to the three objects' tracks equal. Not there yet: a real mod case.
+Pablo away, 127 ticks, with every request to the three objects' tracks equal.
+
+Mods too: a scene may load extra packages (`"packages"`), make an object from its OBJD (`"objd"`, drawn with its
+own mesh) and place it relative to another (`"at"`). A TS2 reward converted by TheSims3AspirationSystem (the Smart
+Milk, a Sim clip and the object's paired clip, recorded with the probe's `ts3r_objclip`) comes out equal bit for bit
+from the moment the converted clip starts. `tools/animcheck.py` looks for the defects of a played scene: the body
+inside an object or itself, feet under the floor or sliding, sudden jumps. On the Smart Milk it finds the jump the
+game shows too: the idle's IK (hands on the thighs, feet and root held in the world) lets go at once when the
+0.53 s blend into a converted clip without IK chains ends (`docs/handoff/2026-12-14-f4-clip-di-mod.md`).
 
 ## Requirements
 
@@ -66,6 +74,7 @@ python tools/meshview.py examples/hug.npz       # its Sims drawn with their outf
 python tools/scenecheck.py examples/hug.json <hug recording> 3629 84   # the scene against the game
 python tools/rec2scene.py <rec> <first> <last> <object ids> --choices --looks --others --before --out s.json
 python tools/bodyshape.py <recording.ts3rec>   # a Sim's body shape from its outfit
+python tools/animcheck.py s.npz --start <tick>  # defects of a played scene: inside objects, floor, slides, jumps
 ```
 
 Recordings are `.ts3rec` files written by the recorder in `Documents\Electronic Arts\The Sims 3\TS3Rec`. They hold

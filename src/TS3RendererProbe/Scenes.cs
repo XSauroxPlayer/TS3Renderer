@@ -310,13 +310,13 @@ namespace TS3RendererProbe
             return true;
         }
 
-        private static void Wait(float seconds)
+        internal static void Wait(float seconds)
         {
             WaitUntil(delegate { return false; }, seconds);
         }
 
         // A script task of its own, so a scene can wait for the Sim without sitting in the Sim's interaction queue.
-        private sealed class Director : Task
+        internal sealed class Director : Task
         {
             private readonly Function mRun;
 

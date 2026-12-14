@@ -1,0 +1,131 @@
+using System;
+using Sims3.Gameplay;
+using Sims3.Gameplay.Abstracts;
+using Sims3.Gameplay.Actors;
+using Sims3.Gameplay.Core;
+using Sims3.Gameplay.Utilities;
+using Sims3.SimIFace;
+
+namespace TS3RendererProbe
+{
+    // "ts3r_objclip <objd> <machine> <sim clip> <object clip|-> <x> <z> <fx> <fz> [actor] [seconds]": a mod's object
+    // and a Sim clip played with it, as a golden scene for tools/rec2scene.py and tools/scenecheck.py.
+    //
+    // The object (its OBJD instance, in hex) is made two metres in front of the active Sim; the Sim is put on the spot
+    // (x, z) of the object's space (x right, z the object's forward), facing (fx, fz) there, as a mod's routing would
+    // leave it. After three seconds standing the recording starts, tracing the Sim and the object; then the calls a
+    // mod makes to play a clip with an object (TheSims3AspirationSystem, Ts2Object.PlayWithObject and PlayClipOn):
+    //   object: solo_generic, AnimationName = <object clip>, x = object, Enter, Play Animation, Exit (no wait); an
+    //           object without a Sacs component (packages built before it) plays the clip bare, as the mod does;
+    //   Sim:    <machine>, AnimationName = <sim clip>, x = Sim, <actor> (default ts2object, "-" none) = object, Enter,
+    //           Play Animation, Exit (each waits, as on the Sim's own thread). A clip without an IK machine is the
+    //           mod's Sim.PlaySoloAnimation: machine solo_generic, actor "-".
+    // The recording stops `seconds` (default 4) after the Sim's Exit returns.
+    internal static class ObjClip
+    {
+        private const float kInFront = 2f;
+        private const float kSettle = 3f;
+
+        internal static string Start(object[] p)
+        {
+            if (p.Length < 8)
+                return "ts3r_objclip <objd> <machine> <sim clip> <object clip|-> <x> <z> <fx> <fz> [actor] [seconds]";
+            Sim sim = Sim.ActiveActor;
+            if (sim == null) return "no active Sim";
+            ulong objd = Convert.ToUInt64(Text(p[0]).Replace("0x", ""), 16);
+            string machine = Text(p[1]), simClip = Text(p[2]), objectClip = Text(p[3]);
+            float x = Number(p[4]), z = Number(p[5]), fx = Number(p[6]), fz = Number(p[7]);
+            string actor = p.Length > 8 ? Text(p[8]) : "ts2object";
+            float after = p.Length > 9 ? Number(p[9]) : 4f;
+            GameObject obj = GlobalFunctions.CreateObjectOutOfWorld(new ResourceKey(objd, 0x319E4F1D, 0u)) as GameObject;
+            if (obj == null) return "no object with OBJD " + objd.ToString("X16");
+            if (obj is FailureObject)
+            {
+                obj.Destroy();
+                return "OBJD " + objd.ToString("X16") + " made a FailureObject (its package did not load)";
+            }
+            Vector3 forward = sim.ForwardVector;
+            forward.y = 0f;
+            Vector3 position = sim.Position + forward * kInFront;
+            if (!GlobalFunctions.FindGoodLocationNearby(obj, ref position, ref forward))
+            {
+                obj.Destroy();
+                return "no free spot in front of the Sim";
+            }
+            obj.SetPosition(position);
+            obj.SetForward(forward);
+            obj.AddToWorld();
+            // The spot in world space (TheSims3AspirationSystem Ts2Route.Place): the object's x axis is (fz, -fx).
+            Vector3 of = obj.ForwardVector;
+            Vector3 spot = new Vector3(position.x + x * of.z + z * of.x, position.y, position.z - x * of.x + z * of.z);
+            Vector3 facing = new Vector3(fx * of.z + fz * of.x, 0f, -fx * of.x + fz * of.z);
+            sim.SetPosition(spot);
+            sim.SetForward(facing);
+            Simulator.AddObject(new Scenes.Director(delegate
+            {
+                Run(sim, obj, machine, simClip, objectClip, actor, after);
+            }));
+            return "objclip: " + sim.FullName + " at " + obj.GetType().Name + " " + objd.ToString("X16");
+        }
+
+        private static void Run(Sim sim, GameObject obj, string machine, string simClip, string objectClip,
+            string actor, float after)
+        {
+            Scenes.Wait(kSettle);
+            Recorder.Start(after + 60f, "objclip", sim.ObjectId, obj.ObjectId);
+            Recorder.Mark("scene objclip begin " + obj.ObjectId.Value.ToString("X16") + " " + simClip);
+            Scenes.Wait(1f);
+            StateMachineClient objectMachine = null;
+            if (objectClip != "-")
+            {
+                try
+                {
+                    objectMachine = StateMachineClient.Acquire(obj.ObjectId, "solo_generic", AnimationPriority.kAPDefault, false);
+                    objectMachine.SetParameter("AnimationName", objectClip);
+                    objectMachine.SetActor("x", obj);
+                    objectMachine.EnterState("x", "Enter");
+                    objectMachine.RequestState(false, "x", "Play Animation");
+                    objectMachine.RequestState(false, "x", "Exit");
+                }
+                catch (SacsErrorException)
+                {
+                    // TheSims3AspirationSystem Ts2Object.PlayClipOn: no Sacs component, the clip without a machine.
+                    objectMachine = null;
+                    ulong clip = ResourceUtils.HashString64(objectClip) & 0x7FFFFFFFFFFFFFFFul;
+                    Animation.PlayAnimation(obj.ObjectId, 10000u, new ResourceKey(clip, 0x6B20C4F3, 0u));
+                    Recorder.Mark("scene objclip object bare " + objectClip);
+                }
+            }
+            StateMachineClient simMachine = StateMachineClient.Acquire(sim, machine);
+            try
+            {
+                simMachine.SetParameter("AnimationName", simClip, ProductVersion.BaseGame);
+                simMachine.SetActor("x", sim);
+                if (actor != "-") simMachine.SetActor(actor, obj);
+                simMachine.EnterState("x", "Enter");
+                Recorder.Mark("scene objclip play");
+                simMachine.RequestState("x", "Play Animation");
+                simMachine.RequestState("x", "Exit");
+                Recorder.Mark("scene objclip exit");
+            }
+            finally
+            {
+                simMachine.Dispose();
+            }
+            Scenes.Wait(after);
+            Recorder.Mark("scene objclip end");
+            Recorder.Stop();
+            if (objectMachine != null) objectMachine.Dispose();
+        }
+
+        private static string Text(object o)
+        {
+            return o.ToString();
+        }
+
+        private static float Number(object o)
+        {
+            return float.Parse(o.ToString(), System.Globalization.CultureInfo.InvariantCulture);
+        }
+    }
+}

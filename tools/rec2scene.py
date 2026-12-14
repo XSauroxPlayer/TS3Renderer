@@ -327,7 +327,12 @@ def mask_index() -> dict[int, Counter]:
     out: dict[int, Counter] = {}
     for (rtype, _), entry in pkg.jazz().by_key.items():
         if rtype == pkg.STATE_MACHINE:
-            for c in jazz.read(pkg.read(entry)).chunks:
+            try:
+                chunks = jazz.read(pkg.read(entry)).chunks
+            except (UnicodeDecodeError, struct.error, KeyError) as ex:    # a mod's machine the reader cannot read
+                print(f'note: state machine {entry.instance:016X} of {Path(entry.path).name} not read: {ex!r}'[:200])
+                continue
+            for c in chunks:
                 if c.kind == 'Play' and c.mask[2]:
                     out.setdefault(c.clip[2], Counter())[c.mask[2]] += 1
     return out

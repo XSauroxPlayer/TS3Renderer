@@ -45,7 +45,16 @@ script e, con le opzioni, quello che gli script hanno fatto fuori da Jazz (bersa
 richieste alle tracce) e quello che tracce e stati della posa tenevano all'inizio del tratto. Il frigorifero (Pablo
 lo apre, prende la vaschetta del gelato, lo chiude: due macchine, tre oggetti) esce uguale bit per bit dal terzo
 tick fino a quando il gioco porta via Pablo col percorso, 127 tick, con ogni richiesta alle tracce dei tre oggetti
-uguale. Manca ancora un caso reale di mod.
+uguale.
+
+Anche le mod: una scena può caricare pacchetti in più (`"packages"`), creare un oggetto dal suo OBJD (`"objd"`,
+disegnato con la sua mesh) e metterlo rispetto a un altro (`"at"`). Un premio di TS2 convertito da
+TheSims3AspirationSystem (il GeniaLatte, una clip del Sim e quella accoppiata dell'oggetto, registrate con il comando
+`ts3r_objclip` della sonda) esce uguale bit per bit da quando parte la clip convertita. `tools/animcheck.py` cerca i
+difetti di una scena: il corpo dentro un oggetto o dentro sé stesso, piedi sotto il pavimento o che scivolano, salti
+improvvisi. Sul GeniaLatte trova il salto che si vede anche nel gioco: l'IK dell'idle (mani sulle cosce, piedi e
+radice fermi nel mondo) molla tutto in un colpo quando finisce la fusione di 0,53 s verso una clip convertita senza
+catene IK (`docs/handoff/2026-12-14-f4-clip-di-mod.md`).
 
 ## Requisiti
 
