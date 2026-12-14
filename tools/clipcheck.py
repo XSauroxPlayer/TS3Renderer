@@ -1,7 +1,7 @@
 """Checks the Sim clips of packages (a mod's, or a converter's output) for what the game's own clips never do, with no
 scene and no game: a quick first pass before tools/animcheck.py.
 
-    python tools/clipcheck.py <package or folder> ... [--turn 90] [--json out.json] [--all]
+    python tools/clipcheck.py <package or folder> ... [--turn 90] [--swing 5] [--json out.json] [--all]
 
 Per clip that moves a Sim (it keys b__Pelvis__):
   ik     (adult clips, named a...) the IK chains the game's standing clips carry and this one lacks: the feet and root (L/R_footWorld,
@@ -14,6 +14,13 @@ Per clip that moves a Sim (it keys b__Pelvis__):
          turns stay under 70): either it comes back within three keys (a wrist flipped for a frame, which
          tools/clipfix.py smooths; 21 of 2500 game clips have one, 74 of 416 converted rewards) or it stays (a
          hand pose switched in one frame: look at it).
+  swing  (an arm chain with a target on an object) the hand the IK aims at, between two keys, leaving the straight
+         line between its aims at the keys by more than --swing cm: the game blends the targets and the offset (one
+         for all a chain's targets) apart, so a switch of targets in one key with offsets apart in space swings the
+         hand (a converted clip before ikfix's blend: 50 to 120 cm in game). Each object target's frame is taken
+         where the clip's offset puts its own hand at the keys it weighs alone in, and only keys with such a frame
+         at most two keys away are checked (a one-key switch always has them); a chain whose object targets never
+         weigh alone is left out.
 --all lists the clips without findings too.
 """
 from __future__ import annotations
@@ -25,9 +32,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from engine import clip as cm, pkg  # noqa: E402
+import numpy as np  # noqa: E402
+
+from engine import clip as cm, ik, pkg, pose  # noqa: E402
 from engine import rig as rigmod  # noqa: E402
 import clipfix  # noqa: E402
+import ikfix  # noqa: E402
 
 AURIG = pkg.fnv64('auRig')
 WORLD = ('L_footWorld', 'R_footWorld', 'rootWorld')
@@ -38,6 +48,96 @@ def packages(paths: list[str]) -> list[Path]:
     for p in map(Path, paths):
         out += sorted(p.rglob('*.package')) if p.is_dir() else [p]
     return out
+
+
+def _aim(rig, local, model, chain, entries, frames):
+    """The point the IK aims the chain's hand at for one pose (engine/ik.py target_frame): the targets blended by
+    their weights, then the chain's offset; None when nothing weighs. frames: an object target's frame (q, p)."""
+    weights = [max(float(local[chain.info[n], 2]), 0.0) if 0 <= n < len(chain.info) else 0.0 for n, _, _ in entries]
+    total = sum(weights)
+    if total <= 1e-4:
+        return None
+    gq, gt = (0.0, 0.0, 0.0, 0.0), np.zeros(3)
+    for (n, actor, slot), w, frame in zip(entries, weights, frames):
+        if w <= 0.0:
+            continue
+        if frame is None:       # a slot of the Sim's own: the slot turned by the target's Info bone
+            m = model[rig.names.index(slot)]
+            frame = (ik._unit4(ik._qmul(tuple(m[4:8]), tuple(local[chain.info[n], 4:8]))), np.array(m[0:3]))
+        gq = ik._blend(gq, frame[0], w / total)
+        gt = gt + frame[1] * (w / total)
+    gq = ik._unit4(gq)
+    return gt + np.array(ikfix._rotate(gq, local[chain.slot_offset, 0:3]))
+
+
+def swing(rig: rigmod.Rig, c: cm.Clip, table) -> list[str]:
+    """The swing findings of a clip (see the module's text)."""
+    out = []
+    chains = [k for k in (0, 1) if k < len(table) and any(a != 'x' for _, a, _ in table[k])]
+    if not chains:
+        return out
+    locals_, models = ikfix._poses(rig, c)
+    for k in chains:
+        chain, entries = rig.chains[k], table[k]
+        hand, offset = chain.bones[-1], chain.slot_offset
+        if any(a != 'x' and not 0 <= n < len(chain.info) for n, a, _ in entries) or \
+                any(a == 'x' and s not in rig.names for _, a, s in entries):
+            continue
+        alone = {}                      # object target -> {key: frame} where it weighs alone
+        for f, (local, m) in enumerate(zip(locals_, models)):
+            w = [max(float(local[chain.info[n], 2]), 0.0) for n, _, _ in entries]
+            if sum(w) <= 1e-4:
+                continue
+            for j, (n, a, _) in enumerate(entries):
+                if a != 'x' and w[j] >= 0.999 * sum(w):
+                    q = ik._unit4(ik._qmul(tuple(m[hand][4:8]), ikfix._conj(tuple(local[offset, 4:8]))))
+                    alone.setdefault(j, {})[f] = (q, np.array(m[hand][0:3]) - np.array(ikfix._rotate(q, local[offset, 0:3])))
+        weighs = {j for f in range(len(locals_)) for j, (n, a, _) in enumerate(entries)
+                  if a != 'x' and locals_[f][chain.info[n], 2] > 0}
+        if not weighs or not weighs <= set(alone):
+            continue
+
+        def frames_at(f0, f1):
+            out = []
+            for j, (n, a, _) in enumerate(entries):
+                if a == 'x':
+                    out.append(None)
+                elif j not in alone:
+                    out.append((( 0.0, 0.0, 0.0, 1.0), np.zeros(3)))
+                else:
+                    keys = alone[j]
+                    near = lambda f: keys[min(keys, key=lambda g: abs(g - f))]
+                    (q0, p0), (q1, p1) = near(f0), near(f1)
+                    q1 = q1 if np.dot(q0, q1) >= 0 else tuple(-v for v in q1)
+                    out.append((ik._unit4(tuple((np.array(q0) + np.array(q1)) / 2)), (p0 + p1) / 2))
+            return out
+
+        worst = (0.0, -1)
+        aims = [_aim(rig, locals_[f], models[f], chain, entries, frames_at(f, f)) for f in range(len(locals_))]
+        for f in range(len(locals_) - 1):
+            if aims[f] is None or aims[f + 1] is None:
+                continue
+            # only where each object target that weighs has its frame from a key at most NEAR away: elsewhere (a long
+            # blend between two of them) the frame of a moving one (another Sim) is not known well enough
+            if any(min(abs(g - x) for g in alone[j]) > NEAR for x in (f, f + 1) for j, (n, a, _) in enumerate(entries)
+                   if a != 'x' and max(locals_[f][chain.info[n], 2], locals_[f + 1][chain.info[n], 2]) > 0):
+                continue
+            local = pose.sample(rig, c, ik.F(f + 0.5) * ik.F(c.frame_duration))
+            rows = [[ik.F(v) for v in row] for row in local]
+            model = [None] * len(rows)
+            ik.rebuild(rig, rows, model, range(len(rows)))
+            mid = _aim(rig, local, model, chain, entries, frames_at(f, f + 1))
+            if mid is not None:
+                d = float(np.linalg.norm(mid - (aims[f] + aims[f + 1]) / 2)) * 100
+                worst = max(worst, (d, f))
+        if worst[0] > SWING:
+            out.append(f"swing: {('left', 'right')[k]} hand leaves its path by {worst[0]:.0f} cm between keys "
+                       f"{worst[1]} and {worst[1] + 1} (its targets and offset switch apart)")
+    return out
+
+
+SWING = 5.0
+NEAR = 2
 
 
 def check(rig: rigmod.Rig, data: bytes, turn: float) -> tuple[str, list[str]] | None:
@@ -59,6 +159,8 @@ def check(rig: rigmod.Rig, data: bytes, turn: float) -> tuple[str, list[str]] | 
     for k, chain in enumerate(rig.chains[:len(table)]):
         if table[k] and chain.pole >= 0 and rig.hashes[chain.pole] not in c.tracks:
             found.append(f'poles: chain {k} has targets, {rig.names[chain.pole]} is not keyed')
+    if adult:
+        found += swing(rig, c, table)
     clipfix.TURN = turn
     for line in clipfix.despike(rig, c)[1]:
         found.append('turn: ' + line.replace('spike smoothed', 'turns and comes back (clipfix.py smooths it)')
@@ -70,9 +172,12 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('paths', nargs='+')
     ap.add_argument('--turn', type=float, default=90.0)
+    ap.add_argument('--swing', type=float, default=5.0)
     ap.add_argument('--json')
     ap.add_argument('--all', action='store_true')
     a = ap.parse_args(argv[1:])
+    global SWING
+    SWING = a.swing
     rig = rigmod.read(pkg.game().get(pkg.RIG, AURIG))
     report = {}
     for path in packages(a.paths):

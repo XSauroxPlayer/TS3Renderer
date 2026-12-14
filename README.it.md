@@ -58,7 +58,8 @@ catene IK (`docs/handoff/2026-12-14-f4-clip-di-mod.md`). `tools/ikfix.py` rigioc
 canali IK che hanno le clip del gioco (calcolati dalla sua posa: ossa world, offset delle mani, poli): nessuno scatto,
 e dopo la fusione la posa resta quella della clip (0,09 cm in media). `tools/clipcheck.py` legge tutte le clip del
 Sim dei pacchetti di una mod, senza scena: catene IK mancanti, poli non animati, ossa che in un fotogramma ruotano più
-di quanto facciano le clip del gioco (un polso che si capovolge). `tools/clipfix.py` scrive la correzione: una
+di quanto facciano le clip del gioco (un polso che si capovolge), mani che escono dalla traiettoria fra due
+fotogrammi quando un braccio cambia bersaglio. `tools/clipfix.py` scrive la correzione: una
 copia del pacchetto le cui clip adulte del Sim hanno quei canali IK e i capovolgimenti di un fotogramma smussati,
 ogni clip riletta e verificata, ogni altra risorsa copiata com'è. Verificato in gioco: `getSmartMilk_success` del
 GeniaLatte suonata dal pacchetto scritto non scatta più alla fine della fusione (prima radice 5,5 cm e mano sinistra

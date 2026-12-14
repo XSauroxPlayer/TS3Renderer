@@ -54,7 +54,8 @@ game shows too: the idle's IK (hands on the thighs, feet and root held in the wo
 `tools/ikfix.py` plays the scene again with the clip given the IK channels the game's own clips carry (computed from
 its pose: world bones, hand offsets, poles): no jump left, and after the blend the pose stays the clip's (0.09 cm on
 average). `tools/clipcheck.py` reads every Sim clip of a mod's packages, no scene needed: missing IK chains, unkeyed
-poles, bones turning more in one frame than the game's clips do (a flipped wrist). `tools/clipfix.py` writes the
+poles, bones turning more in one frame than the game's clips do (a flipped wrist), hands that swing off their path
+between two keys where an arm switches targets. `tools/clipfix.py` writes the
 fix: a copy of the package whose adult Sim clips carry those IK channels and have their one-frame flips smoothed,
 every clip read back and checked, every other resource copied as it is. Checked in game: the Smart Milk's
 `getSmartMilk_success` played from the written package no longer jumps when its blend in ends (root 5.5 cm, left

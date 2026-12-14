@@ -72,8 +72,9 @@ def fix(rig: rigmod.Rig, c: cm.Clip, arms: bool = True, poles: bool = True, arm_
         table: list[list[tuple[int, str, str]]] | None = None) -> tuple[list, dict]:
     """Adds the channels to the clip in place; returns its new IK table (engine.clip.ik_table's form) and the
     curves added ({(track hash, kind): values a frame}, for engine/clipwrite.py). A chain
-    that already has targets in `table` (the clip's own: a hand on an object) keeps them where they weigh, the
-    clip's own hand elsewhere; channels the clip already keys (world bones, poles) are kept."""
+    that already has targets in `table` (the clip's own: a hand on an object) keeps them where they weigh in full, the
+    clip's own hand elsewhere, and a blend of the two while theirs ramp in or out; channels the clip already keys
+    (world bones, poles) are kept."""
     table = [list(t) for t in (table or [])] + [[] for _ in range(5 - len(table or []))]
     locals_, models = _poses(rig, c)
     added: dict = {}
@@ -94,21 +95,48 @@ def fix(rig: rigmod.Rig, c: cm.Clip, arms: bool = True, poles: bool = True, arm_
             if mine >= len(chain.info) - 1:
                 continue
             hand, offset = chain.bones[-1], chain.slot_offset
-            pos, rot, weight = [], [], []
+            # Per frame: the weight of the clip's own targets, and their frame, where the clip's offset puts its own
+            # hand (the IK normalises a group's targets, so where they weigh at all they take the hand there).
+            theirs, frames = [], []
             for local, m in zip(locals_, models):
-                if any(local[chain.info[n], 2] > 0 for n in own if 0 <= n < len(chain.info)):
+                w = sum(max(float(local[chain.info[n], 2]), 0.0) for n in own if 0 <= n < len(chain.info))
+                theirs.append(min(w, 1.0))
+                if w > 0.0:
+                    tq = ik._unit4(ik._qmul(tuple(m[hand][4:8]), _conj(tuple(local[offset, 4:8]))))
+                    frames.append((tq, np.array(m[hand][0:3], np.float64) - np.array(_rotate(tq, local[offset, 0:3]))))
+                else:
+                    frames.append(None)
+            near = [f for f in range(len(frames)) if frames[f] is not None]
+            pos, rot, weight, turn = [], [], [], []
+            for f, (local, m) in enumerate(zip(locals_, models)):
+                sq, sp = tuple(m[slot][4:8]), np.array(m[slot][0:3], np.float64)
+                hq, hp = tuple(m[hand][4:8]), np.array(m[hand][0:3], np.float64)
+                # Our target turned as theirs (the nearest frame they weigh in): where the game blends the two, within a
+                # ramp or between a key with theirs and one without, the offset (one for both) then turns alike for
+                # both and the hand goes straight from the one to the other; turned as b__ROOT__, the 1.5 m from it
+                # to the hand swung 50 to 80 cm off in game.
+                q = frames[min(near, key=lambda g: abs(g - f))][0] if near else sq
+                turn.append(ik._unit4(ik._qmul(_conj(sq), q)))
+                if theirs[f] >= 1.0:
                     pos.append([*local[offset, 0:3], 0.0])
                     rot.append(tuple(local[offset, 4:8]))
                     weight.append([0.0, 0.0, 0.0, 0.0])
                     continue
-                sq = tuple(m[slot][4:8])
-                o = _rotate(_conj(sq), [m[hand][j] - m[slot][j] for j in range(3)])
-                pos.append([*o, 0.0])
-                rot.append(ik._unit4(ik._qmul(_conj(sq), tuple(m[hand][4:8]))))
-                weight.append([0.0, 0.0, 1.0, 0.0])
+                bq, bt = q, sp
+                if theirs[f] > 0.0:
+                    # Theirs ramp in (or out): ours takes the weight they lack, as in the game's own clips, and the
+                    # offset is the hand relative to the blend of the two frames.
+                    tq, tp = frames[f]
+                    bq = ik._unit4(ik._blend(ik._blend((0.0, 0.0, 0.0, 0.0), tq, theirs[f]), q, 1.0 - theirs[f]))
+                    bt = tp * theirs[f] + sp * (1.0 - theirs[f])
+                pos.append([*_rotate(_conj(bq), hp - bt), 0.0])
+                rot.append(ik._unit4(ik._qmul(_conj(bq), hq)))
+                weight.append([0.0, 0.0, 1.0 - theirs[f], 0.0])
             _track(c, added, rig.names[offset], cm.POSITION, pos)
             _track(c, added, rig.names[offset], cm.ORIENTATION, rot)
             _track(c, added, rig.names[chain.info[mine]], cm.POSITION, weight)
+            if near:
+                _track(c, added, rig.names[chain.info[mine]], cm.ORIENTATION, turn)
             table[k] = table[k] + [(mine, 'x', arm_slot)]
     if poles:
         for chain in rig.chains:
