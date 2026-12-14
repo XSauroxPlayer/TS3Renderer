@@ -25,6 +25,11 @@ namespace TS3RendererProbe
     {
         private const float kInFront = 2f;
         private const float kSettle = 3f;
+        // Where the Sim stood at the first objclip of the game session: every scene starts from there. Each scene moves
+        // the Sim to the clip's spot, so without this a long run walked the Sim 30 m across the lot (into walls, off the
+        // camera, where the game stopped evaluating its pose tree in full; 2026-12-14).
+        private static bool sHomeSet;
+        private static Vector3 sHome, sHomeForward;
 
         internal static string Start(object[] p)
         {
@@ -44,6 +49,25 @@ namespace TS3RendererProbe
             {
                 obj.Destroy();
                 return "OBJD " + objd.ToString("X16") + " made a FailureObject (its package did not load)";
+            }
+            if (!sHomeSet)
+            {
+                sHome = sim.Position;
+                sHomeForward = sim.ForwardVector;
+                sHomeSet = true;
+            }
+            else
+            {
+                sim.SetPosition(sHome);
+                sim.SetForward(sHomeForward);
+            }
+            try
+            {
+                Camera.FocusOnSelectedSim();
+            }
+            catch (Exception)
+            {
+                // the camera is a nicety: the scene goes on without it
             }
             Vector3 forward = sim.ForwardVector;
             forward.y = 0f;
@@ -75,6 +99,8 @@ namespace TS3RendererProbe
             // The machine runs outside the Sim's queue: without this the Sim's own autonomy goes on beside it (a phone
             // idle at a higher priority hid the clip for 3.7 s, an interaction ended the clip early, 2026-12-14).
             sim.InteractionQueue.CancelAllInteractions();
+            // Full motives: after a hundred scenes the Sim fell asleep on the floor in the middle of a clip.
+            sim.Motives.MaxEverything();
             sim.Autonomy.IncrementAutonomyDisabled();
             try
             {

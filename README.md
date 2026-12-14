@@ -93,7 +93,8 @@ python tools/clipfix.py mod.package fixed.package  # the mod's adult Sim clips w
 python tools/bgrun.py start                         # the game in the background, for a recording on a PC in use
 ```
 
-Recordings are `.ts3rec` files written by the recorder in `Documents\Electronic Arts\The Sims 3\TS3Rec`. They hold
+Recordings are `.ts3rec` files written by the recorder into `out\recs` of this repository (the folder named in
+`Documents\Electronic Arts\The Sims 3\TS3Rec\output.txt`, written by `tools\install-recorder.ps1`; without it, `TS3Rec`). They hold
 data computed by the game, so they are not shared here: make your own (`docs/registratore.md`).
 
 ## Layout

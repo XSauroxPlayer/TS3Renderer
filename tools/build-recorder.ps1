@@ -17,6 +17,9 @@ $asi = Join-Path $root 'out\native\TS3Rec.asi'
 if (-not $SkipSelfTest) {
     $dir = Join-Path $root 'out\native\selftest'
     Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    # recordings into the folder output.txt names, as install-recorder.ps1 sets it up in the game
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    Set-Content -Path (Join-Path $dir 'output.txt') -Value (Join-Path $dir 'recs') -Encoding ascii
     & (Join-Path $root 'out\native\TS3RecSelfTest.exe') $asi $dir
     if ($LASTEXITCODE -ne 0) { Get-Content (Join-Path $dir 'TS3Rec.log') -ErrorAction SilentlyContinue; throw 'selftest host failed' }
     python -m pytest -q (Join-Path $root 'tests\test_recorder_selftest.py')

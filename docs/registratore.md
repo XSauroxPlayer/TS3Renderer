@@ -33,7 +33,9 @@ interpolazione fra fotogrammi di simulazione.
 
    In alternativa, senza sonda, scrivere `<secondi> [etichetta]` in
    `Documents\Electronic Arts\The Sims 3\TS3Rec\record.txt`. Il registratore lo cancella e registra in
-   `TS3Rec\<data-ora>_<etichetta>.ts3rec`; `stop.txt` nella stessa cartella ferma prima. Registro: `TS3Rec\TS3Rec.log`
+   `<cartella>\<data-ora>_<etichetta>.ts3rec` (cartella: la prima riga di `TS3Rec\output.txt`, che `install-recorder.ps1` fa
+   puntare a `out\recs` del repository perché le registrazioni, 100-250 MB l'una, non riempiano il disco dei Documenti;
+   senza il file, `TS3Rec`); `stop.txt` nella stessa cartella ferma prima. Registro: `TS3Rec\TS3Rec.log`
    (ogni 30 s il numero di chiamate dei due agganci).
 4. `python tools\ts3rec.py <file>` riassume la registrazione per oggetto.
 

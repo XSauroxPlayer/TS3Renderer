@@ -92,7 +92,8 @@ python tools/rec2scene.py <reg> <primo> <ultimo> <id oggetti> --choices --looks 
 python tools/bodyshape.py <registrazione.ts3rec>
 ```
 
-Le registrazioni sono file `.ts3rec` scritti dal registratore in `Documenti\Electronic Arts\The Sims 3\TS3Rec`.
+Le registrazioni sono file `.ts3rec` scritti dal registratore in `out\recs` di questo repository (la cartella indicata in
+`Documenti\Electronic Arts\The Sims 3\TS3Rec\output.txt`, scritto da `tools\install-recorder.ps1`; senza, in `TS3Rec`).
 Contengono dati calcolati dal gioco, quindi non sono condivise qui: fatene di vostre (`docs/registratore.md`).
 
 ## Contribuire

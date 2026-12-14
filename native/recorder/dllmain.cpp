@@ -1,7 +1,7 @@
 // dllmain.cpp - TS3Rec.asi: records the final bone matrices of every animated object the game draws, frame by frame.
 // DllMain only starts the control thread. The control thread checks the TS3W.exe build, hooks ObjectUpdate,
 // BuildWorldMatrices and every pose node's Evaluate with MinHook, then polls the output folder: record.txt ("<seconds> [label]") starts a recording
-// into <folder>\<time>[_label].ts3rec, stop.txt or the time limit ends it. Script mods drive it with export files
+// into <folder>\<time>[_label].ts3rec (or into the folder named by output.txt), stop.txt or the time limit ends it. Script mods drive it with export files
 // (TakeProbeCommands). Format: Recorder.h, reader: tools/ts3rec.py.
 #include <windows.h>
 #include <shlobj.h>
@@ -20,6 +20,7 @@ using namespace ts3rec;
 namespace {
 
 char gDir[MAX_PATH];
+char gOutDir[MAX_PATH];    // where recordings go: gDir, or the folder named on the first line of gDir\output.txt
 HANDLE gLog = INVALID_HANDLE_VALUE;
 CRITICAL_SECTION gLogLock;
 
@@ -440,7 +441,7 @@ void StartRecording(double seconds, const char* label) {
     char name[MAX_PATH], path[MAX_PATH];
     _snprintf_s(name, sizeof(name), _TRUNCATE, "%04d%02d%02d-%02d%02d%02d%s%s.ts3rec", st.wYear, st.wMonth, st.wDay,
                 st.wHour, st.wMinute, st.wSecond, *label ? "_" : "", label);
-    PathIn(path, name);
+    _snprintf_s(path, MAX_PATH, _TRUNCATE, "%s\\%s", gOutDir, name);
     HANDLE h = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) { Log("[rec] cannot create %s (error %lu)", path, GetLastError()); return; }
     LARGE_INTEGER f; QueryPerformanceFrequency(&f);
@@ -884,6 +885,21 @@ DWORD WINAPI Control(LPVOID) {
         _snprintf_s(gDir, sizeof(gDir), _TRUNCATE, "%s\\Electronic Arts\\The Sims 3\\TS3Rec", docs);
     }
     SHCreateDirectoryExA(NULL, gDir, NULL);
+    _snprintf_s(gOutDir, sizeof(gOutDir), _TRUNCATE, "%s", gDir);
+    {
+        char outPath[MAX_PATH]; PathIn(outPath, "output.txt");
+        FILE* f = NULL;
+        if (fopen_s(&f, outPath, "r") == 0 && f) {
+            char line[MAX_PATH] = {};
+            if (fgets(line, sizeof(line), f)) {
+                for (size_t n = strlen(line); n && (line[n - 1] == '\n' || line[n - 1] == '\r' || line[n - 1] == ' '); --n)
+                    line[n - 1] = 0;
+                if (*line) _snprintf_s(gOutDir, sizeof(gOutDir), _TRUNCATE, "%s", line);
+            }
+            fclose(f);
+        }
+        SHCreateDirectoryExA(NULL, gOutDir, NULL);
+    }
     _snprintf_s(gCmdDir, sizeof(gCmdDir), _TRUNCATE, "%s", gDir);   // export files land in the folder above gDir
     if (char* slash = strrchr(gCmdDir, '\\')) *slash = 0;
     char logPath[MAX_PATH]; PathIn(logPath, "TS3Rec.log");
@@ -948,7 +964,7 @@ DWORD WINAPI Control(LPVOID) {
             !InstallHook("WatchEnded", gExe + kRvaWatchEnded, (void*)HookWatch<2>, (void**)&gOrigWatch[2]))
             return Idle();
     }
-    Log("[rec] hooks ok; folder %s", gDir);
+    Log("[rec] hooks ok; folder %s, recordings into %s", gDir, gOutDir);
     InterlockedExchange(&gState, 1);
     DWORD lastReport = GetTickCount();
     for (;;) {

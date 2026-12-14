@@ -14,7 +14,8 @@ SELFTEST_DIR = os.path.join(ROOT, 'out', 'native', 'selftest')
 
 
 def newest(label):
-    files = sorted(glob.glob(os.path.join(SELFTEST_DIR, f'*_{label}.ts3rec')), key=os.path.getmtime)
+    # in recs: the folder output.txt names (tools/build-recorder.ps1 writes it, as install-recorder.ps1 in the game)
+    files = sorted(glob.glob(os.path.join(SELFTEST_DIR, 'recs', f'*_{label}.ts3rec')), key=os.path.getmtime)
     if not files:
         pytest.skip('no selftest recording: run tools/build-recorder.ps1')
     return ts3rec.read(files[-1])
