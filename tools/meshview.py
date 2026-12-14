@@ -2,7 +2,7 @@
 
     python tools/meshview.py <scene.npz> [--out sheet.png] [--frames 6] [--video out.mp4] [--azim -60] [--elev 12]
 
-Objects with an outfit in the scene are drawn as meshes (most detailed level, flat grey shading, no textures and
+Objects with an outfit or an "objd" in the scene are drawn as meshes (most detailed level, flat shading, no textures and
 no fat/fit morphs), the others as sticks. A tick is 1/30 s. The camera looks at the middle of the Sims from the
 given azimuth and elevation (degrees; azimuth 0 looks along the game's +z).
 """
@@ -19,7 +19,7 @@ from matplotlib.collections import LineCollection, PolyCollection  # noqa: E402
 import numpy as np  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from engine import mesh, pkg, pose  # noqa: E402
+from engine import mesh, objmesh, pkg, pose  # noqa: E402
 from engine import rig as rigmod  # noqa: E402
 
 TINTS = [(0.55, 0.65, 0.85), (0.9, 0.65, 0.45), (0.6, 0.8, 0.55), (0.85, 0.55, 0.6)]
@@ -31,17 +31,25 @@ class Thing:
         self.name = name
         self.matrices, self.world = z[f'{name}.matrices'], z[f'{name}.world'].astype(np.float64)
         self.parents = list(z[f'{name}.parents'])
-        self.mesh = None
-        if f'{name}.parts' in z.files:
+        self.mesh = self.model = None
+        if f'{name}.parts' in z.files or f'{name}.model' in z.files:
             rig = rigmod.read(pkg.game().get(pkg.RIG, int(z[f'{name}.rig'])))
+            self.names = rig.names
             self.rest = pose.matrices(rig, pose.rest(rig))
+        if f'{name}.parts' in z.files:
             lib = mesh.library()
             self.mesh = mesh.bind(rig, [g for part in z[f'{name}.parts'] for g in lib.part(int(part))])
+        elif f'{name}.model' in z.files:
+            self.model = objmesh.library().model(int(z[f'{name}.model']))
+            self.mesh = self.model
 
     def vertices(self, tick: int) -> np.ndarray:
         """World positions of the mesh's vertices, or of the bones without a mesh."""
         m = self.matrices[tick]
-        local = mesh.skin(self.mesh, self.rest, m) if self.mesh else m[:, 3, :3]
+        if self.model is not None:
+            local = objmesh.skin(self.model, self.names, self.rest, m)
+        else:
+            local = mesh.skin(self.mesh, self.rest, m) if self.mesh else m[:, 3, :3]
         return local @ self.world[:3, :3] + self.world[3, :3]
 
 
@@ -92,6 +100,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument('--elev', type=float, default=12)
     a = ap.parse_args(argv[1:])
     z = np.load(a.scene)
+    if 'packages' in z.files and len(z['packages']):
+        pkg.use([str(p) for p in z['packages']])
     things = [Thing(z, key[:-len('.matrices')]) for key in z.files if key.endswith('.matrices')]
     ticks = min(len(t.matrices) for t in things)
     feet = np.array([t.vertices(0).min(0) for t in things]).min(0)

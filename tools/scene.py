@@ -26,6 +26,11 @@ The scene file:
       ]
     }
 
+"packages" lists packages read before the Mods folder (paths relative to the scene file): a mod's build not
+installed, its state machines, clips, rigs and models. An object may give its "objd" (the OBJD, or OBJK, instance
+or name) instead of a "rig": the rig its model names, and tools/meshview.py draws its mesh. "at": the name of an object
+placed before it, whose space "position" and "facing" (or "world") are in: a Sim on an object's routing slot.
+
 Names and hashes: a rig, a machine are a 64-bit instance or a name (FNV64); an actor, a state, a parameter and a
 value are a 32-bit hash or a name (FNV32). "kind" is sim, pet (then "species": 0x300 cat, 0x400 dog) or object;
 "facing" is the object's forward direction on the ground, or "world" its whole world matrix (four rows, translation
@@ -64,7 +69,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from engine import bodyshape, pkg, simtree  # noqa: E402
+from engine import bodyshape, objmesh, pkg, simtree  # noqa: E402
 from engine import clip as clipmod  # noqa: E402
 from engine import sequence as sq  # noqa: E402
 from engine import scene as sc  # noqa: E402
@@ -105,17 +110,23 @@ def outfit(o: dict) -> bodyshape.Outfit:
 
 def setup(spec: dict) -> tuple[sc.Scene, dict, dict]:
     """The scene's objects and drivers: the scene, drivers by name, object ids by name."""
+    if spec.get('packages'):
+        pkg.use(spec['packages'])
     s = sc.Scene(seed=spec.get('seed', 0))
     ids = {}
     bonds = None
     for i, o in enumerate(spec['objects']):
         object_id = hash64(o['id']) if 'id' in o else i + 1
         ids[o['name']] = object_id
+        if 'rig' not in o and 'objd' in o:      # the rig its model names
+            o['rig'] = hex(objmesh.library().rig(hash64(o['objd'])))
         shape = None
         if 'outfit' in o:                       # the body shape the game adds to every pose of the Sim
             bonds = bonds or bodyshape.Library()
             shape = bodyshape.build(bonds, s.assets.rig(hash64(o['rig'])), outfit(o['outfit']))
         placed = np.array(o['world'], np.float32) if 'world' in o else world(o.get('position'), o.get('facing'))
+        if 'at' in o:                           # placed in another object's space
+            placed = (placed.astype(np.float64) @ s.things[ids[o['at']]].world.astype(np.float64)).astype(np.float32)
         box = np.array(o['box'], np.float32) if 'box' in o else None
         if o.get('kind') == 'still':            # only looked at: no rig, never drawn
             s.place(object_id, placed, box)
@@ -195,8 +206,12 @@ def expand(spec: dict) -> dict:
 
 
 def load(path: str | Path) -> dict:
-    """A scene file, with its "life" Sims' drivers and calls added."""
-    return expand(json.loads(Path(path).read_text(encoding='utf-8')))
+    """A scene file, with its "life" Sims' drivers and calls added and its packages' paths made absolute (they
+    are relative to the scene file's folder)."""
+    spec = json.loads(Path(path).read_text(encoding='utf-8'))
+    if spec.get('packages'):
+        spec['packages'] = [str((Path(path).parent / p).resolve()) for p in spec['packages']]
+    return expand(spec)
 
 
 def run(spec: dict) -> tuple[sc.Scene, dict, dict]:
@@ -281,6 +296,9 @@ def main(argv: list[str]) -> int:
         if 'outfit' in o:
             arrays[f'{o["name"]}.parts'] = np.array([hash64(p) for p in o['outfit'].get('parts', [])], np.uint64)
         arrays[f'{o["name"]}.world'] = thing.world
+        if 'objd' in o:
+            arrays[f'{o["name"]}.model'] = np.uint64(hash64(o['objd']))
+    arrays['packages'] = np.array(spec.get('packages', []), dtype=str)
     np.savez_compressed(out, **arrays)
     print(f'{spec.get("ticks", 60)} ticks; bone matrices in {out}')
     return 0

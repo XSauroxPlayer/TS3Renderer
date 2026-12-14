@@ -15,6 +15,7 @@ from . import bodyshape, pkg
 from . import rig as rigmod
 
 GEOM = 0x015A1849
+SIM_HAIR = 0x84FD7152       # FNV32 of SimHair
 POSITION, NORMAL, UV, BONES, WEIGHTS = 1, 2, 3, 4, 5
 
 
@@ -73,6 +74,7 @@ class Geom:
     bones: np.ndarray       # (v, 4) indices into `hashes`
     weights: np.ndarray     # (v, 4)
     hashes: list[int]       # bone name hashes (FNV32 of the lower-case name)
+    shader: int = 0         # its embedded shader's hash (SIM_HAIR: hair, lashes, brows), 0 without one
 
 
 def read_geom(data: bytes) -> Geom:
@@ -109,7 +111,8 @@ def read_geom(data: bytes) -> Geom:
     hashes = list(struct.unpack_from(f'<{nb}I', data, at + 8))
     zeros = np.zeros((nv, 4))
     return Geom(cols[POSITION][:, :3].astype(np.float32), cols.get(NORMAL, zeros)[:, :3].astype(np.float32), faces,
-                cols.get(BONES, zeros).astype(np.int64), cols.get(WEIGHTS, zeros).astype(np.float32), hashes)
+                cols.get(BONES, zeros).astype(np.int64), cols.get(WEIGHTS, zeros).astype(np.float32), hashes,
+                struct.unpack_from('<I', data, chunk + 16)[0])
 
 
 class Library:

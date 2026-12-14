@@ -1,2 +1,4 @@
 numpy>=1.26
 pytest>=8
+scipy>=1.11        # tools/animcheck.py
+matplotlib>=3.8    # tools/meshview.py

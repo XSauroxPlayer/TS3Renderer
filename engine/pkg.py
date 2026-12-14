@@ -166,13 +166,28 @@ class Library:
         return [e.path for e in self.all.get((rtype, instance), [])]
 
 
+# Packages read before the Mods folder: a mod's build not installed yet (`use`, or TS3_PACKAGES, paths separated by
+# os.pathsep). A package that is also installed is read once, from here.
+EXTRA: list[str] = [p for p in os.environ.get('TS3_PACKAGES', '').split(os.pathsep) if p]
+
+
+def use(paths: list[str]) -> None:
+    """Reads these packages first from now on, before the Mods folder: call it before the first resource is read."""
+    EXTRA[:0] = [os.path.abspath(p) for p in paths if os.path.abspath(p) not in EXTRA]
+    game.cache_clear()
+    jazz.cache_clear()
+
+
 def mod_packages(user: str = USER_ROOT) -> list[str]:
-    """The player's own packages (Mods folder, overrides first): the game loads them before its own, so a clip
-    a mod overrides is the one the game plays."""
+    """The packages given to `use`, then the player's own (Mods folder, overrides first): the game loads them
+    before its own, so a clip a mod overrides is the one the game plays. An installed package with the same file
+    name as one given to `use` is left out (the build under test stands in for it)."""
     mods = os.path.join(user, 'Mods')
     found = sorted(glob.glob(os.path.join(mods, '**', '*.package'), recursive=True))
     first = os.path.join(mods, 'Overrides') + os.sep
-    return [p for p in found if p.startswith(first)] + [p for p in found if not p.startswith(first)]
+    given = {os.path.basename(p).lower() for p in EXTRA}
+    found = [p for p in found if os.path.basename(p).lower() not in given]
+    return list(EXTRA) + [p for p in found if p.startswith(first)] + [p for p in found if not p.startswith(first)]
 
 
 @functools.lru_cache(maxsize=1)
@@ -181,8 +196,10 @@ def game() -> Library:
 
 
 def jazz_packages(root: str = GAME_ROOT) -> list[str]:
-    """JazzData.package of the base game, then of every other installed product: where the track masks are."""
-    return [os.path.join(root, BASE, 'Game', 'Bin', 'Jazz', 'JazzData.package')] + sorted(
+    """The mods' packages (their own state machines, such as a converted object's copy of solo_generic), then
+    JazzData.package of the base game and of every other installed product: where the game's machines and track
+    masks are."""
+    return mod_packages() + [os.path.join(root, BASE, 'Game', 'Bin', 'Jazz', 'JazzData.package')] + sorted(
         glob.glob(os.path.join(root, BASE + ' *', 'Game', 'Bin', 'Jazz', 'JazzData.package')))
 
 
