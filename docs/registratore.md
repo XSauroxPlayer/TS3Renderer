@@ -37,6 +37,34 @@ interpolazione fra fotogrammi di simulazione.
    (ogni 30 s il numero di chiamate dei due agganci).
 4. `python tools\ts3rec.py <file>` riassume la registrazione per oggetto.
 
+## In background (`tools/bgrun.py`)
+Per registrare mentre qualcuno usa il PC: con `background.txt` nella cartella `TS3Rec` all'avvio, il registratore
+(`native/recorder/background.cpp`) tiene la finestra del gioco dietro le altre e non la attiva mai (anche le chiamate
+del gioco e degli altri ASI a `SetForegroundWindow`, `SetFocus`, `ShowWindow`... sono rese innocue), il mouse e la
+tastiera veri non arrivano al gioco (`ClipCursor`, `SetCursorPos`, `SetCapture` non fanno nulla; `GetCursorPos`,
+`GetKeyState`... rispondono con lo stato del test), e l'input del test arriva da `TS3Rec\input.txt` come messaggi
+alla finestra (`click x y`, `key vk`, `text ...`, `shot nome`, `quit`). Le coordinate sono pixel del back buffer,
+come negli screenshot, che il registratore prende da `IDirect3DDevice9::Present` anche a finestra coperta. Se una
+finestra del gioco prendesse comunque il primo piano, il registratore lo restituisce e chiude il gioco.
+
+```
+python tools/bgrun.py start            # avvio (via game-agent.ps1 di TS3PlayTestingTools, elevato), audio muto
+python tools/bgrun.py shot menu        # out\bg\menu.png
+python tools/bgrun.py send "click 1712 950"                   # il salvataggio nel menu principale
+python tools/bgrun.py console "ts3r_rec 6 prova"              # Ctrl+Maiusc+C, la riga, Invio
+python tools/bgrun.py stop             # chiude senza salvare, rimette Options.ini
+```
+
+`start` rende muto il gioco in `Options.ini` (copia in `out\bg`), `stop` la rimette. Il selftest
+(`tools\build-recorder.ps1`) prova tutto questo con una finestra Direct3D 9 sua.
+
+Prova del 2026-12-14 (salvataggio `pkmn`): menu, caricamento, console e registrazione funzionano con il PC in uso.
+In modalità vivi l'interfaccia (HUD, console) non viene disegnata nel back buffer, ma riceve l'input: i comandi
+della console vanno a buon fine anche alla cieca. La sonda scrive ogni 5 s per 2 minuti dopo il caricamento
+`TS3RendererProbe_Info_*.xml` con lo stato (`loading False ... paused False live True modal none`): è il modo di
+sapere a che punto è il gioco senza HUD. Il perché dell'HUD invisibile non è ancora chiaro (la schermata di
+caricamento si chiude, il gioco non è in pausa).
+
 ## Dove si aggancia (letto in Ghidra, `all.c` di `TheSims3AspirationSystem/out/tmp/native_ik`)
 - **`FUN_00940b10` (RVA 0x540B10), aggiornamento della posa di un oggetto lato disegno.**
   `int __cdecl(uint simFrame, int* cur, int* prev, float interp, ISceneObject* obj)`. È chiamata da

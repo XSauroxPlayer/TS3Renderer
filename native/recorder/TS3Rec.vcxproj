@@ -40,12 +40,14 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="dllmain.cpp" />
+    <ClCompile Include="background.cpp" />
     <!-- MinHook compiles with its own warning level: only our files are /W4 /WX -->
     <ClCompile Include="..\..\third_party\minhook\src\buffer.c"><WarningLevel>Level3</WarningLevel><TreatWarningAsError>false</TreatWarningAsError></ClCompile>
     <ClCompile Include="..\..\third_party\minhook\src\hook.c"><WarningLevel>Level3</WarningLevel><TreatWarningAsError>false</TreatWarningAsError></ClCompile>
     <ClCompile Include="..\..\third_party\minhook\src\trampoline.c"><WarningLevel>Level3</WarningLevel><TreatWarningAsError>false</TreatWarningAsError></ClCompile>
     <ClCompile Include="..\..\third_party\minhook\src\hde\hde32.c"><WarningLevel>Level3</WarningLevel><TreatWarningAsError>false</TreatWarningAsError></ClCompile>
     <ClInclude Include="Recorder.h" />
+    <ClInclude Include="Background.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

@@ -38,6 +38,28 @@ namespace TS3RendererProbe
             Register("ts3r_scene", "TS3Renderer: ts3r_scene sit|computer|carry|fridge|hug|child|dog|puppy|cat [seconds] records a golden scene.", OnScene);
             Register("ts3r_objclip", "TS3Renderer: ts3r_objclip <objd> <machine> <sim clip> <object clip|-> <x> <z> <fx> <fz> [actor] [seconds] records a mod object's clip with the active Sim.", OnObjClip);
             Recorder.Info("commands registered");
+            Simulator.AddObject(new Sims3.Gameplay.OneShotFunctionTask(Status, StopWatch.TickStyles.Seconds, 5f));
+        }
+
+        // Every 5 s for 2 minutes after the world loads: whether the loading screen is gone, the game paused, a modal
+        // window open (what a test run in the background cannot see when the UI does not show).
+        private static int sStatus;
+
+        private static void Status()
+        {
+            try
+            {
+                WindowBase modal = UIManager.GetModalWindow();
+                Recorder.Info("status " + sStatus * 5 + " s: loading " + (LoadingScreenController.Instance != null)
+                    + " layout " + LoadingScreenController.IsLayoutLoaded() + " paused " + GameUtils.IsPaused()
+                    + " live " + GameStates.IsLiveState + " modal " + (modal != null ? modal.GetType().Name : "none")
+                    + " tasks " + UIManager.TaskCount + " ticks " + SimClock.CurrentTicks);
+            }
+            catch (Exception ex)
+            {
+                Recorder.Error("status", ex);
+            }
+            if (++sStatus < 24) Simulator.AddObject(new Sims3.Gameplay.OneShotFunctionTask(Status, StopWatch.TickStyles.Seconds, 5f));
         }
 
         private static void Register(string name, string help, CommandHandler handler)

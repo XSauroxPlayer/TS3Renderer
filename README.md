@@ -56,7 +56,13 @@ its pose: world bones, hand offsets, poles): no jump left, and after the blend t
 average). `tools/clipcheck.py` reads every Sim clip of a mod's packages, no scene needed: missing IK chains, unkeyed
 poles, bones turning more in one frame than the game's clips do (a flipped wrist). `tools/clipfix.py` writes the
 fix: a copy of the package whose adult Sim clips carry those IK channels and have their one-frame flips smoothed,
-every clip read back and checked, every other resource copied as it is.
+every clip read back and checked, every other resource copied as it is. Checked in game: the Smart Milk's
+`getSmartMilk_success` played from the written package no longer jumps when its blend in ends (root 5.5 cm, left
+hand 55 cm in one frame before; under 1 cm and 2 cm after, as the clip moves).
+
+The recorder can also run the game in the background (`tools/bgrun.py`), for recordings on a PC someone is using:
+the window stays behind the others and is never activated, the real mouse and keyboard never reach the game, and
+the test drives it with clicks, keys and console lines, and takes screenshots from the back buffer.
 
 ## Requirements
 
@@ -84,6 +90,7 @@ python tools/animcheck.py s.npz --start <tick>  # defects of a played scene: ins
 python tools/ikfix.py s.json <clip> fixed.npz     # the same scene with the clip given the game's IK channels
 python tools/clipcheck.py <mod package or folder> # quick check of a mod's Sim clips, no scene
 python tools/clipfix.py mod.package fixed.package  # the mod's adult Sim clips with the fixes written
+python tools/bgrun.py start                         # the game in the background, for a recording on a PC in use
 ```
 
 Recordings are `.ts3rec` files written by the recorder in `Documents\Electronic Arts\The Sims 3\TS3Rec`. They hold

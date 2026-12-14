@@ -1,8 +1,11 @@
 // selftest.cpp - host for TS3Rec.asi outside the game. It exports two functions with the same calling conventions as
 // the hooked TS3W.exe functions, loads the .asi in selftest mode, drives one recording through record.txt / stop.txt
 // and calls the fakes with known data. tests/test_recorder_selftest.py then checks the .ts3rec file.
-// Usage: TS3RecSelfTest.exe <path to TS3Rec.asi> <output folder>
+// Usage: TS3RecSelfTest.exe <path to TS3Rec.asi> <output folder> [background]
+// With "background": the background mode instead (BackgroundTest below), checked by tests/test_recorder_background.py.
 #include <windows.h>
+#include <d3d9.h>
+#include <string>
 #include <stdio.h>
 #include <string.h>
 #include "../Recorder.h"
@@ -79,8 +82,117 @@ static bool WaitGone(const char* dir, const char* name) {
     return false;
 }
 
+// ---- background mode ----
+// A window and a Direct3D 9 device like the game's: the window must never become active, a mouse message that does
+// not come from input.txt must be dropped, the commands of input.txt must arrive as messages with our cursor and
+// keys, "shot" must write the back buffer, "quit" must end the process (exit code 2021). What the window got goes to
+// background_selftest.txt.
+static std::string gSeen;
+static HWND gBgWnd;
+
+static void Seen(const char* fmt, ...) {
+    char line[160];
+    va_list ap; va_start(ap, fmt);
+    _vsnprintf_s(line, sizeof(line), _TRUNCATE, fmt, ap);
+    va_end(ap);
+    gSeen += line; gSeen += '\n';
+}
+
+static LRESULT CALLBACK BgProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    switch (m) {
+        case WM_MOUSEMOVE: Seen("move %d %d", (short)LOWORD(lp), (short)HIWORD(lp)); break;
+        case WM_LBUTTONDOWN: {
+            POINT p; GetCursorPos(&p); ScreenToClient(h, &p);
+            Seen("ldown %d %d cursor %ld %ld async %d", (short)LOWORD(lp), (short)HIWORD(lp), p.x, p.y,
+                 (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0);
+            break;
+        }
+        case WM_LBUTTONUP: Seen("lup %d %d", (short)LOWORD(lp), (short)HIWORD(lp)); break;
+        case WM_KEYDOWN: Seen("keydown %d ctrl %d", (int)wp, GetKeyState(VK_CONTROL) < 0); break;
+        case WM_KEYUP: Seen("keyup %d", (int)wp); break;
+        case WM_CHAR: Seen("char %d", (int)wp); break;
+        case WM_ACTIVATEAPP: Seen("activateapp %d", (int)wp); break;
+        case WM_DESTROY: PostQuitMessage(0); break;
+        default: break;
+    }
+    return DefWindowProcA(h, m, wp, lp);
+}
+
+static int BackgroundTest(const char* asiPath, const char* dir) {
+    CreateDirectoryA(dir, NULL);
+    SetEnvironmentVariableA("TS3REC_SELFTEST", "1");
+    SetEnvironmentVariableA("TS3REC_DIR", dir);
+    char path[MAX_PATH];
+    _snprintf_s(path, sizeof(path), _TRUNCATE, "%s\\background_selftest.txt", dir);
+    DeleteFileA(path);
+    _snprintf_s(path, sizeof(path), _TRUNCATE, "%s\\bgshot.bmp", dir);
+    DeleteFileA(path);
+    if (!WriteText(dir, "background.txt", "")) { fprintf(stderr, "FAIL: background.txt\n"); return 1; }
+    HMODULE d3d9 = LoadLibraryA("d3d9.dll");   // loaded before the .asi, as the game's import
+    HMODULE asi = LoadLibraryA(asiPath);
+    if (!d3d9 || !asi) { fprintf(stderr, "FAIL: load\n"); return 1; }
+    typedef LONG(__cdecl* StateFn)();
+    StateFn state = (StateFn)GetProcAddress(asi, "TS3RecState");
+    if (!state || !WaitState(state, 1, 5000)) { fprintf(stderr, "FAIL: hooks not ready\n"); return 1; }
+
+    WNDCLASSA wc = {};
+    wc.lpfnWndProc = BgProc; wc.hInstance = GetModuleHandleA(NULL); wc.lpszClassName = "TS3RecBgSelfTest";
+    wc.hCursor = LoadCursor(NULL, IDC_ARROW);
+    RegisterClassA(&wc);
+    RECT r = { 0, 0, 640, 360 };
+    AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
+    gBgWnd = CreateWindowExA(WS_EX_TOPMOST, wc.lpszClassName, "TS3Rec background selftest", WS_OVERLAPPEDWINDOW,
+                             100, 100, r.right - r.left, r.bottom - r.top, NULL, NULL, wc.hInstance, NULL);
+    ShowWindow(gBgWnd, SW_SHOWNORMAL);
+    SetForegroundWindow(gBgWnd);
+    SetActiveWindow(gBgWnd);
+    SetFocus(gBgWnd);
+    typedef IDirect3D9*(WINAPI* CreateFn)(UINT);
+    IDirect3D9* d3d = ((CreateFn)GetProcAddress(d3d9, "Direct3DCreate9"))(D3D_SDK_VERSION);
+    D3DPRESENT_PARAMETERS pp = {};
+    pp.Windowed = TRUE; pp.SwapEffect = D3DSWAPEFFECT_DISCARD; pp.BackBufferWidth = 640; pp.BackBufferHeight = 360;
+    pp.BackBufferFormat = D3DFMT_X8R8G8B8; pp.hDeviceWindow = gBgWnd;
+    IDirect3DDevice9* dev = NULL;
+    if (!d3d || FAILED(d3d->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, gBgWnd,
+                                         D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &dev))) {
+        fprintf(stderr, "FAIL: no Direct3D 9 device\n");
+        return 1;
+    }
+    bool posted = false, wrote = false;
+    int activeOurs = 0;
+    for (DWORD start = GetTickCount(); GetTickCount() - start < 15000;) {
+        MSG m;
+        while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageA(&m); }
+        dev->Clear(0, NULL, D3DCLEAR_TARGET, D3DCOLOR_XRGB(0x33, 0x66, 0x99), 1.0f, 0);
+        dev->Present(NULL, NULL, NULL, NULL);
+        GUITHREADINFO gti = { sizeof(gti) };
+        if (GetGUIThreadInfo(0, &gti) && gti.hwndActive == gBgWnd) activeOurs = 1;
+        DWORD t = GetTickCount() - start;
+        if (!posted && t > 1000) {
+            PostMessageA(gBgWnd, WM_MOUSEMOVE, 0, MAKELPARAM(3, 4));   // as from the person's mouse: dropped
+            WriteText(dir, "input.txt", "move 100 50\nclick 200 100\ndown 17\nkey 67\nup 17\ntext Hi!\nshot bgshot\n");
+            posted = true;
+        }
+        if (posted && !wrote && gSeen.find("char 33") != std::string::npos &&
+            GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) {
+            Seen("foreground_ours %d", activeOurs);
+            Seen("fake_foreground %d", GetForegroundWindow() == gBgWnd);
+            FILE* f = NULL;
+            char out[MAX_PATH];
+            _snprintf_s(out, sizeof(out), _TRUNCATE, "%s\\background_selftest.txt", dir);
+            if (!fopen_s(&f, out, "wb") && f) { fputs(gSeen.c_str(), f); fclose(f); }
+            WriteText(dir, "input.txt", "quit\n");
+            wrote = true;
+        }
+        Sleep(10);
+    }
+    fprintf(stderr, wrote ? "FAIL: quit did not end the process\n" : "FAIL: input did not arrive\n%s", gSeen.c_str());
+    return 1;
+}
+
 int main(int argc, char** argv) {
-    if (argc < 3) { fprintf(stderr, "usage: TS3RecSelfTest <TS3Rec.asi> <folder>\n"); return 2; }
+    if (argc < 3) { fprintf(stderr, "usage: TS3RecSelfTest <TS3Rec.asi> <folder> [background]\n"); return 2; }
+    if (argc > 3 && !strcmp(argv[3], "background")) return BackgroundTest(argv[1], argv[2]);
     CreateDirectoryA(argv[2], NULL);
     SetEnvironmentVariableA("TS3REC_SELFTEST", "1");
     SetEnvironmentVariableA("TS3REC_DIR", argv[2]);

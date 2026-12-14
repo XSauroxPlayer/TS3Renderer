@@ -13,6 +13,7 @@
 #include <vector>
 #include "MinHook.h"
 #include "Recorder.h"
+#include "Background.h"
 
 using namespace ts3rec;
 
@@ -869,6 +870,11 @@ void __fastcall HookCompStep(void* self, void* edx, float dt) {
     gOrigCompStep(self, edx, dt);
 }
 
+// Without the recorder's hooks the background mode still guards the window and takes the test's input.
+DWORD Idle() {
+    for (;;) { Sleep(100); ts3bg::Tick(); }
+}
+
 DWORD WINAPI Control(LPVOID) {
     const char* envDir = getenv("TS3REC_DIR");
     if (envDir && *envDir) _snprintf_s(gDir, sizeof(gDir), _TRUNCATE, "%s", envDir);
@@ -889,37 +895,39 @@ DWORD WINAPI Control(LPVOID) {
     bool selftest = gSelfTest = getenv("TS3REC_SELFTEST") != NULL;
     Log("[rec] TS3Rec.asi base=0x%08X stamp=0x%08X pid=%lu%s", (unsigned)(UINT_PTR)exe, (unsigned)stamp,
         GetCurrentProcessId(), selftest ? " selftest" : "");
+    if (MH_Initialize() != MH_OK) { Log("[rec] MinHook init failed: no hooks"); return 0; }
+    ts3bg::Start(gDir, Log);   // before the game shows a window
     void* updateTarget; void* buildTarget;
     void* nodeTarget[kNodeEvaluates] = {};
     if (selftest) {
         nodeTarget[0] = (void*)GetProcAddress(exe, "SelfTestNodeEvaluate");
         updateTarget = (void*)GetProcAddress(exe, "SelfTestObjectUpdate");
         buildTarget = (void*)GetProcAddress(exe, "SelfTestBuildMatrices");
-        if (!updateTarget || !buildTarget) { Log("[rec] selftest exports missing: no hooks"); return 0; }
+        if (!updateTarget || !buildTarget) { Log("[rec] selftest exports missing: no hooks"); return Idle(); }
     } else {
-        if (stamp != kExeTimestamp) { Log("[rec] unsupported TS3W.exe build: no hooks"); return 0; }
+        if (stamp != kExeTimestamp) { Log("[rec] unsupported TS3W.exe build: no hooks"); return Idle(); }
         updateTarget = (BYTE*)exe + kRvaObjectUpdate;
         buildTarget = (BYTE*)exe + kRvaBuildWorldMatrices;
         for (uint32_t i = 0; i < kNodeEvaluates; ++i) nodeTarget[i] = (BYTE*)exe + kRvaNodeEvaluate[i];
     }
     gTls = TlsAlloc();
     gBuf = (BYTE*)VirtualAlloc(NULL, kBufSize, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    if (gTls == TLS_OUT_OF_INDEXES || !gBuf || MH_Initialize() != MH_OK) { Log("[rec] init failed: no hooks"); return 0; }
+    if (gTls == TLS_OUT_OF_INDEXES || !gBuf) { Log("[rec] init failed: no hooks"); return Idle(); }
     if (!InstallHook("BuildWorldMatrices", buildTarget, (void*)HookBuild, (void**)&gOrigBuild) ||
         !InstallHook("ObjectUpdate", updateTarget, (void*)HookObjectUpdate, (void**)&gOrigUpdate))
-        return 0;
+        return Idle();
     for (uint32_t i = 0; i < kNodeEvaluates; ++i) {
         char name[32]; _snprintf_s(name, sizeof(name), _TRUNCATE, "NodeEvaluate[%u]", i);
         if (nodeTarget[i] && !InstallHook(name, nodeTarget[i], (void*)kNodeHooks[i], (void**)&gOrigNode[i]))
-            return 0;
+            return Idle();
     }
     if (!selftest) {   // the simulation side is TS3W.exe's only
         if (!InstallHook("FrameWrite", (BYTE*)exe + kRvaFrameWrite, (void*)HookFrameWrite, (void**)&gOrigFrame))
-            return 0;
+            return Idle();
         for (uint32_t i = 0; i < kJazzCallCount; ++i)
             if (!InstallHook(kJazzCalls[i].name, (BYTE*)exe + kJazzCalls[i].rva, (void*)kJazzHooks[i],
                              (void**)&gOrigJazz[i]))
-                return 0;
+                return Idle();
         gExe = (BYTE*)exe;
         if (!InstallHook("CompPlay", gExe + kRvaCompPlay, (void*)HookCompPlay, (void**)&gOrigCompPlay) ||
             !InstallHook("CompStopTrack", gExe + kRvaCompStopTrack, (void*)HookCompStopTrack,
@@ -938,13 +946,14 @@ DWORD WINAPI Control(LPVOID) {
             !InstallHook("WatchStarted", gExe + kRvaWatchStarted, (void*)HookWatch<0>, (void**)&gOrigWatch[0]) ||
             !InstallHook("WatchProgress", gExe + kRvaWatchProgress, (void*)HookWatch<1>, (void**)&gOrigWatch[1]) ||
             !InstallHook("WatchEnded", gExe + kRvaWatchEnded, (void*)HookWatch<2>, (void**)&gOrigWatch[2]))
-            return 0;
+            return Idle();
     }
     Log("[rec] hooks ok; folder %s", gDir);
     InterlockedExchange(&gState, 1);
     DWORD lastReport = GetTickCount();
     for (;;) {
         Sleep(100);
+        ts3bg::Tick();
         TakeProbeCommands();
         if (gState == 1) {
             char text[256];

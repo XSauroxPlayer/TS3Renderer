@@ -60,7 +60,13 @@ e dopo la fusione la posa resta quella della clip (0,09 cm in media). `tools/cli
 Sim dei pacchetti di una mod, senza scena: catene IK mancanti, poli non animati, ossa che in un fotogramma ruotano più
 di quanto facciano le clip del gioco (un polso che si capovolge). `tools/clipfix.py` scrive la correzione: una
 copia del pacchetto le cui clip adulte del Sim hanno quei canali IK e i capovolgimenti di un fotogramma smussati,
-ogni clip riletta e verificata, ogni altra risorsa copiata com'è.
+ogni clip riletta e verificata, ogni altra risorsa copiata com'è. Verificato in gioco: `getSmartMilk_success` del
+GeniaLatte suonata dal pacchetto scritto non scatta più alla fine della fusione (prima radice 5,5 cm e mano sinistra
+55 cm in un fotogramma; dopo meno di 1 e 2 cm, come si muove la clip).
+
+Il registratore può anche far girare il gioco in background (`tools/bgrun.py`), per registrare mentre qualcuno usa
+il PC: la finestra resta dietro le altre e non si attiva mai, mouse e tastiera veri non arrivano al gioco, e il test
+lo guida con clic, tasti e righe di console e prende gli screenshot dal back buffer.
 
 ## Requisiti
 
