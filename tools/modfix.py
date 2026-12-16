@@ -62,7 +62,10 @@ def run(paths: list[str], out: Path, keep_spikes: bool = False) -> list[dict]:
                 now, changed, notes = clipfix.fixed(rig, data, True, True, 'b__ROOT__', not keep_spikes)
                 replace[(e.type, e.group, e.instance)] = now
             checked = clipcheck.check(rig, now, clipfix.TURN)
-            left = checked[1] if checked else []
+            # a flip still found in the written clip sits at the edge of clipfix's rule (the keys' rounding)
+            left = [line.replace('(clipfix.py smooths it)', '(at the edge of clipfix\'s rule)')
+                    for line in (checked[1] if checked else [])]
+            notes = [n for n in notes if not n.endswith('(left alone)')]     # listed under "left"
             clips.append({'name': c.name, 'changed': changed, 'notes': notes, 'left': left})
         written = None
         if replace:

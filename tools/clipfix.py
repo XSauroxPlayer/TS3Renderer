@@ -73,8 +73,11 @@ def _angle(a: np.ndarray, b: np.ndarray) -> float:
 # source kept in -90..90 (or a converter wrapped), so a twist going on past 90 shows as a jump to -90. The reNuYu's
 # right wrist: twist about y 83, 85, -83, -78 while the hand it follows turns on through 178, 188, 197. The keys from
 # the jump on get 180 degrees about that axis back (85, 97, 102, ...), up to the jump the other way. Only with the
-# signature of such an angle (near +90 before, near -90 after: EDGE) and when no step grows. 20 of the rewards' 348
-# adult clips have it (14 different); so do 15 of FullBuild0's 3343 (wrists in bed cuddles, thigh twists): likely the same slip.
+# signature of such an angle (near +90 before, near -90 after: EDGE), when no step grows, and with no other jump within
+# SPAN keys: a jump out and one back a key or two later is a flip, which the spike rule smooths (taking both as wraps
+# turned the cupStickBuddy's slap and the reNuYu's succeed the long way round: in game 17 and 74 cm, against 6 and 8
+# with the flips smoothed). 6 of the rewards' 348 adult clips have such a wrap; so do 13 of FullBuild0's 3343 (wrists
+# in bed cuddles, thigh twists): likely the same slip in EA's exporter.
 WRAP, AXIS, EDGE = 150.0, 0.95, 70.0
 
 
@@ -88,8 +91,12 @@ def _qmul(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 def _unwrap(q: np.ndarray) -> list[int]:
     """Unwraps one bone's keys in place (WRAP, AXIS); returns the keys where a wrap was taken back."""
     out = []
+    big = [False] + [_angle(q[k - 1], q[k]) > TURN for k in range(1, len(q))]
     for k in range(1, len(q)):
         if _angle(q[k - 1], q[k]) <= WRAP:
+            continue
+        # another jump within SPAN keys: a flip for a key or two (the spike rule smooths it), not a twist going on
+        if any(big[j] for j in range(max(1, k - SPAN), min(len(q), k + SPAN + 1)) if j != k):
             continue
         d = _qmul(q[k - 1] * [-1, -1, -1, 1], q[k])
         axis = d[:3] / max(np.linalg.norm(d[:3]), 1e-12)
@@ -167,21 +174,28 @@ def despike(rig: rigmod.Rig, c: cm.Clip, excursions: bool = True) -> tuple[dict,
                 or len(curve.frames) < 3:
             continue
         curves[track] = (name, curve, curve.values.astype(np.float64)[:, :4].copy())
-    lines, ranges, detours = [], {}, {}
-    wrapped = set()
+    lines, wrapped, changed = [], set(), {}
     for track, (name, curve, q) in curves.items():
         keys = _unwrap(q)
         if keys:
             wrapped.add(name)
             lines.append(f'{name}: wrap taken back at frame ' + ', '.join(str(int(curve.frames[k])) for k in keys))
-        found, stays, off = _spikes(name, q)
-        for k, turn in stays:
-            lines.append(f'{name}: turns {turn:.0f}° at frame {int(curve.frames[k])} and stays (left alone)')
-        for into, spans in ((ranges, found), (detours, off)):
-            for k, back in spans:
-                into.setdefault(rig.names.index(name), []).append((int(curve.frames[k - 1]), int(curve.frames[back])))
-    changed = _smooth(rig, c, curves, ranges, 'spike', lines, wrapped)
-    changed.update(_smooth(rig, c, curves, detours, 'detour', lines))
+    # again after each smoothing: a smaller flip next to a large one is isolated only once the large one is gone
+    # (profVonBall_end's hand: 154 degrees at 38, then 58 at 35)
+    for step in range(3):
+        ranges, detours = {}, {}
+        for track, (name, curve, q) in curves.items():
+            found, stays, off = _spikes(name, q)
+            for k, turn in stays if step == 0 else ():
+                lines.append(f'{name}: turns {turn:.0f}° at frame {int(curve.frames[k])} and stays (left alone)')
+            for into, spans in ((ranges, found), (detours, off)):
+                for k, back in spans:
+                    into.setdefault(rig.names.index(name), []).append((int(curve.frames[k - 1]),
+                                                                       int(curve.frames[back])))
+        if step and not (ranges or detours):
+            break
+        changed.update(_smooth(rig, c, curves, ranges, 'spike', lines, wrapped if step == 0 else frozenset()))
+        changed.update(_smooth(rig, c, curves, detours, 'detour', lines))
     # again after each smoothing: an excursion over three keys whose largest part went first (the SimVac's hand:
     # 266-268, then 264-267) shows the rest against the smoothed key
     for _ in range(3 if excursions else 0):

@@ -26,7 +26,7 @@ Per clip that moves a Sim (it keys b__Pelvis__):
          it ends.
   wrap   a bone's twist jumping from near +90 to near -90 degrees (or back) in one key about one of its axes: an
          angle kept in -90..90 by the source or the converter while the motion went on past it (the reNuYu's wrist,
-         whose hand turns on smoothly). 15 of the game's own 3343 adult clips have it too (wrists in bed cuddles).
+         whose hand turns on smoothly). 13 of the game's own 3343 adult clips have it too (wrists in bed cuddles).
   excursion  a hand, foot or head leaving its path for one to three keys and coming back: the bone that moves it
          (tools/clipfix.py EXCURSION; none of the game's adult clips, 6 of the rewards' after the turn rule).
   detour a key of ROOT_bind, the pelvis, the spine, the neck or the head off the body's turn (a spin turning back
