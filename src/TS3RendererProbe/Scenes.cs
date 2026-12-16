@@ -296,10 +296,10 @@ namespace TS3RendererProbe
             return (a.Position - b.Position).Length();
         }
 
-        private delegate bool Condition();
+        internal delegate bool Condition();
 
         // Polls once per simulator tick; false when the real-time limit passes first.
-        private static bool WaitUntil(Condition condition, float seconds)
+        internal static bool WaitUntil(Condition condition, float seconds)
         {
             DateTime end = DateTime.Now.AddSeconds(seconds);
             while (!condition())

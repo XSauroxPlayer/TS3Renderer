@@ -37,6 +37,7 @@ namespace TS3RendererProbe
             Register("ts3r_clips", "TS3Renderer: ts3r_clips <seconds> <clip> [+clip ...] records the active Sim playing clips (+ = with blend).", OnClips);
             Register("ts3r_scene", "TS3Renderer: ts3r_scene sit|computer|carry|fridge|hug|child|dog|puppy|cat [seconds] records a golden scene.", OnScene);
             Register("ts3r_objclip", "TS3Renderer: ts3r_objclip x<objd> <machine> <sim clip> <object clip|-> <x> <z> <fx> <fz> [actor] [seconds] records a mod object's clip with the active Sim.", OnObjClip);
+            Register("ts3r_objuse", "TS3Renderer: ts3r_objuse x<objd> <interaction type> [seconds] records the active Sim running a mod object's interaction.", OnObjUse);
             Recorder.Info("commands registered");
             Simulator.AddObject(new Sims3.Gameplay.OneShotFunctionTask(Status, StopWatch.TickStyles.Seconds, 5f));
         }
@@ -133,6 +134,19 @@ namespace TS3RendererProbe
             catch (Exception ex)
             {
                 Fail("ts3r_scene", ex);
+            }
+            return 1;
+        }
+
+        private static int OnObjUse(object[] parameters)
+        {
+            try
+            {
+                Notify("TS3Renderer: " + ObjUse.Start(parameters));
+            }
+            catch (Exception ex)
+            {
+                Fail("ts3r_objuse", ex);
             }
             return 1;
         }
