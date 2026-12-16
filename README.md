@@ -57,9 +57,13 @@ average). `tools/clipcheck.py` reads every Sim clip of a mod's packages, no scen
 poles, bones turning more in one frame than the game's clips do (a flipped wrist), hands that swing off their path
 between two keys where an arm switches targets. `tools/clipfix.py` writes the
 fix: a copy of the package whose adult Sim clips carry those IK channels and have their one-frame flips smoothed,
-every clip read back and checked, every other resource copied as it is. Checked in game: the Smart Milk's
+along with hands, feet or a head that leave their path for one to three keys and come back, and a key of the body's
+core that turns off a spin; every clip read back and checked, every other resource copied as it is. The thresholds
+leave all of the game's own adult Sim clips (FullBuild0) untouched. Checked in game: the Smart Milk's
 `getSmartMilk_success` played from the written package no longer jumps when its blend in ends (root 5.5 cm, left
-hand 55 cm in one frame before; under 1 cm and 2 cm after, as the clip moves).
+hand 55 cm in one frame before; under 1 cm and 2 cm after, as the clip moves). Over the 145 reward clips of
+TheSims3AspirationSystem recorded both ways, clips with a jump over 10 cm in the blend in went from 93 to 4, and
+clips with a jump over 30 cm after it from 9 to 1 (`docs/handoff/2026-12-16-f4-escursioni.md`).
 
 The recorder can also run the game in the background (`tools/bgrun.py`), for recordings on a PC someone is using:
 the window stays behind the others and is never activated, the real mouse and keyboard never reach the game, and
