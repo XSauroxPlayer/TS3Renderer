@@ -21,6 +21,10 @@ Per clip that moves a Sim (it keys b__Pelvis__):
          where the clip's offset puts its own hand at the keys it weighs alone in, and only keys with such a frame
          at most two keys away are checked (a one-key switch always has them); a chain whose object targets never
          weigh alone is left out.
+  excursion  a hand, foot or head leaving its path for one to three keys and coming back: the bone that moves it
+         (tools/clipfix.py EXCURSION; none of the game's adult clips, 6 of the rewards' after the turn rule).
+  detour a key of ROOT_bind, the pelvis, the spine, the neck or the head off the body's turn (a spin turning back
+         for two frames; tools/clipfix.py DETOUR; none of the game's adult clips).
 --all lists the clips without findings too.
 """
 from __future__ import annotations
@@ -163,8 +167,15 @@ def check(rig: rigmod.Rig, data: bytes, turn: float) -> tuple[str, list[str]] | 
         found += swing(rig, c, table)
     clipfix.TURN = turn
     for line in clipfix.despike(rig, c)[1]:
-        found.append('turn: ' + line.replace('spike smoothed', 'turns and comes back (clipfix.py smooths it)')
-                     .replace(' (left alone)', ''))
+        if 'excursion smoothed' in line:
+            found.append('excursion: ' + line.replace('excursion smoothed', 'moves a hand, foot or head off its path and '
+                                                      'back (clipfix.py smooths it)'))
+        elif 'detour smoothed' in line:
+            found.append('detour: ' + line.replace('detour smoothed', 'key off the body\'s turn (clipfix.py puts it '
+                                                   'in line)'))
+        else:
+            found.append('turn: ' + line.replace('spike smoothed', 'turns and comes back (clipfix.py smooths it)')
+                         .replace(' (left alone)', ''))
     return c.name, found
 
 

@@ -69,9 +69,10 @@ def _angle(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.degrees(2 * np.arccos(min(1.0, abs(float(np.dot(a, b)))))))
 
 
-def _spikes(name: str, q: np.ndarray) -> tuple[list[tuple[int, int]], list[str]]:
-    """The spikes of one bone's keys: (first key, key it is back at) each, and a line per turn that stays."""
-    found, stays = [], []
+def _spikes(name: str, q: np.ndarray) -> tuple[list[tuple[int, int]], list[tuple[int, float]], list[tuple[int, int]]]:
+    """One bone's keys: the spikes, (first key, key it is back at) each; the turns that stay, (key, degrees) each;
+    the keys of the body's core out of its turn (DETOUR), (key, key after) each."""
+    found, stays, detours = [], [], []
     k = 1
     while k < len(q):
         turn = _angle(q[k - 1], q[k])
@@ -87,7 +88,7 @@ def _spikes(name: str, q: np.ndarray) -> tuple[list[tuple[int, int]], list[str]]
                     break
             if back is None and name.startswith(CORE) and k + 1 < len(q) and \
                     turn + _angle(q[k], q[k + 1]) - _angle(q[k - 1], q[k + 1]) > DETOUR:
-                found.append((k, k + 1))                # a key out of the body's turn
+                detours.append((k, k + 1))              # a key out of the body's turn
                 k += 2
                 continue
             if back is None:
@@ -105,7 +106,7 @@ def _spikes(name: str, q: np.ndarray) -> tuple[list[tuple[int, int]], list[str]]
             found.append((k, back))
             k = back
         k += 1
-    return found, stays
+    return found, stays, detours
 
 
 def despike(rig: rigmod.Rig, c: cm.Clip, excursions: bool = True) -> tuple[dict, list[str]]:
@@ -125,14 +126,16 @@ def despike(rig: rigmod.Rig, c: cm.Clip, excursions: bool = True) -> tuple[dict,
                 or len(curve.frames) < 3:
             continue
         curves[track] = (name, curve, curve.values.astype(np.float64)[:, :4].copy())
-    lines, ranges = [], {}
+    lines, ranges, detours = [], {}, {}
     for track, (name, curve, q) in curves.items():
-        found, stays = _spikes(name, q)
+        found, stays, off = _spikes(name, q)
         for k, turn in stays:
             lines.append(f'{name}: turns {turn:.0f}° at frame {int(curve.frames[k])} and stays (left alone)')
-        for k, back in found:
-            ranges.setdefault(rig.names.index(name), []).append((int(curve.frames[k - 1]), int(curve.frames[back])))
+        for into, spans in ((ranges, found), (detours, off)):
+            for k, back in spans:
+                into.setdefault(rig.names.index(name), []).append((int(curve.frames[k - 1]), int(curve.frames[back])))
     changed = _smooth(rig, c, curves, ranges, 'spike', lines)
+    changed.update(_smooth(rig, c, curves, detours, 'detour', lines))
     # again after each smoothing: an excursion over three keys whose largest part went first (the SimVac's hand:
     # 266-268, then 264-267) shows the rest against the smoothed key
     for _ in range(3 if excursions else 0):
