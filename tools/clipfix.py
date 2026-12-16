@@ -12,7 +12,9 @@ of the curves added is printed (positions in cm, orientations as quaternion comp
 Before that, unless --keep-spikes: a skinned bone that turns more than 90 degrees in one key and comes back within
 30 degrees in at most three (a wrist flipped for a frame) gets the rotation between the keys around it: 21 of 2500
 of the game's adult Sim clips have such a spike, 74 of the 416 of TheSims3AspirationSystem's rewards. Turns that
-stay are listed, not changed.
+stay are listed, not changed. Then a hand, foot or head that leaves its path for one to three keys and comes back
+(an excursion: the reNuYu's hand 111 cm away and back) gets the bone that moves it smoothed the same way; none of
+the game's 3292 adult Sim clips of FullBuild0 has one over the thresholds, 9 of the rewards' clips do.
 
 Put the copy in place of the original package (keep the original out of Mods: two packages with the same clips
 leave it to the load order which one plays).
@@ -27,7 +29,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from engine import clip as cm, clipwrite, pkg  # noqa: E402
+from engine import clip as cm, clipwrite, ik, pkg  # noqa: E402
 from engine import rig as rigmod  # noqa: E402
 import ikfix  # noqa: E402
 
@@ -43,6 +45,17 @@ LOW, ISOLATED = 45.0, 0.2
 LIMBS = ('L_Clavicle', 'R_Clavicle', 'L_UpperArm__', 'R_UpperArm__', 'L_Forearm__', 'R_Forearm__', 'L_Hand__',
          'R_Hand__', 'L_Thigh__', 'R_Thigh__', 'L_Calf__', 'R_Calf__', 'L_Foot__', 'R_Foot__', 'Neck', 'Head__',
          'Spine', 'Pelvis', 'ROOT_bind')
+# A turn spread over two or three keys escapes the angle rules (the reNuYu's upper arm turning 15, 57 and 38 degrees
+# and back: its hand 111 cm off a 1 cm line). So, by position: a hand, foot or head whose one to three keys (EXCURSION_SPAN)
+# lie more than EXCURSION cm off the line between the keys around them, that line being shorter than LINE times that,
+# gets the bone that makes the swing smoothed over those keys, with its descendants: the deepest of its ancestors
+# whose parent's frame still sees SHARE of the swing.
+ENDS = ('b__L_Hand__', 'b__R_Hand__', 'b__L_Foot__', 'b__R_Foot__', 'b__Head__')
+EXCURSION, LINE, EXCURSION_SPAN = 40.0, 0.35, 3
+# Over three keys the game's own clips swing up to 80 cm (a head in the fishing cast mess-up, a hand in a fight);
+# the SimVac's hand 99.
+EXCURSION_LONG = 90.0
+SHARE = 0.7
 
 
 def _angle(a: np.ndarray, b: np.ndarray) -> float:
@@ -83,12 +96,14 @@ def _spikes(name: str, q: np.ndarray) -> tuple[list[tuple[int, int]], list[str]]
     return found, stays
 
 
-def despike(rig: rigmod.Rig, c: cm.Clip) -> tuple[dict, list[str]]:
+def despike(rig: rigmod.Rig, c: cm.Clip, excursions: bool = True) -> tuple[dict, list[str]]:
     """Skinned bones that turn more than TURN degrees from one key to the next and come back within BACK degrees
     of where they were in at most SPAN keys (a flipped wrist for a frame or two), or a limb bone's smaller isolated
     turn (LOW, ISOLATED): those keys get the rotation between the two around them, in place in the clip, and so do
-    the bone's descendants (a body flipped with its pelvis keeps its legs on it). Returns the curves changed and a
-    line each; turns that do not come back are left alone and listed."""
+    the bone's descendants (a body flipped with its pelvis keeps its legs on it). Then, unless `excursions` is false,
+    a hand, foot or head that leaves its path and comes back (EXCURSION) gets the bone that moves it smoothed the same
+    way. Returns
+    the curves changed and a line each; turns that do not come back are left alone and listed."""
     names = dict(zip(rig.hashes, rig.names))
     curves = {}
     for track, kinds in c.tracks.items():
@@ -105,7 +120,80 @@ def despike(rig: rigmod.Rig, c: cm.Clip) -> tuple[dict, list[str]]:
             lines.append(f'{name}: turns {turn:.0f}° at frame {int(curve.frames[k])} and stays (left alone)')
         for k, back in found:
             ranges.setdefault(rig.names.index(name), []).append((int(curve.frames[k - 1]), int(curve.frames[back])))
-    # each range smooths its bone and the bone's descendants over the same frames
+    changed = _smooth(rig, c, curves, ranges, 'spike', lines)
+    # again after each smoothing: an excursion over three keys whose largest part went first (the SimVac's hand:
+    # 266-268, then 264-267) shows the rest against the smoothed key
+    for _ in range(3 if excursions else 0):
+        more = _excursions(rig, c)
+        if not more:
+            break
+        changed.update(_smooth(rig, c, curves, more, 'excursion', lines))
+    return changed, lines
+
+
+def _off(p: np.ndarray, k: int, span: int) -> float:
+    """How far keys k..k+span-1 of a path lie from the line between keys k-1 and k+span."""
+    a, b = p[k - 1], p[k + span]
+    t = np.arange(1, span + 1)[:, None] / (span + 1)
+    return float(np.linalg.norm(p[k:k + span] - (a + t * (b - a)), axis=1).max())
+
+
+def _path(models: list, i: int, parent: int | None) -> np.ndarray:
+    """Bone i's position at each frame in cm, in model space or in the frame of `parent`."""
+    if parent is None:
+        return np.array([[float(v) for v in m[i][0:3]] for m in models]) * 100
+    out = []
+    for m in models:
+        rows = np.array([[float(v) for v in row] for row in ik.matrix(m[parent])])
+        out.append(rows @ np.array([float(m[i][k]) - float(m[parent][k]) for k in range(3)]))
+    return np.array(out) * 100
+
+
+def _excursions(rig: rigmod.Rig, c: cm.Clip) -> dict[int, list[tuple[int, int]]]:
+    """Frames where a hand, foot or head leaves the line between two keys for one or two keys and comes back near
+    it, each given to the bone that makes it: {bone: [(key before, key after), ...]}."""
+    locals_, models = ikfix._poses(rig, c)
+    out: dict[int, list[tuple[int, int]]] = {}
+    for end in ENDS:
+        i = rig.names.index(end)
+        chain = []                          # the end's ancestors below b__ROOT__, deepest first
+        j = int(rig.parents[i])
+        while j >= 0 and rig.names[j] != 'b__ROOT__':
+            chain.append(j)
+            j = int(rig.parents[j])
+        p = _path(models, i, None)
+        k = 1
+        while k < len(p) - 1:
+            hit = None
+            for span in range(1, EXCURSION_SPAN + 1):
+                if k + span >= len(p):
+                    break
+                off = _off(p, k, span)
+                if off > (EXCURSION if span < 3 else EXCURSION_LONG) and np.linalg.norm(p[k + span] - p[k - 1]) < LINE * off:
+                    hit = (k - 1, k + span, span, off)
+                    break
+            if hit is None:
+                k += 1
+                continue
+            # the deepest bone whose parent still sees most of the swing: the bone that makes it (an upper arm
+            # turning, or the pelvis flipping the whole body for a key)
+            f0, f1, span, off = hit
+            parts = models[f0:f1 + 1]
+            bone = next((b for b in chain if rig.parents[b] >= 0 and
+                         _off(_path(parts, i, int(rig.parents[b])), 1, span) >= SHARE * off), chain[-1])
+            # not a bone that turns more than TURN between the keys around: a body spinning round (thinkingHat)
+            # swings its hands as far, and the rotation between those keys would turn it the short way back (an
+            # upper arm twisting 45 degrees while its hand swings out and back, the SimVac's, is fine)
+            q0, q1 = (np.array([float(v) for v in locals_[f][bone][4:8]]) for f in (f0, f1))
+            if _angle(q0, q1) < TURN:
+                out.setdefault(bone, []).append((f0, f1))
+            k = f1
+    return out
+
+
+def _smooth(rig: rigmod.Rig, c: cm.Clip, curves: dict, ranges: dict, what: str, lines: list[str]) -> dict:
+    """Each range smooths its bone and the bone's descendants over the same frames, in place in `curves` and the
+    clip; returns the curves changed."""
     children = {}
     for i, parent in enumerate(rig.parents):
         children.setdefault(int(parent), []).append(i)
@@ -117,7 +205,7 @@ def despike(rig: rigmod.Rig, c: cm.Clip) -> tuple[dict, list[str]]:
             out.append(j)
             todo += children.get(j, [])
         return out
-    done = {}
+    done, report = set(), {}
     for bone, spans in ranges.items():
         for f0, f1 in spans:
             for j in below(bone):
@@ -134,7 +222,8 @@ def despike(rig: rigmod.Rig, c: cm.Clip) -> tuple[dict, list[str]]:
                     v = (1 - t) * a + t * b
                     q[k] = v / np.linalg.norm(v)
                 if k1 - k0 > 1:
-                    done.setdefault(name, set()).add((f0 + 1, f1 - 1, j == bone))
+                    done.add(name)
+                    report.setdefault(rig.names[bone], set()).add((f0 + 1, f1 - 1))
     changed = {}
     for track, (name, curve, q) in curves.items():
         if name not in done:
@@ -144,10 +233,10 @@ def despike(rig: rigmod.Rig, c: cm.Clip) -> tuple[dict, list[str]]:
         new = cm.Curve(cm.ORIENTATION, curve.frames, values, curve.no_blend)
         c.tracks[track][cm.ORIENTATION] = new
         changed[(track, cm.ORIENTATION)] = new
-        own = sorted((a, b) for a, b, mine in done[name] if mine)
-        if own:
-            lines.append(f'{name}: spike smoothed at frame ' + ', '.join(f'{a}' if a == b else f'{a}-{b}' for a, b in own))
-    return changed, lines
+    for name, spans in report.items():
+        lines.append(f'{name}: {what} smoothed at frame ' + ', '.join(f'{a}' if a == b else f'{a}-{b}'
+                                                                      for a, b in sorted(spans)))
+    return changed
 
 
 def wanted(c: cm.Clip, table: list, names: set[str]) -> bool:
