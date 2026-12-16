@@ -75,9 +75,8 @@ def _angle(a: np.ndarray, b: np.ndarray) -> float:
 # right wrist: twist about y 83, 85, -83, -78 while the hand it follows turns on through 178, 188, 197. The keys from
 # the jump on get 180 degrees about that axis back (85, 97, 102, ...), up to the jump the other way. Only with the
 # signature of such an angle (near +90 before, near -90 after: EDGE), when no step grows, and with no other jump within
-# SPAN keys: a jump out and one back a key or two later is a flip, which the spike rule smooths (taking both as wraps
-# turned the cupStickBuddy's slap and the reNuYu's succeed the long way round: in game 17 and 74 cm, against 6 and 8
-# with the flips smoothed). 6 of the rewards' 348 adult clips have such a wrap; so do 13 of FullBuild0's 3343 (wrists
+# SPAN keys: a jump out and one back a key or two later is a flip, which the spike rule smooths (taking each jump as
+# a wrap left the reNuYu's succeed with its right upper arm turned 180 degrees from frame 493 to the end). 6 of the rewards' 348 adult clips have such a wrap; so do 13 of FullBuild0's 3343 (wrists
 # in bed cuddles, thigh twists): likely the same slip in EA's exporter.
 WRAP, AXIS, EDGE = 150.0, 0.95, 70.0
 
