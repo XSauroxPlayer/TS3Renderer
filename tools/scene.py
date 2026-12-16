@@ -244,7 +244,8 @@ def call(s: sc.Scene, drivers: dict, ids: dict, c: dict) -> None:
                c.get('priority', 10000), MODES[c.get('mode', 'now')], c.get('blend_in', -1.0), c.get('blend_out', -1.0),
                c.get('interruptible', True), c.get('hold', True), c.get('speed'), hash32(c['age']) if 'age' in c else None,
                c.get('loops', 1), c.get('mirrored', False), hash64(c['mask']) if c.get('mask') else None,
-               c.get('backwards', False), c.get('length'), c.get('start', 0.0))
+               c.get('backwards', False), c.get('length'), c.get('start', 0.0),
+               {hash32(a): ids[o] for a, o in c['actors'].items()} if c.get('actors') else None)
         return
     if do == 'stop':
         s.stop(ids[c['object']], c.get('priority'))

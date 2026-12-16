@@ -65,6 +65,15 @@ def test_write_replaces_a_curve_keeping_its_frames_and_flags():
     assert np.abs(got.values[:, :3] - curve.values[:, :3]).max() < 0.001
 
 
+def test_write_sets_the_frame_count_and_keeps_the_keys():
+    data = _clip()
+    out = clipwrite.write(data, {}, [], frames=2)
+    before, after = cm.read(data), cm.read(out)
+    assert (before.frame_count, after.frame_count) == (3, 2)
+    h = pkg.fnv32('b__pelvis__')
+    assert np.array_equal(before.tracks[h][cm.POSITION].values, after.tracks[h][cm.POSITION].values)
+
+
 def _package(path, resources):
     body, rows = bytearray(96), []
     for (t, g, i), raw in resources:

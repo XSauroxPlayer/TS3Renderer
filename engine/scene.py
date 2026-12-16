@@ -102,6 +102,9 @@ class Scene:
         self._clip_info = None
         self._has: dict[tuple, bool] = {}
         self._tables: dict[int, list] = {}
+        # (object id, clip instance) -> {actor name: object id}: the actors of a clip played outside Jazz, where the
+        # caller binds them (a recorded play whose driver the scene does not have: its object targets stay on)
+        self._direct: dict[tuple[int, int], dict[int, int]] = {}
 
     # ---- objects ----
     def add(self, object_id: int, rig_instance: int, kind: str = simtree.SIM, world: np.ndarray | None = None,
@@ -152,12 +155,14 @@ class Scene:
     def play(self, object_id: int, clip: int, priority: int = 10000, mode: int = sq.NOW, blend_in: float = -1.0,
              blend_out: float = -1.0, interruptible: bool = True, hold: bool = True, speed: float | None = None,
              age: int | None = None, loops: int = 1, mirrored: bool = False, mask: int | None = None,
-             backwards: bool = False, length: float | None = None, start: float = 0.0) -> None:
+             backwards: bool = False, length: float | None = None, start: float = 0.0,
+             actors: dict[int, int] | None = None) -> None:
         """A clip played straight on one of the object's tracks, as the game's code does outside Jazz: `clip` is the
         adult instance, `age` (a Jazz age hash) picks the game's variant for that age if there is one; `speed`
         plays it through the controller that scales time (routing's, and a Sim's first idle). Blends of -1 are
         the track's own. `mask` is a track mask instance (pkg.TRACK_MASK), `length` the time it plays for (the
-        clip's own by default), as a recorded request has them; `start` the time it starts from."""
+        clip's own by default), as a recorded request has them; `start` the time it starts from. `actors` binds the
+        clip's IK actors ({actor name hash: object id}); the others are the object itself."""
         key = (pkg.CLIP, 0, clip)
         variant = jazz.age_variant(key, jazz.age_mask(age, None) << 8)
         if variant != key and self._has_clip(variant):
@@ -171,6 +176,8 @@ class Scene:
             controller.update(F(start))
         if speed is not None:
             controller = sq.Scaled(controller, speed)
+        if actors:
+            self._direct[(object_id, key[2])] = dict(actors)
         self.things[object_id].tracks.play(priority, mode, controller, blend_in, blend_out,
                                            interruptible=interruptible, hold=hold)
 
@@ -264,7 +271,9 @@ class Scene:
             bound = self.bound.get(id(watcher.driver), {}) if watcher is not None else {}
             names = {pkg.fnv32(actor) for chain in table for _, actor, _ in chain}
             # Outside Jazz (no driver) every actor is the object itself; an actor its driver does not bind, no one.
-            actors = {n: bound.get(n, 0) for n in names} if watcher is not None else {n: thing.object_id for n in names}
+            direct = self._direct.get((thing.object_id, instance), {})
+            actors = {n: bound.get(n, 0) for n in names} if watcher is not None else \
+                {n: direct.get(n, thing.object_id) for n in names}
             rigs = {t.object_id: t.rig for t in self.things.values()}
             return iktargets.clip_records(table, actors, rigs, len(table))
         return records_of

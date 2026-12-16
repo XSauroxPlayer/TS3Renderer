@@ -24,6 +24,9 @@ Per clip that moves a Sim (it keys b__Pelvis__):
   start  the body starting more than 135 cm from the clip's root (5 of the game's 3343 adult clips, each played after
          a clip that ends there): played from an idle, the Sim slides there during the blend in and stops dead where
          it ends.
+  pair   a Sim clip longer than its object's (a2o_X against o2a_X in the same package): played together the Sim
+         ends late, and in a chain it falls behind the object (TheSims3AspirationSystem's converter adds 16 held
+         frames to every a2o: the reNuYu's handle ran 0.7 s ahead of the hand). clipfix.py cuts a held tail.
   wrap   a bone's twist jumping from near +90 to near -90 degrees (or back) in one key about one of its axes: an
          angle kept in -90..90 by the source or the converter while the motion went on past it (the reNuYu's wrist,
          whose hand turns on smoothly). 13 of the game's own 3343 adult clips have it too (wrists in bed cuddles).
@@ -168,13 +171,22 @@ def start_offset(rig: rigmod.Rig, c: cm.Clip) -> float:
     return float(np.hypot(float(a[0]) - float(b[0]), float(a[2]) - float(b[2]))) * 100
 
 
-def check(rig: rigmod.Rig, data: bytes, turn: float) -> tuple[str, list[str]] | None:
-    """(clip name, findings) of a clip that moves a Sim, else None."""
+def check(rig: rigmod.Rig, data: bytes, turn: float, lengths: dict[str, int] | None = None) \
+        -> tuple[str, list[str]] | None:
+    """(clip name, findings) of a clip that moves a Sim, else None; `lengths` gives the frame count of a Sim clip's
+    object clip (the o2a of the pair; clipfix.pair_lengths of its package)."""
     c = cm.read(data)
     if pkg.fnv32('b__pelvis__') not in c.tracks:
         return None
     names = dict(zip(rig.hashes, rig.names))
     found = []
+    length = (lengths or {}).get(c.name.lower())
+    if length and c.frame_count > length:
+        cut = clipfix.held(rig, c, data, length)
+        found.append(f'pair: {c.frame_count - length} frames longer than its object\'s clip ({c.frame_count} '
+                     f'against {length}): played together the Sim ends late and falls behind the object '
+                     + ('(a held tail: clipfix.py cuts it)' if cut else '(not a held tail: make the two clips '
+                                                                     'the same length)'))
     table = cm.ik_table(data)
     slots = {s for chain in table for _, _, s in chain}
     adult = c.name.lower().startswith('a')       # the game's child clips mostly have no IK (173 of 200 c2o_)
@@ -223,11 +235,12 @@ def main(argv: list[str]) -> int:
     rig = rigmod.read(pkg.game().get(pkg.RIG, AURIG))
     report = {}
     for path in packages(a.paths):
+        lengths = clipfix.pair_lengths(str(path))
         for e in pkg.read_index(str(path)):
             if e.type != pkg.CLIP:
                 continue
             try:
-                result = check(rig, pkg.read(e), a.turn)
+                result = check(rig, pkg.read(e), a.turn, lengths)
             except Exception as ex:     # a clip the reader does not know: say so, go on
                 report.setdefault(path.name, {})[f'{e.instance:016X}'] = [f'not read: {ex!r}'[:120]]
                 continue
