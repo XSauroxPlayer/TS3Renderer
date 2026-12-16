@@ -21,6 +21,8 @@ Per clip that moves a Sim (it keys b__Pelvis__):
          where the clip's offset puts its own hand at the keys it weighs alone in, and only keys with such a frame
          at most two keys away are checked (a one-key switch always has them); a chain whose object targets never
          weigh alone is left out.
+  start  the body starting more than 150 cm from the clip's root (2 of the game's 3343 adult clips, the bicycle's):
+         played from an idle, the Sim slides there during the blend in and stops dead where it ends.
   excursion  a hand, foot or head leaving its path for one to three keys and coming back: the bone that moves it
          (tools/clipfix.py EXCURSION; none of the game's adult clips, 6 of the rewards' after the turn rule).
   detour a key of ROOT_bind, the pelvis, the spine, the neck or the head off the body's turn (a spin turning back
@@ -144,6 +146,22 @@ SWING = 5.0
 NEAR = 2
 
 
+# A body that starts this far (cm, along the floor) from the clip's root: 2 of FullBuild0's 3343 adult Sim clips do
+# (the bicycle's, played from the riding pose), 8 of TheSims3AspirationSystem's rewards (the hot tub's getIn: 254 cm,
+# a whole-body jump of 17-19 cm in game where the blend in ends, after the body slid there at 15 cm a tick).
+START = 150.0
+
+
+def start_offset(rig: rigmod.Rig, c: cm.Clip) -> float:
+    """How far along the floor b__ROOT_bind__ is from b__ROOT__ at the clip's first frame, in cm."""
+    local = pose.sample(rig, c, ik.F(0))
+    frames = [[ik.F(v) for v in row] for row in local]
+    model = [None] * len(frames)
+    ik.rebuild(rig, frames, model, range(len(frames)))
+    a, b = model[rig.names.index('b__ROOT_bind__')], model[rig.names.index('b__ROOT__')]
+    return float(np.hypot(float(a[0]) - float(b[0]), float(a[2]) - float(b[2]))) * 100
+
+
 def check(rig: rigmod.Rig, data: bytes, turn: float) -> tuple[str, list[str]] | None:
     """(clip name, findings) of a clip that moves a Sim, else None."""
     c = cm.read(data)
@@ -160,6 +178,10 @@ def check(rig: rigmod.Rig, data: bytes, turn: float) -> tuple[str, list[str]] | 
     if adult and not (len(table) > 1 and table[0] and table[1]):
         found.append('ik: no target on ' + ' and '.join(s for k, s in enumerate(('left', 'right'))
                                                         if not (len(table) > k and table[k])) + ' arm chain')
+    away = start_offset(rig, c)
+    if away > START:
+        found.append(f'start: the body starts {away:.0f} cm from the clip\'s root: played from an idle, the Sim slides '
+                     f'there during the blend in (route the Sim to where the body starts, or move the clip\'s root)')
     for k, chain in enumerate(rig.chains[:len(table)]):
         if table[k] and chain.pole >= 0 and rig.hashes[chain.pole] not in c.tracks:
             found.append(f'poles: chain {k} has targets, {rig.names[chain.pole]} is not keyed')
