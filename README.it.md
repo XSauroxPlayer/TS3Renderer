@@ -95,11 +95,44 @@ python tools/meshview.py examples/hug.npz           # i suoi Sim disegnati con l
 python tools/scenecheck.py examples/hug.json <registrazione abbraccio> 3629 84   # la scena contro il gioco
 python tools/rec2scene.py <reg> <primo> <ultimo> <id oggetti> --choices --looks --others --before --out s.json
 python tools/bodyshape.py <registrazione.ts3rec>
+python tools/animcheck.py s.npz --start <tick>  # difetti di una scena giocata: dentro gli oggetti, pavimento, scatti
+python tools/ikfix.py s.json <clip> corretta.npz  # la stessa scena con la clip dotata dei canali IK del gioco
+python tools/clipcheck.py <pacchetto o cartella della mod>   # controllo rapido delle clip del Sim, senza scena
+python tools/clipfix.py mod.package corretto.package       # le clip adulte del Sim della mod con le correzioni scritte
+python tools/modfix.py <cartella della mod> --out corretti  # clipfix su ogni pacchetto, e un report per l'autore
+python tools/bgrun.py start                         # il gioco in background, per registrare con il PC in uso
 ```
 
 Le registrazioni sono file `.ts3rec` scritti dal registratore in `out\recs` di questo repository (la cartella indicata in
 `Documenti\Electronic Arts\The Sims 3\TS3Rec\output.txt`, scritto da `tools\install-recorder.ps1`; senza, in `TS3Rec`).
 Contengono dati calcolati dal gioco, quindi non sono condivise qui: fatene di vostre (`docs/registratore.md`).
+
+## Correggere le animazioni del Sim di una mod
+
+Per chi fa mod, senza registrazioni e senza avviare il gioco (il gioco deve essere installato: dai suoi pacchetti
+viene lo scheletro del Sim):
+
+```
+python tools/modfix.py "<cartella della mod in Mods, o alcuni suoi pacchetti>" --out corretti
+```
+
+In `corretti/` va una copia di ogni pacchetto le cui clip adulte del Sim avevano bisogno di qualcosa, con gli stessi
+nomi: mettetele al posto degli originali (tenendo gli originali fuori da `Mods`). Cosa ricevono le copie:
+
+- le catene IK che hanno le clip del gioco (piedi e radice nel mondo, mani, poli), calcolate dalla posa di ogni
+  clip, così la clip entra dagli idle dei Sim senza lo scatto alla fine della fusione;
+- i capovolgimenti di un osso per un fotogramma smussati (un polso girato per una key), le mani, i piedi o la testa
+  che escono dalla traiettoria per uno-tre fotogrammi e tornano, e un fotogramma del corpo che esce da una piroetta;
+- una torsione che la sorgente teneva fra -90 e 90 gradi fatta proseguire oltre 90 (un polso la cui pelle girava di
+  170 gradi in un fotogramma).
+
+Ogni regola è tarata sulle clip adulte del Sim del gioco: nessuna di quelle verrebbe cambiata, tranne che dall'ultima
+regola, che 15 delle 3343 del gioco condividono (i polsi negli abbracci a letto). `corretti/report.md`
+elenca, per pacchetto e clip, cosa è stato cambiato e cosa resta all'autore (un corpo che parte a metri dalla radice
+della clip, una posa della mano cambiata in un fotogramma, un braccio che cambia bersaglio di colpo...) e cosa farne.
+`tools/clipcheck.py` dà le stesse segnalazioni senza scrivere nulla. Verificato in gioco sulle ricompense di
+TheSims3AspirationSystem (145 clip registrate nei due modi): le clip con uno scatto oltre 10 cm entrando sono passate
+da 93 a 4.
 
 ## Contribuire
 

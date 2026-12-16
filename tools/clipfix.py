@@ -69,6 +69,47 @@ def _angle(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.degrees(2 * np.arccos(min(1.0, abs(float(np.dot(a, b)))))))
 
 
+# A bone turning more than WRAP degrees in one key about one of its own axes (AXIS) and on from there: an angle the
+# source kept in -90..90 (or a converter wrapped), so a twist going on past 90 shows as a jump to -90. The reNuYu's
+# right wrist: twist about y 83, 85, -83, -78 while the hand it follows turns on through 178, 188, 197. The keys from
+# the jump on get 180 degrees about that axis back (85, 97, 102, ...), up to the jump the other way. Only with the
+# signature of such an angle (near +90 before, near -90 after: EDGE) and when no step grows. 16 of the rewards' 348
+# adult clips have it; so do 15 of FullBuild0's 3343 (wrists in bed cuddles, thigh twists): likely the same slip.
+WRAP, AXIS, EDGE = 150.0, 0.95, 70.0
+
+
+def _qmul(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    x1, y1, z1, w1 = a
+    x2, y2, z2, w2 = b
+    return np.array([w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2, w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2,
+                     w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2, w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2])
+
+
+def _unwrap(q: np.ndarray) -> list[int]:
+    """Unwraps one bone's keys in place (WRAP, AXIS); returns the keys where a wrap was taken back."""
+    out = []
+    for k in range(1, len(q)):
+        if _angle(q[k - 1], q[k]) <= WRAP:
+            continue
+        d = _qmul(q[k - 1] * [-1, -1, -1, 1], q[k])
+        axis = d[:3] / max(np.linalg.norm(d[:3]), 1e-12)
+        if np.abs(axis).max() < AXIS:
+            continue
+        # the signature of an angle kept in -90..90: near +90 on one side of the jump, near -90 on the other
+        t0, t1 = (np.degrees(2 * np.arctan2(float(np.dot(v[:3], axis)), float(v[3]))) for v in (q[k - 1], q[k]))
+        t0, t1 = ((t + 180) % 360 - 180 for t in (t0, t1))
+        if not (EDGE < abs(t0) <= 180 - EDGE / 2 and EDGE < abs(t1) <= 180 - EDGE / 2 and t0 * t1 < 0):
+            continue
+        flip = np.array([*axis, 0.0])                   # 180 degrees about the axis; its inverse is -flip
+        new = np.array([_qmul(v, -flip) for v in q[k:]])
+        steps = lambda v: [_angle(v[j - 1], v[j]) for j in range(1, len(v))]
+        if max(steps(new), default=0) > max(steps(q[k:]), default=0) + 1e-3:
+            continue
+        q[k:] = new
+        out.append(k)
+    return out
+
+
 def _spikes(name: str, q: np.ndarray) -> tuple[list[tuple[int, int]], list[tuple[int, float]], list[tuple[int, int]]]:
     """One bone's keys: the spikes, (first key, key it is back at) each; the turns that stay, (key, degrees) each;
     the keys of the body's core out of its turn (DETOUR), (key, key after) each."""
@@ -127,14 +168,19 @@ def despike(rig: rigmod.Rig, c: cm.Clip, excursions: bool = True) -> tuple[dict,
             continue
         curves[track] = (name, curve, curve.values.astype(np.float64)[:, :4].copy())
     lines, ranges, detours = [], {}, {}
+    wrapped = set()
     for track, (name, curve, q) in curves.items():
+        keys = _unwrap(q)
+        if keys:
+            wrapped.add(name)
+            lines.append(f'{name}: wrap taken back at frame ' + ', '.join(str(int(curve.frames[k])) for k in keys))
         found, stays, off = _spikes(name, q)
         for k, turn in stays:
             lines.append(f'{name}: turns {turn:.0f}° at frame {int(curve.frames[k])} and stays (left alone)')
         for into, spans in ((ranges, found), (detours, off)):
             for k, back in spans:
                 into.setdefault(rig.names.index(name), []).append((int(curve.frames[k - 1]), int(curve.frames[back])))
-    changed = _smooth(rig, c, curves, ranges, 'spike', lines)
+    changed = _smooth(rig, c, curves, ranges, 'spike', lines, wrapped)
     changed.update(_smooth(rig, c, curves, detours, 'detour', lines))
     # again after each smoothing: an excursion over three keys whose largest part went first (the SimVac's hand:
     # 266-268, then 264-267) shows the rest against the smoothed key
@@ -206,9 +252,10 @@ def _excursions(rig: rigmod.Rig, c: cm.Clip) -> dict[int, list[tuple[int, int]]]
     return out
 
 
-def _smooth(rig: rigmod.Rig, c: cm.Clip, curves: dict, ranges: dict, what: str, lines: list[str]) -> dict:
+def _smooth(rig: rigmod.Rig, c: cm.Clip, curves: dict, ranges: dict, what: str, lines: list[str],
+            also: set[str] = frozenset()) -> dict:
     """Each range smooths its bone and the bone's descendants over the same frames, in place in `curves` and the
-    clip; returns the curves changed."""
+    clip; returns the curves changed, those of the bones named in `also` too (changed in `curves` before)."""
     children = {}
     for i, parent in enumerate(rig.parents):
         children.setdefault(int(parent), []).append(i)
@@ -241,7 +288,7 @@ def _smooth(rig: rigmod.Rig, c: cm.Clip, curves: dict, ranges: dict, what: str, 
                     report.setdefault(rig.names[bone], set()).add((f0 + 1, f1 - 1))
     changed = {}
     for track, (name, curve, q) in curves.items():
-        if name not in done:
+        if name not in done and name not in also:
             continue
         values = curve.values.copy()
         values[:, :4] = q.astype(np.float32)

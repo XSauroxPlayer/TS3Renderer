@@ -23,6 +23,9 @@ Per clip that moves a Sim (it keys b__Pelvis__):
          weigh alone is left out.
   start  the body starting more than 150 cm from the clip's root (2 of the game's 3343 adult clips, the bicycle's):
          played from an idle, the Sim slides there during the blend in and stops dead where it ends.
+  wrap   a bone's twist jumping from near +90 to near -90 degrees (or back) in one key about one of its axes: an
+         angle kept in -90..90 by the source or the converter while the motion went on past it (the reNuYu's wrist,
+         whose hand turns on smoothly). 15 of the game's own 3343 adult clips have it too (wrists in bed cuddles).
   excursion  a hand, foot or head leaving its path for one to three keys and coming back: the bone that moves it
          (tools/clipfix.py EXCURSION; none of the game's adult clips, 6 of the rewards' after the turn rule).
   detour a key of ROOT_bind, the pelvis, the spine, the neck or the head off the body's turn (a spin turning back
@@ -192,6 +195,9 @@ def check(rig: rigmod.Rig, data: bytes, turn: float) -> tuple[str, list[str]] | 
         if 'excursion smoothed' in line:
             found.append('excursion: ' + line.replace('excursion smoothed', 'moves a hand, foot or head off its path and '
                                                       'back (clipfix.py smooths it)'))
+        elif 'wrap taken back' in line:
+            found.append('wrap: ' + line.replace('wrap taken back', 'twist kept in -90..90 jumps to the other end '
+                                                 '(clipfix.py turns it on)'))
         elif 'detour smoothed' in line:
             found.append('detour: ' + line.replace('detour smoothed', 'key off the body\'s turn (clipfix.py puts it '
                                                    'in line)'))

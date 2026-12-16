@@ -95,12 +95,37 @@ python tools/animcheck.py s.npz --start <tick>  # defects of a played scene: ins
 python tools/ikfix.py s.json <clip> fixed.npz     # the same scene with the clip given the game's IK channels
 python tools/clipcheck.py <mod package or folder> # quick check of a mod's Sim clips, no scene
 python tools/clipfix.py mod.package fixed.package  # the mod's adult Sim clips with the fixes written
+python tools/modfix.py <mod folder> --out fixed      # clipfix on every package, and a report for the author
 python tools/bgrun.py start                         # the game in the background, for a recording on a PC in use
 ```
 
 Recordings are `.ts3rec` files written by the recorder into `out\recs` of this repository (the folder named in
 `Documents\Electronic Arts\The Sims 3\TS3Rec\output.txt`, written by `tools\install-recorder.ps1`; without it, `TS3Rec`). They hold
 data computed by the game, so they are not shared here: make your own (`docs/registratore.md`).
+
+## Fixing a mod's Sim animations
+
+For modders, no recording and no game run needed (the game must be installed: its packages give the Sim rig):
+
+```
+python tools/modfix.py "<Mods folder of the mod, or some of its packages>" --out fixed
+```
+
+`fixed/` gets a copy of every package whose adult Sim clips needed something, under the same names; put them in
+place of the originals (keep the originals out of `Mods`). What the copies get:
+
+- the IK chains the game's own clips carry (feet and root in the world, hands, poles), computed from each clip's own
+  pose, so the clip blends in from the Sims' idles without the jump at the end of the blend;
+- one-frame flips of a bone smoothed (a wrist turned over for a key), hands, feet or a head that leave their path for
+  one to three keys and come back, and a key of the body that leaves a spin;
+- a twist the source kept within -90..90 degrees turned on past 90 (a wrist whose skin spun 170 degrees in a frame).
+
+Each rule is calibrated on the game's own adult Sim clips: none of them would be changed, except by the last rule,
+which 15 of the game's 3343 share (wrists in bed cuddles). `fixed/report.md` lists,
+per package and clip, what was changed and what is left for the author (a body that starts metres from the clip's
+root, a hand pose switched in one frame, an arm switching targets at once...) with what to do about it.
+`tools/clipcheck.py` gives the same findings without writing anything. Checked in game on TheSims3AspirationSystem's
+rewards (145 clips recorded both ways): clips with a jump over 10 cm when they blend in went from 93 to 4.
 
 ## Layout
 
