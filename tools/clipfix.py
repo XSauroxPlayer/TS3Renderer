@@ -73,8 +73,8 @@ def _angle(a: np.ndarray, b: np.ndarray) -> float:
 # source kept in -90..90 (or a converter wrapped), so a twist going on past 90 shows as a jump to -90. The reNuYu's
 # right wrist: twist about y 83, 85, -83, -78 while the hand it follows turns on through 178, 188, 197. The keys from
 # the jump on get 180 degrees about that axis back (85, 97, 102, ...), up to the jump the other way. Only with the
-# signature of such an angle (near +90 before, near -90 after: EDGE) and when no step grows. 16 of the rewards' 348
-# adult clips have it; so do 15 of FullBuild0's 3343 (wrists in bed cuddles, thigh twists): likely the same slip.
+# signature of such an angle (near +90 before, near -90 after: EDGE) and when no step grows. 20 of the rewards' 348
+# adult clips have it (14 different); so do 15 of FullBuild0's 3343 (wrists in bed cuddles, thigh twists): likely the same slip.
 WRAP, AXIS, EDGE = 150.0, 0.95, 70.0
 
 

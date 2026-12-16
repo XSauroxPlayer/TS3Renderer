@@ -21,8 +21,9 @@ Per clip that moves a Sim (it keys b__Pelvis__):
          where the clip's offset puts its own hand at the keys it weighs alone in, and only keys with such a frame
          at most two keys away are checked (a one-key switch always has them); a chain whose object targets never
          weigh alone is left out.
-  start  the body starting more than 150 cm from the clip's root (2 of the game's 3343 adult clips, the bicycle's):
-         played from an idle, the Sim slides there during the blend in and stops dead where it ends.
+  start  the body starting more than 135 cm from the clip's root (5 of the game's 3343 adult clips, each played after
+         a clip that ends there): played from an idle, the Sim slides there during the blend in and stops dead where
+         it ends.
   wrap   a bone's twist jumping from near +90 to near -90 degrees (or back) in one key about one of its axes: an
          angle kept in -90..90 by the source or the converter while the motion went on past it (the reNuYu's wrist,
          whose hand turns on smoothly). 15 of the game's own 3343 adult clips have it too (wrists in bed cuddles).
@@ -149,10 +150,12 @@ SWING = 5.0
 NEAR = 2
 
 
-# A body that starts this far (cm, along the floor) from the clip's root: 2 of FullBuild0's 3343 adult Sim clips do
-# (the bicycle's, played from the riding pose), 8 of TheSims3AspirationSystem's rewards (the hot tub's getIn: 254 cm,
-# a whole-body jump of 17-19 cm in game where the blend in ends, after the body slid there at 15 cm a tick).
-START = 150.0
+# A body that starts this far (cm, along the floor) from the clip's root: 5 of FullBuild0's 3343 adult Sim clips do
+# (the bicycle's, the pool's getOut, two portrait poses: each played after a clip that ends there; the game's
+# getIn/start clips at most 126 cm), 17 of TheSims3AspirationSystem's rewards (the hot tub's getIn, 157-254 cm: a
+# whole-body jump of 17-19 cm in game where the blend in ends, after the body slid there at 13 cm a tick; the
+# energizer's thrash and getOut, 140 cm, the getOut played from an idle: 37 cm).
+START = 135.0
 
 
 def start_offset(rig: rigmod.Rig, c: cm.Clip) -> float:
