@@ -10,8 +10,9 @@ curves must decode as before, its IK table and needed events must be the ones me
 of the curves added is printed (positions in cm, orientations as quaternion components).
 
 Before that, unless --keep-spikes: a skinned bone that turns more than 90 degrees in one key and comes back within
-30 degrees in at most three (a wrist flipped for a frame) gets the rotation between the keys around it: 21 of 2500
-of the game's adult Sim clips have such a spike, 74 of the 416 of TheSims3AspirationSystem's rewards. Turns that
+30 degrees in at most three (a wrist flipped for a frame) gets the rotation between the keys around it: 45 of
+FullBuild0's 3343 adult Sim clips have such a spike (19 on fingers only, the rest hands, forearms and thigh twists in
+fights, catches and deaths), 74 of the 416 of TheSims3AspirationSystem's rewards. Turns that
 stay are listed, not changed, except a key of the body's core (ROOT_bind, pelvis, spine, neck, head) that lies off
 the turn between the keys around it (a spin turning back for two frames). Then a hand, foot or head that leaves its path for one to three keys and comes back
 (an excursion: the reNuYu's hand 111 cm away and back) gets the bone that moves it smoothed the same way; none of

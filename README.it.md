@@ -126,8 +126,9 @@ nomi: mettetele al posto degli originali (tenendo gli originali fuori da `Mods`)
 - una torsione che la sorgente teneva fra -90 e 90 gradi fatta proseguire oltre 90 (un polso la cui pelle girava di
   170 gradi in un fotogramma).
 
-Ogni regola è tarata sulle clip adulte del Sim del gioco: nessuna di quelle verrebbe cambiata, tranne che dall'ultima
-regola, che 13 delle 3343 del gioco condividono (i polsi negli abbracci a letto). `corretti/report.md`
+Ogni regola è tarata sulle clip adulte del Sim del gioco (le 3343 di FullBuild0): le regole della traiettoria e
+della piroetta non ne cambierebbero nessuna; quella dei capovolgimenti ne smussa 45 (19 solo sulle dita, le altre per
+lo più nelle risse), e 13 hanno lo stesso scivolone della torsione (i polsi negli abbracci a letto). `corretti/report.md`
 elenca, per pacchetto e clip, cosa è stato cambiato e cosa resta all'autore (un corpo che parte a metri dalla radice
 della clip, una posa della mano cambiata in un fotogramma, un braccio che cambia bersaglio di colpo...) e cosa farne.
 `tools/clipcheck.py` dà le stesse segnalazioni senza scrivere nulla. Verificato in gioco sulle ricompense di

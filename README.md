@@ -120,8 +120,9 @@ place of the originals (keep the originals out of `Mods`). What the copies get:
   one to three keys and come back, and a key of the body that leaves a spin;
 - a twist the source kept within -90..90 degrees turned on past 90 (a wrist whose skin spun 170 degrees in a frame).
 
-Each rule is calibrated on the game's own adult Sim clips: none of them would be changed, except by the last rule,
-which 13 of the game's 3343 share (wrists in bed cuddles). `fixed/report.md` lists,
+Each rule is calibrated on the game's own adult Sim clips (FullBuild0's 3343): the path and spin rules would change
+none of them; the flip rule smooths 45 (19 of them on fingers only, most others in fights), and 13 share the twist
+slip (wrists in bed cuddles). `fixed/report.md` lists,
 per package and clip, what was changed and what is left for the author (a body that starts metres from the clip's
 root, a hand pose switched in one frame, an arm switching targets at once...) with what to do about it.
 `tools/clipcheck.py` gives the same findings without writing anything. Checked in game on TheSims3AspirationSystem's
