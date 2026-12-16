@@ -12,7 +12,8 @@ of the curves added is printed (positions in cm, orientations as quaternion comp
 Before that, unless --keep-spikes: a skinned bone that turns more than 90 degrees in one key and comes back within
 30 degrees in at most three (a wrist flipped for a frame) gets the rotation between the keys around it: 21 of 2500
 of the game's adult Sim clips have such a spike, 74 of the 416 of TheSims3AspirationSystem's rewards. Turns that
-stay are listed, not changed. Then a hand, foot or head that leaves its path for one to three keys and comes back
+stay are listed, not changed, except a key of the body's core (ROOT_bind, pelvis, spine, neck, head) that lies off
+the turn between the keys around it (a spin turning back for two frames). Then a hand, foot or head that leaves its path for one to three keys and comes back
 (an excursion: the reNuYu's hand 111 cm away and back) gets the bone that moves it smoothed the same way; none of
 the game's 3292 adult Sim clips of FullBuild0 has one over the thresholds, 9 of the rewards' clips do.
 
@@ -45,6 +46,12 @@ LOW, ISOLATED = 45.0, 0.2
 LIMBS = ('L_Clavicle', 'R_Clavicle', 'L_UpperArm__', 'R_UpperArm__', 'L_Forearm__', 'R_Forearm__', 'L_Hand__',
          'R_Hand__', 'L_Thigh__', 'R_Thigh__', 'L_Calf__', 'R_Calf__', 'L_Foot__', 'R_Foot__', 'Neck', 'Head__',
          'Spine', 'Pelvis', 'ROOT_bind')
+# A key of the body's core that turns more than TURN and does not come back, but lies off the turn between the keys
+# around it: the way through it is more than DETOUR degrees longer than the direct one (the coolShades and thinkingHat
+# spins: headings 162, 218, 117, 317, 343; 117 should be about 268, so the body turned back for two frames). None of
+# FullBuild0's 3343 adult Sim clips has one over 60 degrees on these bones; the hands and fingers of its fights do.
+CORE = ('b__ROOT_bind', 'b__Pelvis', 'b__Spine', 'b__Neck', 'b__Head__')
+DETOUR = 90.0
 # A turn spread over two or three keys escapes the angle rules (the reNuYu's upper arm turning 15, 57 and 38 degrees
 # and back: its hand 111 cm off a 1 cm line). So, by position: a hand, foot or head whose one to three keys (EXCURSION_SPAN)
 # lie more than EXCURSION cm off the line between the keys around them, that line being shorter than LINE times that,
@@ -78,6 +85,11 @@ def _spikes(name: str, q: np.ndarray) -> tuple[list[tuple[int, int]], list[str]]
                 if back is not None:
                     found.append((start, back))
                     break
+            if back is None and name.startswith(CORE) and k + 1 < len(q) and \
+                    turn + _angle(q[k], q[k + 1]) - _angle(q[k - 1], q[k + 1]) > DETOUR:
+                found.append((k, k + 1))                # a key out of the body's turn
+                k += 2
+                continue
             if back is None:
                 stays.append((k, turn))
             else:
