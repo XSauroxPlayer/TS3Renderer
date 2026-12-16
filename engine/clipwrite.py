@@ -77,10 +77,9 @@ def ik_section(table: list[list[tuple[int, str, str]]]) -> bytes:
 
 
 def write(data: bytes, curves: dict[tuple[int, int], np.ndarray | cm.Curve],
-          table: list[list[tuple[int, str, str]]], frames: int | None = None) -> bytes:
+          table: list[list[tuple[int, str, str]]]) -> bytes:
     """The clip with `curves` ({(track hash, kind): values (frames, 4) or a Curve}) added or replacing the curve of the same
-    track and kind, and `table` as its IK table; `frames`, when given, its new frame count (the keys past it stay,
-    never sampled)."""
+    track and kind, and `table` as its IK table."""
     base = data.index(cm.MAGIC)
     size = struct.unpack_from('<I', data, 8)[0]
     block = data[base:base + size]
@@ -108,8 +107,6 @@ def write(data: bytes, curves: dict[tuple[int, int], np.ndarray | cm.Curve],
             entries.append(entry)
     head = bytearray(block[:curve_at])
     struct.pack_into("<I", head, c + 16, len(entries))
-    if frames is not None:
-        struct.pack_into('<H', head, c + 12, frames)
     struct.pack_into('<4I', head, c + 24, curve_at, frames_at + delta, name_at + delta, source_at + delta)
     names = block[name_at:frames_at]
     new_block = bytes(head) + b''.join(struct.pack('<IIffHBB', *e) for e in entries) + names + tail + new_keys

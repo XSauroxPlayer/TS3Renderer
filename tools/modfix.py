@@ -46,7 +46,6 @@ def run(paths: list[str], out: Path, keep_spikes: bool = False) -> list[dict]:
         base = next((r for r in roots if r.is_dir() and r in path.parents), path.parent)
         rel = path.relative_to(base)
         replace, clips = {}, []
-        lengths = clipfix.pair_lengths(str(path))
         for e in pkg.read_index(str(path)):
             if e.type != pkg.CLIP:
                 continue
@@ -60,10 +59,9 @@ def run(paths: list[str], out: Path, keep_spikes: bool = False) -> list[dict]:
                 continue                        # not a Sim clip (an object's)
             changed, notes, now = '', [], data
             if clipfix.wanted(c, cm.ik_table(data), set()):
-                now, changed, notes = clipfix.fixed(rig, data, True, True, 'b__ROOT__', not keep_spikes,
-                                                    lengths.get(c.name.lower()))
+                now, changed, notes = clipfix.fixed(rig, data, True, True, 'b__ROOT__', not keep_spikes)
                 replace[(e.type, e.group, e.instance)] = now
-            checked = clipcheck.check(rig, now, clipfix.TURN, lengths)
+            checked = clipcheck.check(rig, now, clipfix.TURN)
             # a flip still found in the written clip sits at the edge of clipfix's rule (the keys' rounding)
             left = [line.replace('(clipfix.py smooths it)', '(at the edge of clipfix\'s rule)')
                     for line in (checked[1] if checked else [])]

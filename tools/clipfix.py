@@ -18,10 +18,6 @@ the turn between the keys around it (a spin turning back for two frames). Then a
 (an excursion: the reNuYu's hand 111 cm away and back) gets the bone that moves it smoothed the same way; none of
 the game's 3292 adult Sim clips of FullBuild0 has one over the thresholds, 9 of the rewards' clips do.
 
-A Sim clip longer than its object's clip in the package (a2o_X against o2a_X) whose extra frames hold the object's
-last frame is cut to the object's length (held): TheSims3AspirationSystem's converter adds 16 such frames to 74 of
-its 76 pairs, which leaves the Sim 0.53 s behind the object after every clip of a chain.
-
 Put the copy in place of the original package (keep the original out of Mods: two packages with the same clips
 leave it to the load order which one plays).
 """
@@ -35,7 +31,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from engine import clip as cm, clipwrite, ik, pkg, pose  # noqa: E402
+from engine import clip as cm, clipwrite, ik, pkg  # noqa: E402
 from engine import rig as rigmod  # noqa: E402
 import ikfix  # noqa: E402
 
@@ -326,58 +322,14 @@ def wanted(c: cm.Clip, table: list, names: set[str]) -> bool:
     return c.name.lower().startswith('a') and pkg.fnv32('b__pelvis__') in c.tracks and 'rootWorld' not in slots
 
 
-def held(rig: rigmod.Rig, c: cm.Clip, data: bytes, length: int) -> tuple[int, dict] | None:
-    """(frames, curves) to cut the clip to `length` frames, its object's (the o2a clip of the pair), when the frames
-    past it repeat the frame `length - 1` (a hold the converter added) and no needed event is past it; the IK weights
-    (`Info` bones) that fall to 0 on that last frame keep the frame before's, else the hand leaves its target there.
-
-    TheSims3AspirationSystem's converter makes every a2o clip 16 frames (0.53 s) longer than its o2a: the object's
-    last frame held, its IK weights at 0. Played in a chain, the Sim ends each clip 0.53 s after the object, and the
-    object starts the next pair without it: in the reNuYu's fail_loop the object ran 0.698 s ahead, its handle swept
-    35 cm from where the clip's hand is, and the left elbow flipped (48-58 cm in game). Shifted by 0.70 s, the handle
-    and the clip's own hand meet within 1.2 cm."""
-    n = c.frame_count
-    if not 2 <= length < n:
-        return None
-    end = cm.last_needed_event(data)
-    if end is not None and float(end) > (length - 1) * c.frame_duration + 1e-4:
-        return None
-    last = np.asarray(pose.sample(rig, c, ik.F(length - 1) * ik.F(c.frame_duration)), np.float64)
-    for f in range(length, n):
-        if np.abs(np.asarray(pose.sample(rig, c, ik.F(f) * ik.F(c.frame_duration)), np.float64) - last).max() > 1e-4:
-            return None
-    before = np.asarray(pose.sample(rig, c, ik.F(length - 2) * ik.F(c.frame_duration)), np.float64)
-    curves = {}
-    for i, name in enumerate(rig.names):
-        if 'Info' not in name or not (last[i, 2] <= 0.0 < before[i, 2]):
-            continue
-        track = rig.hashes[i]
-        curve = c.tracks.get(track, {}).get(cm.POSITION)
-        if curve is None:
-            continue
-        values = np.array([np.asarray(pose.sample(rig, c, ik.F(f) * ik.F(c.frame_duration)), np.float64)[i, 0:4]
-                           for f in range(length)], np.float32)
-        values[-1, 2] = values[-2, 2]
-        curves[(track, cm.POSITION)] = cm.Curve(cm.POSITION, np.arange(length), values)
-    return length, curves
-
-
 def fixed(rig: rigmod.Rig, data: bytes, arms: bool, poles: bool, arm_slot: str,
-          spikes: bool = True, length: int | None = None) -> tuple[bytes, str, list[str]]:
-    """The clip with its spikes smoothed and the IK channels written, a line on its check and the spike lines;
-    with `length` (the frames of the clip's object, its o2a pair) its held tail cut (held)."""
+          spikes: bool = True) -> tuple[bytes, str, list[str]]:
+    """The clip with its spikes smoothed and the IK channels written, a line on its check and the spike lines."""
     before = cm.read(data)
     c = cm.read(data)
     smoothed, notes = despike(rig, c) if spikes else ({}, [])
-    cut = held(rig, c, data, length) if length else None
-    if cut:
-        notes = notes + [f'held tail cut: {c.frame_count} -> {cut[0]} frames, as its object\'s clip'
-                         + (f'; IK weights kept on the last frame' if cut[1] else '')]
-        smoothed = {**smoothed, **cut[1]}
-        for (track, kind), curve in cut[1].items():
-            c.tracks[track][kind] = curve           # ikfix reads the weights the clip will have
     table, added = ikfix.fix(rig, c, arms, poles, arm_slot, cm.ik_table(data))
-    out = clipwrite.write(data, {**smoothed, **added}, table, cut[0] if cut else None)
+    out = clipwrite.write(data, {**smoothed, **added}, table)
     after = cm.read(out)
     for track, kinds in before.tracks.items():
         for kind, curve in kinds.items():
@@ -397,27 +349,6 @@ def fixed(rig: rigmod.Rig, data: bytes, arms: bool, poles: bool, arm_slot: str,
     return out, f'{len(added)} curves, IK {[len(t) for t in table]}, error {pos * 100:.3f} cm / {rot:.5f}', notes
 
 
-def pair_lengths(package: str) -> dict[str, int]:
-    """{Sim clip name (lower case): frames of its object's clip} for the pairs of a package: a2o_X with o2a_X (c2o
-    with o2c, ...), the object's clip shorter."""
-    frames = {}
-    for e in pkg.read_index(package):
-        if e.type != pkg.CLIP:
-            continue
-        try:
-            c = cm.read(pkg.read(e))
-        except Exception:
-            continue
-        frames[c.name.lower()] = c.frame_count
-    out = {}
-    for name, n in frames.items():
-        if len(name) > 4 and name[1:4] == '2o_':
-            other = frames.get(f'o2{name[0]}_{name[4:]}')
-            if other is not None and other < n:
-                out[name] = other
-    return out
-
-
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('package')
@@ -432,7 +363,6 @@ def main(argv: list[str]) -> int:
         raise SystemExit('write to another file: the original is read while the copy is written')
     rig = rigmod.read(pkg.game().get(pkg.RIG, AURIG))
     replace = {}
-    lengths = pair_lengths(a.package)
     for e in pkg.read_index(a.package):
         if e.type != pkg.CLIP:
             continue
@@ -444,8 +374,7 @@ def main(argv: list[str]) -> int:
             continue
         if not wanted(c, cm.ik_table(data), set(a.clip)):
             continue
-        out, line, notes = fixed(rig, data, not a.no_arms, not a.no_poles, a.arm_slot, not a.keep_spikes,
-                                 lengths.get(c.name.lower()))
+        out, line, notes = fixed(rig, data, not a.no_arms, not a.no_poles, a.arm_slot, not a.keep_spikes)
         replace[(e.type, e.group, e.instance)] = out
         print(f'{c.name}: {line}')
         for note in notes:
