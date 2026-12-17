@@ -78,3 +78,31 @@ def test_a_turn_of_a_fast_bone_is_kept(monkeypatch):
     monkeypatch.setattr(clipfix.ikfix, '_poses', lambda rig, c: (None, [[[0.2 * f] + [0.0] * 11] for f in range(14)]))
     c = clip_of([0, 1, 2, 3, 4, 5, 175, 176, 177, 178, 179, 180, 181, 182])
     assert clipfix.spread_turns(rig, c) == ({}, [])
+
+
+def test_a_loop_whose_first_frames_hold_another_pose_takes_the_pose_it_closes_on(monkeypatch):
+    from engine import rig as rigmod
+    rig = rigmod.Rig.__new__(rigmod.Rig)
+    rig.names = list(clipfix.STRAY_ENDS)
+    rig.hashes = [0x1234, 1, 2, 3, 4]
+    # the right hand (index 1 of the ends) 60 cm off in frames 0 and 1; frames 2.. move 1 cm a frame and come back
+    xs = [0.6, 0.6] + [0.01 * min(f - 2, 12 - f) for f in range(2, 13)]
+    monkeypatch.setattr(clipfix.ikfix, '_poses', lambda rig, c: (None, [[[0.0] * 12, [x] + [0.0] * 11, *([[0.0] * 12] * 3)]
+                                                                        for x in xs]))
+    c = clip_of([30, 30] + [0] * 11)
+    c.frame_count = 13
+    changed, lines = clipfix.stray_start(rig, c)
+    assert len(changed) == 1 and 'frames 0-1 took frame 2' in lines[0]
+    assert np.allclose(angles(c)[:3], 0.0)
+
+
+def test_a_loop_that_closes_on_its_first_frame_is_left(monkeypatch):
+    from engine import rig as rigmod
+    rig = rigmod.Rig.__new__(rigmod.Rig)
+    rig.names, rig.hashes = list(clipfix.STRAY_ENDS), [0x1234, 1, 2, 3, 4]
+    xs = [0.01 * min(f, 12 - f) for f in range(13)]
+    monkeypatch.setattr(clipfix.ikfix, '_poses', lambda rig, c: (None, [[[0.0] * 12, [x] + [0.0] * 11, *([[0.0] * 12] * 3)]
+                                                                        for x in xs]))
+    c = clip_of([0] * 13)
+    c.frame_count = 13
+    assert clipfix.stray_start(rig, c) == ({}, [])

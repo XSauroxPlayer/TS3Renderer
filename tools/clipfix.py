@@ -491,6 +491,48 @@ def spread_turns(rig: rigmod.Rig, c: cm.Clip) -> tuple[dict, list[str]]:
     return changed, lines
 
 
+# A loop whose first frames hold another pose: repossess_loopUpDown's left hand is 66 cm off in frames 0-1, and its
+# last frame is within 2 cm of frame 2, so each round the hand jumps there and back. The ends that tell it: hands, feet
+# and head (model space); the last frame closes on frame k (CLOSE cm) and not on frame 0 (OPEN cm). Rewards 1 of 341
+# clips, Open for Business and 500 of FullBuild0's none.
+STRAY_ENDS = ('b__L_Hand__', 'b__R_Hand__', 'b__L_Foot__', 'b__R_Foot__', 'b__Head__')
+STRAY_KEYS, CLOSE, OPEN = 2, 3.0, 10.0
+
+
+def stray_start(rig: rigmod.Rig, c: cm.Clip) -> tuple[dict, list[str]]:
+    """A clip whose last frame closes on frame k (1 or 2) but not on frame 0: the keys before frame k of every bone
+    curve take their value at frame k, in place. Returns the curves changed and a line."""
+    if c.frame_count < 2 * STRAY_KEYS + 4:
+        return {}, []
+    models = ikfix._poses(rig, c)[1]
+    ends = [rig.names.index(b) for b in STRAY_ENDS]
+    pos = np.array([[[float(v) for v in models[f][i][0:3]] for i in ends] for f in range(len(models))]) * 100
+    gap = lambda f: float(np.linalg.norm(pos[-1] - pos[f], axis=1).max())
+    if gap(0) <= OPEN:
+        return {}, []
+    k = next((k for k in range(1, STRAY_KEYS + 1) if gap(k) < CLOSE), None)
+    if k is None:
+        return {}, []
+    changed = {}
+    for track, kinds in c.tracks.items():
+        for kind, curve in kinds.items():
+            frames = np.asarray(curve.frames, int)
+            if frames[0] >= k or k not in frames:
+                continue
+            values = curve.values.copy()
+            values[frames < k] = values[int(np.nonzero(frames == k)[0][0])]
+            if np.array_equal(values, curve.values):
+                continue
+            new = cm.Curve(kind, curve.frames, values, curve.no_blend)
+            kinds[kind] = new
+            changed[(track, kind)] = new
+    if not changed:
+        return {}, []
+    first = 'frame 0' if k == 1 else f'frames 0-{k - 1}'
+    return changed, [f'stray start: {first} took frame {k} (the last frame closes on it within {gap(k):.1f} cm, '
+                     f'{gap(0):.0f} cm from frame 0)']
+
+
 def despike_object(c: cm.Clip, names: dict[int, str] | None = None) -> tuple[dict, list[str], list[tuple[int, int]]]:
     """The isolated spikes of an object's clip (see OBJECT_ISOLATED) smoothed in place, the bone alone (its children
     are relative to it); returns the curves changed, a line each and the spans smoothed (frame before, frame after)."""
@@ -607,7 +649,9 @@ def fixed(rig: rigmod.Rig, data: bytes, arms: bool, poles: bool, arm_slot: str,
     for k, entries in enumerate(cm.ik_table(data)[:2]):
         if k < len(rig.chains) and any(a != 'x' for _, a, _ in entries):
             follow[rig.chains[k].bones[0]] = list(object_spans)
+    stray, first = stray_start(rig, c) if spikes else ({}, [])
     smoothed, notes = despike(rig, c, follow={b: s for b, s in follow.items() if s}) if spikes else ({}, [])
+    smoothed, notes = {**stray, **smoothed}, first + notes
     if spread:
         more, lines = spread_turns(rig, c)
         smoothed.update(more)

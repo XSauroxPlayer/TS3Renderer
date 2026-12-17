@@ -124,7 +124,18 @@ place of the originals (keep the originals out of `Mods`). What the copies get:
 - in an object's clip paired with a Sim clip (`o2a_x` with `a2o_x`), a bone keyed off its turn for a frame (a crank's
   counter-rotation keyed halfway across the 360 degree wrap, so the slot the Sim holds by IK turned 148 degrees and
   the hand swung 30 cm), and the arms of the Sim clip that hold that object over the same frames (the converter had
-  taken them from the bad key). Of the game's 3503 object clips one has such a key.
+  taken them from the bad key). Of the game's 3503 object clips one has such a key;
+- a clip that already has world targets but no live target on an arm gets the arm's too (Open for Business's 24
+  shopping-bag clips: the left hand's only target never weighs, so the game held that hand where the clip before put
+  it for the whole blend and it jumped 33 cm when the blend ended);
+- a loop whose first frame or two hold another pose takes the pose its last frame closes on (a hand 66 cm off at the
+  start of each round of `repossess_loopUpDown`; one clip of the rewards, one of Open for Business, none of 1500 of
+  the game's).
+
+`--spread-turns` (off by default) also spreads a bone's turn over 90 degrees in one frame that stays there (a hand
+pose switched at once) over a few frames, at most 30 degrees each, unless the bone is moving fast (a throw): in game
+`LemonadeStandAdult_SellAdult`'s hand went from 86 to 16 degrees per 1/60 s of change of turn, where the game's own
+clips stay under 30; it would change 50 of the game's 3343 clips (finger grabs, a few wrists), so it is a choice.
 
 Each rule is calibrated on the game's own adult Sim clips (FullBuild0's 3343): the path and spin rules would change
 none of them; the flip rule smooths 45 (19 of them on fingers only, most others in fights), and 13 share the twist
@@ -132,7 +143,9 @@ slip (wrists in bed cuddles). `fixed/report.md` lists,
 per package and clip, what was changed and what is left for the author (a body that starts metres from the clip's
 root, a hand pose switched in one frame, an arm switching targets at once...) with what to do about it.
 `tools/clipcheck.py` gives the same findings without writing anything. Checked in game on TheSims3AspirationSystem's
-rewards (145 clips recorded both ways): clips with a jump over 10 cm when they blend in went from 93 to 4.
+rewards (145 clips recorded both ways): clips with a jump over 10 cm when they blend in went from 93 to 4. On
+Elanvr's Open for Business conversion (59 clips, each recorded at least twice both ways), the median jump went from
+20.8 to 1.8 cm (the game's own clips: 2.0) and clips over 10 cm from 39 to 4.
 
 `tools/paircheck.py` checks each Sim clip against its object's clip (`a2o_x` against `o2a_x`). Where the Sim's IK
 holds a hand on the object at full weight, the game puts the hand on the object's slot plus the clip's offset, which

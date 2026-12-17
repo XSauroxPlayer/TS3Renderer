@@ -131,7 +131,19 @@ nomi: mettetele al posto degli originali (tenendo gli originali fuori da `Mods`)
   rotazione per un fotogramma (la controrotazione di una manovella con una key a metà del salto di 360 gradi: lo slot
   che il Sim tiene con l'IK girava di 148 gradi e la mano saltava di 30 cm), e le braccia della clip del Sim che
   tengono quell'oggetto negli stessi fotogrammi (il convertitore le aveva prese dalla key sbagliata). Fra le 3503
-  clip di oggetti del gioco una sola ha una key così.
+  clip di oggetti del gioco una sola ha una key così;
+- una clip che ha già i bersagli nel mondo ma nessun bersaglio attivo su un braccio riceve anche quello del braccio
+  (le 24 clip con la borsa della spesa di Open for Business: l'unico bersaglio della mano sinistra non pesa mai, così
+  il gioco teneva quella mano dove l'aveva messa la clip precedente per tutta la fusione e alla fine saltava di 33 cm);
+- un ciclo il cui primo fotogramma o i primi due tengono un'altra posa prende la posa su cui si chiude l'ultimo
+  fotogramma (una mano a 66 cm all'inizio di ogni giro di `repossess_loopUpDown`; una clip delle ricompense, una di
+  Open for Business, nessuna di 1500 del gioco).
+
+`--spread-turns` (spento di default) distribuisce anche la rotazione di un osso oltre 90 gradi in un fotogramma che
+poi resta (una posa della mano cambiata di colpo) su alcuni fotogrammi, al massimo 30 gradi ciascuno, salvo che l'osso
+si muova veloce (un lancio): in gioco la mano di `LemonadeStandAdult_SellAdult` è passata da 86 a 16 gradi per 1/60 s
+di cambio di rotazione, dove le clip del gioco restano sotto 30; cambierebbe 50 delle 3343 clip del gioco (prese con le
+dita, qualche polso), quindi è una scelta.
 
 Ogni regola è tarata sulle clip adulte del Sim del gioco (le 3343 di FullBuild0): le regole della traiettoria e
 della piroetta non ne cambierebbero nessuna; quella dei capovolgimenti ne smussa 45 (19 solo sulle dita, le altre per
@@ -140,7 +152,8 @@ elenca, per pacchetto e clip, cosa è stato cambiato e cosa resta all'autore (un
 della clip, una posa della mano cambiata in un fotogramma, un braccio che cambia bersaglio di colpo...) e cosa farne.
 `tools/clipcheck.py` dà le stesse segnalazioni senza scrivere nulla. Verificato in gioco sulle ricompense di
 TheSims3AspirationSystem (145 clip registrate nei due modi): le clip con uno scatto oltre 10 cm entrando sono passate
-da 93 a 4.
+da 93 a 4. Sulla conversione Open for Business di Elanvr (59 clip, ognuna registrata almeno due volte nei due modi) lo
+scatto mediano è passato da 20,8 a 1,8 cm (le clip del gioco: 2,0) e le clip oltre 10 cm da 39 a 4.
 
 `tools/paircheck.py` controlla ogni clip del Sim contro la clip del suo oggetto (`a2o_x` contro `o2a_x`). Dove l'IK
 del Sim tiene una mano sull'oggetto a peso pieno, il gioco mette la mano sullo slot dell'oggetto più l'offset della
