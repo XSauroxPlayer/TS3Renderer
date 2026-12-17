@@ -422,6 +422,74 @@ def _smooth(rig: rigmod.Rig, c: cm.Clip, curves: dict, ranges: dict, what: str, 
 # (a2o_bbq_grill_loopExpert_hotDogs, a hot dog's); the rewards' 32 o2a have two.
 OBJECT_TURN, OBJECT_ISOLATED = 45.0, 0.2
 
+# A skinned bone turning more than TURN degrees from one frame to the next and staying there (a hand pose switched in
+# one frame: LemonadeStandAdult_SellAdult's right hand, 170 degrees at frame 68, 90 degrees per 1/60 s squared in game,
+# where EA's clips stay under 30) is spread over the frames around it, at most SPREAD degrees a frame. The game's own
+# adult clips have such turns too (85 of 3343, mostly throws and grabs), the converted ones four or five times as often
+# (rewards 9 %, Open for Business 13 %): off by default (spread=True in fixed, --spread-turns).
+SPREAD = 30.0
+FAST = 10.0             # cm a frame: a bone moving faster around its turn swings (a throw), and keeps its turn
+
+
+def spread_turns(rig: rigmod.Rig, c: cm.Clip) -> tuple[dict, list[str]]:
+    """The turns that stay, of keys one frame apart, spread in place over ceil(turn / SPREAD) frames centred on the
+    step: each frame of the window takes the share of the step its place gives (0 before, 1 after), applied to the
+    motion without the step, so the bone moves as before around it. Bones stepping on the same frame (a forearm and
+    its hand turning against each other) share the window. A bone moving more than FAST cm a frame over the frames
+    around its step is left alone (a throw, as the game's own clips turn a wrist). Returns the curves changed and a
+    line each."""
+    from scipy.spatial.transform import Rotation, Slerp
+    names = dict(zip(rig.hashes, rig.names))
+    steps = {}                                  # frame of the step -> [(track, key, degrees)]
+    curves = {}
+    for track, kinds in c.tracks.items():
+        name = names.get(track, '')
+        curve = kinds.get(cm.ORIENTATION)
+        if not name.startswith('b__') or name == 'b__ROOT__' or any(h in name for h in HELPERS) or curve is None \
+                or len(curve.frames) < 3:
+            continue
+        q = curve.values.astype(np.float64)[:, :4].copy()
+        _, stays, _ = _spikes(name, q)
+        for k, turn in stays:
+            if int(curve.frames[k]) - int(curve.frames[k - 1]) == 1:
+                steps.setdefault(int(curve.frames[k]), []).append((track, k, turn))
+                curves[track] = (name, curve, q)
+    changed, lines = {}, []
+    if steps:
+        models = ikfix._poses(rig, c)[1]
+        at = {h: i for i, h in enumerate(rig.hashes)}
+
+        def speed(track: int, frame: int) -> float:
+            i = at[track]
+            ps = [np.array([float(v) for v in models[f][i][0:3]]) for f in range(max(frame - 2, 0), min(frame + 2, len(models)))]
+            return max((float(np.linalg.norm(b - a)) * 100 for a, b in zip(ps, ps[1:])), default=0.0)
+        steps = {f: kept for f, items in steps.items() if (kept := [x for x in items if speed(x[0], f) <= FAST])}
+    for frame, items in sorted(steps.items()):
+        n = int(np.ceil(max(t for _, _, t in items) / SPREAD))
+        for track, k, turn in items:
+            name, curve, q = curves[track]
+            frames = np.asarray(curve.frames, int)
+            a, b = k - (n + 1) // 2, k + n // 2          # keys a..b-1 take a share; a-1 keeps all, b on unchanged
+            a, b = max(a, 1), min(b, len(q))
+            if np.any(np.diff(frames[a - 1:b + 1]) != 1):
+                continue                                # keys not one frame apart around the step
+            r = Rotation.from_quat(q)
+            jump = r[k] * r[k - 1].inv()
+            share = Slerp([0.0, 1.0], Rotation.concatenate([Rotation.identity(), jump]))
+            for j in range(a, b):
+                s = (j - a + 1) / (b - a + 1)
+                base = r[j] if j < k else jump.inv() * r[j]
+                q[j] = (share([s])[0] * base).as_quat()
+            values = curve.values.copy()
+            values[:, :4] = q.astype(np.float32)
+            new = cm.Curve(cm.ORIENTATION, curve.frames, values, curve.no_blend)
+            c.tracks[track][cm.ORIENTATION] = new
+            curves[track] = (name, new, q)
+            changed[(track, cm.ORIENTATION)] = new
+            lines.append(f'{name}: turn of {turn:.0f}° at frame {frame} spread over frames {int(frames[a])}-'
+                         f'{int(frames[b - 1])}')
+    return changed, lines
+
 
 def despike_object(c: cm.Clip, names: dict[int, str] | None = None) -> tuple[dict, list[str], list[tuple[int, int]]]:
     """The isolated spikes of an object's clip (see OBJECT_ISOLATED) smoothed in place, the bone alone (its children
@@ -514,7 +582,7 @@ def wanted(c: cm.Clip, table: list, names: set[str]) -> bool:
 
 
 def fixed(rig: rigmod.Rig, data: bytes, arms: bool, poles: bool, arm_slot: str,
-          spikes: bool = True, object_spans: list[tuple[int, int]] = ()) -> tuple[bytes, str, list[str]]:
+          spikes: bool = True, object_spans: list[tuple[int, int]] = (), spread: bool = False) -> tuple[bytes, str, list[str]]:
     """The clip with its spikes smoothed and the IK channels written, a line on its check and the spike lines."""
     before = cm.read(data)
     c = cm.read(data)
@@ -525,6 +593,10 @@ def fixed(rig: rigmod.Rig, data: bytes, arms: bool, poles: bool, arm_slot: str,
         if k < len(rig.chains) and any(a != 'x' for _, a, _ in entries):
             follow[rig.chains[k].bones[0]] = list(object_spans)
     smoothed, notes = despike(rig, c, follow={b: s for b, s in follow.items() if s}) if spikes else ({}, [])
+    if spread:
+        more, lines = spread_turns(rig, c)
+        smoothed.update(more)
+        notes = [n for n in notes if not n.endswith('and stays (left alone)')] + lines
     table, added = ikfix.fix(rig, c, arms, poles, arm_slot, cm.ik_table(data))
     out = clipwrite.write(data, {**smoothed, **added}, table)
     after = cm.read(out)
@@ -555,6 +627,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument('--no-poles', action='store_true')
     ap.add_argument('--arm-slot', default='b__ROOT__')
     ap.add_argument('--keep-spikes', action='store_true')
+    ap.add_argument('--spread-turns', action='store_true', help='spread turns that stay (see SPREAD)')
     a = ap.parse_args(argv[1:])
     if Path(a.out).resolve() == Path(a.package).resolve():
         raise SystemExit('write to another file: the original is read while the copy is written')
@@ -583,7 +656,7 @@ def main(argv: list[str]) -> int:
         if c.name in objects or not wanted(c, cm.ik_table(data), set(a.clip)):
             continue
         out, line, notes = fixed(rig, data, not a.no_arms, not a.no_poles, a.arm_slot, not a.keep_spikes,
-                                 spans.get(c.name.lower(), ()))
+                                 spans.get(c.name.lower(), ()), a.spread_turns)
         replace[(e.type, e.group, e.instance)] = out
         print(f'{c.name}: {line}')
         for note in notes:

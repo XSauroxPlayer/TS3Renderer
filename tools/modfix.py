@@ -3,7 +3,7 @@ folders goes through tools/clipfix.py (IK channels, flips, excursions, spins), t
 tools/clipcheck.py and tools/paircheck.py (each Sim clip against its object's), the package's Jazz machines through
 tools/jazzcheck.py (a clip pattern without its zero unit is mended), and what is left needs the author's hands.
 
-    python tools/modfix.py <package or folder> ... --out <folder> [--report report.md] [--keep-spikes]
+    python tools/modfix.py <package or folder> ... --out <folder> [--report report.md] [--keep-spikes] [--spread-turns]
 
 <out> receives a fixed copy of each package that had something to fix, under the same name and subfolder; put them in
 place of the originals (keep the originals out of Mods: two packages with the same clips leave it to the load order
@@ -44,7 +44,7 @@ ADVICE = {
 }
 
 
-def run(paths: list[str], out: Path, keep_spikes: bool = False) -> list[dict]:
+def run(paths: list[str], out: Path, keep_spikes: bool = False, spread: bool = False) -> list[dict]:
     """Fixes every package; returns per package {name, written, clips: [{name, changed, notes, left}]}."""
     rig = rigmod.read(pkg.game().get(pkg.RIG, clipfix.AURIG))
     results = []
@@ -76,7 +76,7 @@ def run(paths: list[str], out: Path, keep_spikes: bool = False) -> list[dict]:
             changed, notes, now = '', [], data
             if clipfix.wanted(c, cm.ik_table(data), set()):
                 now, changed, notes = clipfix.fixed(rig, data, True, True, 'b__ROOT__', not keep_spikes,
-                                                    spans.get(c.name.lower(), ()))
+                                                    spans.get(c.name.lower(), ()), spread)
                 replace[(e.type, e.group, e.instance)] = now
             checked = clipcheck.check(rig, now, clipfix.TURN)
             # a flip still found in the written clip sits at the edge of clipfix's rule (the keys' rounding)
@@ -149,13 +149,14 @@ def main(argv: list[str]) -> int:
     ap.add_argument('--out', required=True)
     ap.add_argument('--report')
     ap.add_argument('--keep-spikes', action='store_true')
+    ap.add_argument('--spread-turns', action='store_true', help="clipfix's turn spreading (clipfix.SPREAD)")
     a = ap.parse_args(argv[1:])
     out = Path(a.out)
     sources = [Path(p).resolve() for p in a.paths]
     if any(out.resolve() == s or s in out.resolve().parents for s in sources if s.is_dir()):
         raise SystemExit('write to a folder outside the mod: the originals are read while the copies are written')
     out.mkdir(parents=True, exist_ok=True)
-    results = run(a.paths, out, a.keep_spikes)
+    results = run(a.paths, out, a.keep_spikes, a.spread_turns)
     text = report(results)
     target = Path(a.report) if a.report else out / 'report.md'
     target.write_text(text, encoding='utf-8')

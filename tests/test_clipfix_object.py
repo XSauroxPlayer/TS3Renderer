@@ -51,3 +51,30 @@ def test_turn_that_stays_is_left():
 def test_sparse_keys_are_left():
     c = clip_of([0, 2, 179, 4, 6], frames=[0, 1, 5, 12, 13])     # a flip over frames (food turned over)
     assert clipfix.despike_object(c)[0] == {}
+
+
+def test_a_turn_that_stays_is_spread_and_the_motion_around_it_kept(monkeypatch):
+    from engine import rig as rigmod
+    rig = rigmod.Rig.__new__(rigmod.Rig)
+    rig.names, rig.hashes = ['b__R_Hand__'], [0x1234]
+    # the hand stands still (its speed decides whether the turn is a throw's)
+    monkeypatch.setattr(clipfix.ikfix, '_poses', lambda rig, c: (None, [[[0.0] * 12] for _ in range(14)]))
+    # a hand turning 1 degree a frame, then 170 degrees at once at frame 6, then 1 a frame again
+    deg = [0, 1, 2, 3, 4, 5, 175, 176, 177, 178, 179, 180, 181, 182]
+    c = clip_of(deg)
+    changed, lines = clipfix.spread_turns(rig, c)
+    a = angles(c)
+    steps = np.abs(np.diff(a))
+    assert len(changed) == 1 and 'frame 6' in lines[0]
+    assert steps.max() <= clipfix.SPREAD and abs(a[-1] - 182) < 1e-3 and abs(a[0]) < 1e-3
+    assert abs(a[1] - 1) < 1e-3                      # outside the window as before
+
+
+def test_a_turn_of_a_fast_bone_is_kept(monkeypatch):
+    from engine import rig as rigmod
+    rig = rigmod.Rig.__new__(rigmod.Rig)
+    rig.names, rig.hashes = ['b__R_Hand__'], [0x1234]
+    # the hand moving 20 cm a frame: a throw
+    monkeypatch.setattr(clipfix.ikfix, '_poses', lambda rig, c: (None, [[[0.2 * f] + [0.0] * 11] for f in range(14)]))
+    c = clip_of([0, 1, 2, 3, 4, 5, 175, 176, 177, 178, 179, 180, 181, 182])
+    assert clipfix.spread_turns(rig, c) == ({}, [])
