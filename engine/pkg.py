@@ -11,6 +11,7 @@ import functools
 import glob
 import os
 import struct
+from collections.abc import Callable
 from dataclasses import dataclass
 
 BASE = 'The Sims 3'
@@ -87,9 +88,11 @@ def read_index(path: str) -> list[Entry]:
     return out
 
 
-def copy_package(src: str, dst: str, replace: dict[tuple[int, int, int], bytes]) -> None:
+def copy_package(src: str, dst: str, replace: dict[tuple[int, int, int], bytes],
+                 keep: Callable[[tuple[int, int, int]], bool] | None = None) -> None:
     """A copy of a package with the resources of `replace` ({(type, group, instance): data}) in place of its own,
-    written uncompressed; every other resource is copied as it is stored (compressed or not)."""
+    written uncompressed; every other resource is copied as it is stored (compressed or not). With `keep`, only the
+    resources whose (type, group, instance) it accepts (a mod's clips alone, for a test)."""
     with open(src, 'rb') as f:
         whole = f.read()
     count, size, at = (struct.unpack_from('<I', whole, o)[0] for o in (36, 44, 64))
@@ -111,6 +114,8 @@ def copy_package(src: str, dst: str, replace: dict[tuple[int, int, int], bytes])
         compression, committed = struct.unpack_from('<HH', index, p + 16)
         p += 20
         key = (e['type'], e['group'], (e['ihi'] << 32) | ilo)
+        if keep is not None and not keep(key):
+            continue
         if key in replace:
             raw = replace[key]
             mem_size, compression = len(raw), 0
@@ -124,7 +129,7 @@ def copy_package(src: str, dst: str, replace: dict[tuple[int, int, int], bytes])
     head = bytearray(96)
     head[0:4] = b'DBPF'
     struct.pack_into('<II', head, 4, 2, 0)
-    struct.pack_into('<I', head, 36, count)
+    struct.pack_into('<I', head, 36, len(rows))
     struct.pack_into('<I', head, 44, len(body) - index_at)
     struct.pack_into('<I', head, 60, 3)
     struct.pack_into('<I', head, 64, index_at)
