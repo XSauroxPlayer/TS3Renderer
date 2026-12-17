@@ -145,7 +145,8 @@ root, a hand pose switched in one frame, an arm switching targets at once...) wi
 `tools/clipcheck.py` gives the same findings without writing anything. Checked in game on TheSims3AspirationSystem's
 rewards (145 clips recorded both ways): clips with a jump over 10 cm when they blend in went from 93 to 4. On
 Elanvr's Open for Business conversion (59 clips, each recorded at least twice both ways), the median jump went from
-20.8 to 1.8 cm (the game's own clips: 2.0) and clips over 10 cm from 39 to 4.
+20.8 to 1.7 cm (the game's own clips: 2.0) and clips over 10 cm from 39 to 1 (an electrocution loop,
+which the game enters from its start clip, not from an idle as the test does).
 
 `tools/paircheck.py` checks each Sim clip against its object's clip (`a2o_x` against `o2a_x`). Where the Sim's IK
 holds a hand on the object at full weight, the game puts the hand on the object's slot plus the clip's offset, which

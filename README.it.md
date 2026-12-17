@@ -153,7 +153,8 @@ della clip, una posa della mano cambiata in un fotogramma, un braccio che cambia
 `tools/clipcheck.py` dà le stesse segnalazioni senza scrivere nulla. Verificato in gioco sulle ricompense di
 TheSims3AspirationSystem (145 clip registrate nei due modi): le clip con uno scatto oltre 10 cm entrando sono passate
 da 93 a 4. Sulla conversione Open for Business di Elanvr (59 clip, ognuna registrata almeno due volte nei due modi) lo
-scatto mediano è passato da 20,8 a 1,8 cm (le clip del gioco: 2,0) e le clip oltre 10 cm da 39 a 4.
+scatto mediano è passato da 20,8 a 1,7 cm (le clip del gioco: 2,0) e le clip oltre 10 cm da 39 a 1 (un ciclo di
+scossa elettrica, in cui il gioco entra dalla sua clip d'inizio, non da un idle come nel test).
 
 `tools/paircheck.py` controlla ogni clip del Sim contro la clip del suo oggetto (`a2o_x` contro `o2a_x`). Dove l'IK
 del Sim tiene una mano sull'oggetto a peso pieno, il gioco mette la mano sullo slot dell'oggetto più l'offset della
