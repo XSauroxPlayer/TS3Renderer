@@ -49,10 +49,10 @@ def _rotate(q, v):
     return ik._qmul(ik._qmul(q, (v[0], v[1], v[2], 0.0)), _conj(q))[:3]
 
 
-def _poses(rig: rigmod.Rig, c: cm.Clip) -> tuple[list[np.ndarray], list[list]]:
-    """The local pose and the model frames of every bone at each frame of the clip, alone."""
+def _poses(rig: rigmod.Rig, c: cm.Clip, at: range | None = None) -> tuple[list[np.ndarray], list[list]]:
+    """The local pose and the model frames of every bone at each frame of the clip (or of `at`), alone."""
     locals_, models = [], []
-    for f in range(c.frame_count):
+    for f in range(c.frame_count) if at is None else at:
         local = pose.sample(rig, c, ik.F(f) * ik.F(c.frame_duration))
         frames = [[ik.F(v) for v in row] for row in local]
         model = [None] * len(frames)

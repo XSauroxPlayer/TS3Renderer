@@ -523,9 +523,9 @@ def _end(name: str) -> str | None:
 def _jerk(rig: rigmod.Rig, c: cm.Clip, bone: str, f0: int, f1: int) -> float:
     """The largest change of velocity of a bone (model space, cm) over frames f0..f1."""
     i = rig.names.index(bone)
-    model = ikfix._poses(rig, c)[1]
-    f0, f1 = max(f0, 0), min(f1, len(model) - 1)
-    p = np.array([[float(x) for x in model[k][i][0:3]] for k in range(f0, f1 + 1)]) * 100
+    f0, f1 = max(f0, 0), min(f1, c.frame_count - 1)
+    model = ikfix._poses(rig, c, range(f0, f1 + 1))[1]
+    p = np.array([[float(x) for x in m[i][0:3]] for m in model]) * 100
     return float(np.linalg.norm(np.diff(p, 2, axis=0), axis=1).max()) if len(p) > 2 else 0.0
 
 
