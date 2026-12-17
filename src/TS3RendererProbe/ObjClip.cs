@@ -20,6 +20,8 @@ namespace TS3RendererProbe
     //   Sim:    <machine>, AnimationName = <sim clip>, x = Sim, <actor> (default ts2object, "-" none) = object, Enter,
     //           Play Animation, Exit (each waits, as on the Sim's own thread). A clip without an IK machine is the
     //           mod's Sim.PlaySoloAnimation: machine solo_generic, actor "-".
+    // The object's clip starts when the Sim's machine enters Play Animation, so the two start together as in the
+    // mod's interactions.
     // The recording stops `seconds` (default 4) after the Sim's Exit returns.
     internal static class ObjClip
     {
@@ -121,33 +123,23 @@ namespace TS3RendererProbe
             Recorder.Start(after + 60f, "objclip", sim.ObjectId, obj.ObjectId);
             Recorder.Mark("scene objclip begin " + obj.ObjectId.Value.ToString("X16") + " " + simClip);
             Scenes.Wait(1f);
-            StateMachineClient objectMachine = null;
-            if (objectClip != "-")
-            {
-                try
-                {
-                    objectMachine = StateMachineClient.Acquire(obj.ObjectId, "solo_generic", AnimationPriority.kAPDefault, false);
-                    objectMachine.SetParameter("AnimationName", objectClip);
-                    objectMachine.SetActor("x", obj);
-                    objectMachine.EnterState("x", "Enter");
-                    objectMachine.RequestState(false, "x", "Play Animation");
-                    objectMachine.RequestState(false, "x", "Exit");
-                }
-                catch (SacsErrorException)
-                {
-                    // TheSims3AspirationSystem Ts2Object.PlayClipOn: no Sacs component, the clip without a machine.
-                    objectMachine = null;
-                    ulong clip = ResourceUtils.HashString64(objectClip) & 0x7FFFFFFFFFFFFFFFul;
-                    Animation.PlayAnimation(obj.ObjectId, 10000u, new ResourceKey(clip, 0x6B20C4F3, 0u));
-                    Recorder.Mark("scene objclip object bare " + objectClip);
-                }
-            }
+            StateMachineClient[] objectMachine = new StateMachineClient[1];
             StateMachineClient simMachine = StateMachineClient.Acquire(sim, machine);
             try
             {
                 simMachine.SetParameter("AnimationName", simClip, ProductVersion.BaseGame);
                 simMachine.SetActor("x", sim);
                 if (actor != "-") simMachine.SetActor(actor, obj);
+                // The object's clip starts when the Sim's machine enters Play Animation. From the standing idle the Sim
+                // first plays a_idleBlend_16frames_x (0.533 s, started by Enter, waited for by Play Animation); in the
+                // mod's own interactions the Sim has left its idle before PlaySimClip (the walk, the clip before), so
+                // there the object's clip and the Sim's start together (ts3r_objuse: 40 pairs within 0.031 s,
+                // 2026-12-17). Started before the Sim's Enter, or right after it, the object ran 0.56-0.76 s ahead.
+                if (objectClip != "-")
+                    simMachine.AddOneShotStateEnteredEventHandler("Play Animation", delegate
+                    {
+                        objectMachine[0] = StartObjectClip(obj, objectClip);
+                    });
                 simMachine.EnterState("x", "Enter");
                 Recorder.Mark("scene objclip play");
                 simMachine.RequestState("x", "Play Animation");
@@ -161,7 +153,30 @@ namespace TS3RendererProbe
             Scenes.Wait(after);
             Recorder.Mark("scene objclip end");
             Recorder.Stop();
-            if (objectMachine != null) objectMachine.Dispose();
+            if (objectMachine[0] != null) objectMachine[0].Dispose();
+        }
+
+        // TheSims3AspirationSystem Ts2Object.PlayClip: the object's solo_generic, no wait; null when it played bare.
+        private static StateMachineClient StartObjectClip(GameObject obj, string objectClip)
+        {
+            try
+            {
+                StateMachineClient m = StateMachineClient.Acquire(obj.ObjectId, "solo_generic", AnimationPriority.kAPDefault, false);
+                m.SetParameter("AnimationName", objectClip);
+                m.SetActor("x", obj);
+                m.EnterState("x", "Enter");
+                m.RequestState(false, "x", "Play Animation");
+                m.RequestState(false, "x", "Exit");
+                return m;
+            }
+            catch (SacsErrorException)
+            {
+                // TheSims3AspirationSystem Ts2Object.PlayClipOn: no Sacs component, the clip without a machine.
+                ulong clip = ResourceUtils.HashString64(objectClip) & 0x7FFFFFFFFFFFFFFFul;
+                Animation.PlayAnimation(obj.ObjectId, 10000u, new ResourceKey(clip, 0x6B20C4F3, 0u));
+                Recorder.Mark("scene objclip object bare " + objectClip);
+                return null;
+            }
         }
 
         private static string Text(object o)
