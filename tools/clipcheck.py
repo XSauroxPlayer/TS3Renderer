@@ -184,6 +184,9 @@ def check(rig: rigmod.Rig, data: bytes, turn: float) -> tuple[str, list[str]] | 
     if adult and not (len(table) > 1 and table[0] and table[1]):
         found.append('ik: no target on ' + ' and '.join(s for k, s in enumerate(('left', 'right'))
                                                         if not (len(table) > k and table[k])) + ' arm chain')
+    elif adult and clipfix._armless(rig, c, table):
+        found.append('ik: an arm chain\'s targets never weigh (the game holds that hand where the clip before put it '
+                     'until the blend in ends; clipfix.py adds a live one)')
     away = start_offset(rig, c)
     if away > START:
         found.append(f'start: the body starts {away:.0f} cm from the clip\'s root: played from an idle, the Sim slides '
@@ -207,6 +210,12 @@ def check(rig: rigmod.Rig, data: bytes, turn: float) -> tuple[str, list[str]] | 
         else:
             found.append('turn: ' + line.replace('spike smoothed', 'turns and comes back (clipfix.py smooths it)')
                          .replace(' (left alone)', ''))
+    for line in clipfix.stray_start(rig, cm.read(data))[1]:
+        found.append('stray: ' + line.replace('stray start: ', '').replace(' took frame', ' hold another pose than frame')
+                     + ' (clipfix.py gives them that frame)')
+    for line in clipfix.smooth_wobbles(rig, c, table)[1]:      # c: after the spikes above were smoothed
+        found.append('wobble: ' + line.replace('wobble smoothed', 'turns there and back within three frames')
+                     + ' (clipfix.py --spread-turns smooths it)')
     return c.name, found
 
 
