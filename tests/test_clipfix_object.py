@@ -119,3 +119,23 @@ def test_a_turn_of_an_arm_that_holds_an_object_is_kept(monkeypatch):
     # the right hand on the object's crank: its grip changes with the target
     assert clipfix.spread_turns(rig, c, [[], [(0, 'object', 'slot_crank_ik')]]) == ({}, [])
     assert clipfix.spread_turns(rig, c, [[], [(0, 'x', 'b__ROOT__')]])[1]
+
+
+def test_a_wobble_is_smoothed_and_the_motion_around_it_kept():
+    from engine import rig as rigmod
+    rig = rigmod.Rig.__new__(rigmod.Rig)
+    rig.names, rig.hashes = ['b__R_UpperArm__'], [0x1234]
+    # turning 5 degrees a frame, with a roll of +20, -60, +30 at frames 6-8 (reNuYuSenso_getOut's upper arm)
+    deg = [0, 5, 10, 15, 20, 25, 50, -5, 30, 45, 50, 55]
+    c = clip_of(deg)
+    changed, lines = clipfix.smooth_wobbles(rig, c)
+    a = angles(c)
+    assert len(changed) == 1 and 'wobble smoothed' in lines[0]
+    assert np.abs(np.diff(a)).max() < 20 and abs(a[0]) < 1e-3 and abs(a[-1] - 55) < 1e-3
+
+
+def test_a_steady_fast_turn_is_not_a_wobble():
+    from engine import rig as rigmod
+    rig = rigmod.Rig.__new__(rigmod.Rig)
+    rig.names, rig.hashes = ['b__R_UpperArm__'], [0x1234]
+    assert clipfix.smooth_wobbles(rig, clip_of([0, 50, 100, 150, 200, 250, 300, 350]))[0] == {}

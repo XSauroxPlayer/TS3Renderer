@@ -495,6 +495,78 @@ def spread_turns(rig: rigmod.Rig, c: cm.Clip, table: list | None = None) -> tupl
     return changed, lines
 
 
+# A limb bone that wobbles: a step over WOBBLE degrees (its own frame) next to a step over WOBBLE_BACK the other way,
+# where the way across the four keys around it is under a third of WOBBLE a frame (reNuYuSenso_getOut's upper arm
+# rolls 21, -63, +32 degrees at frames 27-29 between steps of 4 to 9: the hand turned 52 degrees per 1/60 s in game).
+# The game's own adult clips have them in 55 of 3343 (on fire, fights, slaps, tantrums), the converted ones three to
+# five times as often (rewards 5.5 %, Open for Business 8.4 %). With the turn spreading, off by default.
+WOBBLE, WOBBLE_BACK = 45.0, 15.0
+
+
+def smooth_wobbles(rig: rigmod.Rig, c: cm.Clip, table: list | None = None) -> tuple[dict, list[str]]:
+    """The wobbles of limb bones (keys one frame apart) smoothed in place: the two keys inside the four around the
+    step take the rotation between the outer two. An arm chain's bones are left alone where an object target of
+    `table` weighs over those keys (the IK holds the hand there). Returns the curves changed and a line each."""
+    from scipy.spatial.transform import Rotation, Slerp
+    names = dict(zip(rig.hashes, rig.names))
+    found = {}                                  # track -> [(first inner key, inner keys, degrees)]
+    for track, kinds in c.tracks.items():
+        name = names.get(track, '')
+        curve = kinds.get(cm.ORIENTATION)
+        if not any(name.startswith(f'b__{x}') for x in LIMBS) or curve is None or len(curve.frames) < 6 \
+                or np.any(np.diff(curve.frames) != 1):
+            continue
+        r = Rotation.from_quat(curve.values[:, :4].astype(np.float64))
+        v = (r[:-1].inv() * r[1:]).as_rotvec()
+        deg = np.degrees(np.linalg.norm(v, axis=1))
+        k = 1
+        while k < len(v) - 1:
+            back = [j for j in (k - 1, k + 1) if deg[j] > WOBBLE_BACK and np.dot(v[j], v[k]) < 0]
+            if deg[k] > WOBBLE and back:
+                a = min(back[0], k)                 # step a goes from key a to a + 1
+                b = max(back[-1], k) + 1            # keys a+1 .. b-1 lie inside, a and b around
+                a, b = max(a, 0), min(b, len(r) - 1)
+                if b - a >= 2 and np.degrees((r[a].inv() * r[b]).magnitude()) / (b - a) < WOBBLE / 3:
+                    found.setdefault(track, []).append((a, b, float(deg[k])))
+                    k = b
+                    continue
+            k += 1
+    if not found:
+        return {}, []
+    held = {}
+    if table:
+        locals_ = ikfix._poses(rig, c)[0]
+        for k, entries in enumerate(table[:2]):
+            if k >= len(rig.chains):
+                continue
+            chain = rig.chains[k]
+            info = [chain.info[n] for n, actor, _ in entries if actor != 'x' and 0 <= n < len(chain.info)]
+            weighs = [any(float(local[i, 2]) > 0.0 for i in info) for local in locals_]
+            for bone in chain.bones:
+                held[rig.hashes[bone]] = weighs
+    changed, lines = {}, []
+    for track, spans in found.items():
+        curve = c.tracks[track][cm.ORIENTATION]
+        frames = np.asarray(curve.frames, int)
+        values = curve.values.copy()
+        r = Rotation.from_quat(values[:, :4].astype(np.float64))
+        done = []
+        for a, b, deg in spans:
+            weighs = held.get(track)
+            if weighs and any(weighs[f] for f in range(int(frames[a]), min(int(frames[b]) + 1, len(weighs)))):
+                continue
+            between = Slerp([0.0, 1.0], Rotation.concatenate([r[a], r[b]]))
+            for j in range(a + 1, b):
+                values[j, :4] = between([(j - a) / (b - a)])[0].as_quat().astype(np.float32)
+            done.append(f'{int(frames[a + 1])}-{int(frames[b - 1])} ({deg:.0f}°)')
+        if done:
+            new = cm.Curve(cm.ORIENTATION, curve.frames, values, curve.no_blend)
+            c.tracks[track][cm.ORIENTATION] = new
+            changed[(track, cm.ORIENTATION)] = new
+            lines.append(f'{names[track]}: wobble smoothed at frame ' + ', '.join(done))
+    return changed, lines
+
+
 # A loop whose first frames hold another pose: repossess_loopUpDown's left hand is 66 cm off in frames 0-1, and its
 # last frame is within 2 cm of frame 2, so each round the hand jumps there and back. The ends that tell it: hands, feet
 # and head (model space); the last frame closes on frame k (CLOSE cm) and not on frame 0 (OPEN cm). Rewards 1 of 341
@@ -659,6 +731,9 @@ def fixed(rig: rigmod.Rig, data: bytes, arms: bool, poles: bool, arm_slot: str,
     if spread:
         more, lines = spread_turns(rig, c, cm.ik_table(data))
         smoothed.update(more)
+        more, wobbled = smooth_wobbles(rig, c, cm.ik_table(data))
+        smoothed.update(more)
+        lines += wobbled
         notes = [n for n in notes if not n.endswith('and stays (left alone)')] + lines
     table, added = ikfix.fix(rig, c, arms, poles, arm_slot, cm.ik_table(data))
     out = clipwrite.write(data, {**smoothed, **added}, table)
@@ -690,7 +765,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument('--no-poles', action='store_true')
     ap.add_argument('--arm-slot', default='b__ROOT__')
     ap.add_argument('--keep-spikes', action='store_true')
-    ap.add_argument('--spread-turns', action='store_true', help='spread turns that stay (see SPREAD)')
+    ap.add_argument('--spread-turns', action='store_true', help='spread turns that stay (SPREAD) and smooth wobbles (WOBBLE)')
     a = ap.parse_args(argv[1:])
     if Path(a.out).resolve() == Path(a.package).resolve():
         raise SystemExit('write to another file: the original is read while the copy is written')
