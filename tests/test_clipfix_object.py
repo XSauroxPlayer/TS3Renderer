@@ -106,3 +106,16 @@ def test_a_loop_that_closes_on_its_first_frame_is_left(monkeypatch):
     c = clip_of([0] * 13)
     c.frame_count = 13
     assert clipfix.stray_start(rig, c) == ({}, [])
+
+
+def test_a_turn_of_an_arm_that_holds_an_object_is_kept(monkeypatch):
+    from types import SimpleNamespace
+    from engine import rig as rigmod
+    rig = rigmod.Rig.__new__(rigmod.Rig)
+    rig.names, rig.hashes = ['b__R_Hand__'], [0x1234]
+    rig.chains = [SimpleNamespace(bones=[]), SimpleNamespace(bones=[0])]
+    monkeypatch.setattr(clipfix.ikfix, '_poses', lambda rig, c: (None, [[[0.0] * 12] for _ in range(14)]))
+    c = clip_of([0, 1, 2, 3, 4, 5, 175, 176, 177, 178, 179, 180, 181, 182])
+    # the right hand on the object's crank: its grip changes with the target
+    assert clipfix.spread_turns(rig, c, [[], [(0, 'object', 'slot_crank_ik')]]) == ({}, [])
+    assert clipfix.spread_turns(rig, c, [[], [(0, 'x', 'b__ROOT__')]])[1]

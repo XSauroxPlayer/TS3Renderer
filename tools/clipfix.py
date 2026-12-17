@@ -431,22 +431,26 @@ SPREAD = 30.0
 FAST = 10.0             # cm a frame: a bone moving faster around its turn swings (a throw), and keeps its turn
 
 
-def spread_turns(rig: rigmod.Rig, c: cm.Clip) -> tuple[dict, list[str]]:
+def spread_turns(rig: rigmod.Rig, c: cm.Clip, table: list | None = None) -> tuple[dict, list[str]]:
     """The turns that stay, of keys one frame apart, spread in place over ceil(turn / SPREAD) frames centred on the
     step: each frame of the window takes the share of the step its place gives (0 before, 1 after), applied to the
     motion without the step, so the bone moves as before around it. Bones stepping on the same frame (a forearm and
     its hand turning against each other) share the window. A bone moving more than FAST cm a frame over the frames
-    around its step is left alone (a throw, as the game's own clips turn a wrist). Returns the curves changed and a
-    line each."""
+    around its step is left alone (a throw, as the game's own clips turn a wrist), and so are the arm bones of a chain
+    that holds an object by IK in `table` (the clip's own IK table): there the turn is the grip changing with the
+    target (weatherControlDevice_prolongSeason's right hand, 99 degrees at frame 94 from the brake to the crank; spread,
+    the hand left the crank by 14 cm in game). Returns the curves changed and a line each."""
     from scipy.spatial.transform import Rotation, Slerp
     names = dict(zip(rig.hashes, rig.names))
+    held = {rig.hashes[b] for k, entries in enumerate((table or [])[:2]) if k < len(rig.chains)
+            and any(a != 'x' for _, a, _ in entries) for b in rig.chains[k].bones}
     steps = {}                                  # frame of the step -> [(track, key, degrees)]
     curves = {}
     for track, kinds in c.tracks.items():
         name = names.get(track, '')
         curve = kinds.get(cm.ORIENTATION)
         if not name.startswith('b__') or name == 'b__ROOT__' or any(h in name for h in HELPERS) or curve is None \
-                or len(curve.frames) < 3:
+                or len(curve.frames) < 3 or track in held:
             continue
         q = curve.values.astype(np.float64)[:, :4].copy()
         _, stays, _ = _spikes(name, q)
@@ -653,7 +657,7 @@ def fixed(rig: rigmod.Rig, data: bytes, arms: bool, poles: bool, arm_slot: str,
     smoothed, notes = despike(rig, c, follow={b: s for b, s in follow.items() if s}) if spikes else ({}, [])
     smoothed, notes = {**stray, **smoothed}, first + notes
     if spread:
-        more, lines = spread_turns(rig, c)
+        more, lines = spread_turns(rig, c, cm.ik_table(data))
         smoothed.update(more)
         notes = [n for n in notes if not n.endswith('and stays (left alone)')] + lines
     table, added = ikfix.fix(rig, c, arms, poles, arm_slot, cm.ik_table(data))
