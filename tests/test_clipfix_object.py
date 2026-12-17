@@ -78,3 +78,11 @@ def test_a_turn_of_a_fast_bone_is_kept(monkeypatch):
     monkeypatch.setattr(clipfix.ikfix, '_poses', lambda rig, c: (None, [[[0.2 * f] + [0.0] * 11] for f in range(14)]))
     c = clip_of([0, 1, 2, 3, 4, 5, 175, 176, 177, 178, 179, 180, 181, 182])
     assert clipfix.spread_turns(rig, c) == ({}, [])
+
+
+def test_a_target_that_never_weighs_gives_its_place_up():
+    # Info bones 5 and 6: the first never weighs (Open for Business's shopping bag on the thigh), the second does
+    locals_ = [np.zeros((8, 8)) for _ in range(3)]
+    locals_[1][6, 2] = 0.5
+    targets = [(0, 'x', 'b__L_ThighTarget_slot'), (1, 'x', 'b__L_Hand_slot'), (12, 'x', 'beyond')]
+    assert clipfix.ikfix.live(targets, [5, 6], locals_) == targets[1:]
