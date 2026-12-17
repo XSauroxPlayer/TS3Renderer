@@ -68,11 +68,6 @@ def _track(c: cm.Clip, added: dict, name: str, kind: int, values) -> None:
     added[(pkg.fnv32(name.lower()), kind)] = v
 
 
-def live(targets: list[tuple[int, str, str]], info: list[int], locals_: list[np.ndarray]) -> list[tuple[int, str, str]]:
-    """A chain's targets without those whose Info bone (its weight, position z) is never above 0 in the clip."""
-    return [t for t in targets if not 0 <= t[0] < len(info) or any(float(local[info[t[0]], 2]) > 0.0 for local in locals_)]
-
-
 def fix(rig: rigmod.Rig, c: cm.Clip, arms: bool = True, poles: bool = True, arm_slot: str = 'b__ROOT__',
         table: list[list[tuple[int, str, str]]] | None = None) -> tuple[list, dict]:
     """Adds the channels to the clip in place; returns its new IK table (engine.clip.ik_table's form) and the
@@ -94,11 +89,6 @@ def fix(rig: rigmod.Rig, c: cm.Clip, arms: bool = True, poles: bool = True, arm_
         slot = rig.names.index(arm_slot)
         for k, side in enumerate('LR'):
             chain = rig.chains[k]
-            # A target of the clip's own that weighs nothing in any frame is dropped and ours takes its place: Open
-            # for Business's shopping-bag clips name b__L_ThighTarget_slot for the left hand and never key its Info
-            # bone, so the chain had no room for ours, the game kept the clip before's target over the whole blend
-            # in (it normalises a group's targets) and the hand jumped 33 cm when the blend ended.
-            table[k] = live(table[k], chain.info, locals_)
             # The clip's own targets (a grip on an object) where they weigh; ours, the next index, elsewhere.
             own = [n for n, _, _ in table[k]]
             mine = max(own) + 1 if own else 0
