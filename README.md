@@ -95,6 +95,7 @@ python tools/animcheck.py s.npz --start <tick>  # defects of a played scene: ins
 python tools/ikfix.py s.json <clip> fixed.npz     # the same scene with the clip given the game's IK channels
 python tools/clipcheck.py <mod package or folder> # quick check of a mod's Sim clips, no scene
 python tools/paircheck.py <mod package or folder> # each Sim clip against its object's clip (a2o/o2a)
+python tools/jazzcheck.py <mod package or folder> [--out fixed] # Jazz machines not laid out as EA's, mended
 python tools/clipfix.py mod.package fixed.package  # the mod's adult Sim clips with the fixes written
 python tools/modfix.py <mod folder> --out fixed      # clipfix on every package, and a report for the author
 python tools/bgrun.py start                         # the game in the background, for a recording on a PC in use
@@ -140,6 +141,13 @@ where they part (an arm changed without its object) and a slot that jumps for a 
 crank: 17 cm at frame 41 of `counterfeit_stop`). The Sim's spot in the object's space is fitted when not given, and
 comes out as the mod's own to the millimetre. modfix puts these findings in its report. Measured in game
 (2026-12-17), the mod's interactions start a pair's two clips within 0.03 s, which is what paircheck assumes.
+
+`tools/jazzcheck.py` reads a mod's Jazz state machines as the game's own are laid out (every machine of the game and
+the 349 of 74 mod packages installed here read; two did not). A Play node's clip pattern written without the zero unit
+EA puts after its characters (s3py's writer leaves it out) is mended: an even-length pattern such as `{Clip}` otherwise
+ends 4 bytes early. With TheSims3AspirationSystem's Love Tub this crashed the game in its Jazz code at every get in
+(ACCESS_VIOLATION at 0x007f74e3, twice); with the mended machines the Sim gets in and sits (2026-12-17). modfix mends
+them too and lists them in its report.
 
 ## Layout
 

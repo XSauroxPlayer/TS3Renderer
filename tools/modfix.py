@@ -1,7 +1,7 @@
 """Fixes a mod's Sim animations in one go and writes a report for its author: every package of the given files or
 folders goes through tools/clipfix.py (IK channels, flips, excursions, spins), the result through
-tools/clipcheck.py and tools/paircheck.py (each Sim clip against its object's), and what is left needs the author's
-hands.
+tools/clipcheck.py and tools/paircheck.py (each Sim clip against its object's), the package's Jazz machines through
+tools/jazzcheck.py (a clip pattern without its zero unit is mended), and what is left needs the author's hands.
 
     python tools/modfix.py <package or folder> ... --out <folder> [--report report.md] [--keep-spikes]
 
@@ -22,6 +22,7 @@ from engine import clip as cm, pkg  # noqa: E402
 from engine import rig as rigmod  # noqa: E402
 import clipcheck  # noqa: E402
 import clipfix  # noqa: E402
+import jazzcheck  # noqa: E402
 import paircheck  # noqa: E402
 
 # What the author can do about each finding clipfix leaves (clipcheck's kinds).
@@ -38,6 +39,8 @@ ADVICE = {
     'not read': 'the clip format is not known to the reader: the clip is copied as it is',
     'pair': 'where the Sim\'s IK holds the object, the hand is pulled off the clip\'s own arm, or the object\'s slot '
             'jumps: look at both clips at those frames',
+    'jazz': 'a state machine not laid out as EA\'s: write clip patterns with their zero unit (s3py\'s writer leaves it '
+            'out), or use the fixed copy',
 }
 
 
@@ -81,6 +84,9 @@ def run(paths: list[str], out: Path, keep_spikes: bool = False) -> list[dict]:
                     for line in (checked[1] if checked else [])]
             notes = [n for n in notes if not n.endswith('(left alone)')]     # listed under "left"
             clips.append({'name': c.name, 'changed': changed, 'notes': notes, 'left': left})
+        fixed = len(replace)
+        machines, mended = jazzcheck.check(str(path))
+        replace.update(mended)
         written = None
         if replace:
             written = out / rel
@@ -90,8 +96,9 @@ def run(paths: list[str], out: Path, keep_spikes: bool = False) -> list[dict]:
         for pair in paircheck.check(str(written or path)):
             if pair['clip'] in by_name:
                 by_name[pair['clip']]['left'] += paircheck.lines(pair)
-        if clips:
-            results.append({'name': str(rel), 'written': written, 'clips': clips, 'fixed': len(replace)})
+        if clips or machines:
+            results.append({'name': str(rel), 'written': written, 'clips': clips, 'fixed': fixed,
+                            'jazz': machines})
     return results
 
 
@@ -110,15 +117,21 @@ def report(results: list[dict]) -> str:
         for c in r['clips']:
             for k in {line.split(':')[0] for line in c['left']}:
                 kinds[k] = kinds.get(k, 0) + 1
+        if r['jazz']:
+            kinds['jazz'] = kinds.get('jazz', 0) + 1
     if kinds:
         lines += ['', '## What is left, by kind', '']
         for k, n in sorted(kinds.items(), key=lambda x: -x[1]):
-            lines.append(f'- **{k}** ({n} clips): {ADVICE.get(k, "")}')
+            lines.append(f'- **{k}** ({n} {"packages" if k == "jazz" else "clips"}): {ADVICE.get(k, "")}')
     for r in results:
         lines += ['', f"## {r['name']}", '']
         if r['written']:
-            lines.append(f"Fixed copy: `{r['written'].name}` ({r['fixed']} clips changed).")
+            mended = sum(1 for m in r['jazz'] if m['mended'])
+            lines.append(f"Fixed copy: `{r['written'].name}` ({r['fixed']} clips changed"
+                         + (f", {mended} state machines mended" if mended else '') + ').')
             lines.append('')
+        for m in r['jazz']:
+            lines.append('- ' + jazzcheck.lines(m)[0])
         for c in sorted(r['clips'], key=lambda c: c['name']):
             if not (c['notes'] or c['left']):
                 continue

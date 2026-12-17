@@ -99,6 +99,7 @@ python tools/animcheck.py s.npz --start <tick>  # difetti di una scena giocata: 
 python tools/ikfix.py s.json <clip> corretta.npz  # la stessa scena con la clip dotata dei canali IK del gioco
 python tools/clipcheck.py <pacchetto o cartella della mod>   # controllo rapido delle clip del Sim, senza scena
 python tools/paircheck.py <pacchetto o cartella della mod>   # ogni clip del Sim contro la clip del suo oggetto
+python tools/jazzcheck.py <pacchetto o cartella della mod> [--out corretti]   # macchine Jazz non come quelle di EA, riparate
 python tools/clipfix.py mod.package corretto.package       # le clip adulte del Sim della mod con le correzioni scritte
 python tools/modfix.py <cartella della mod> --out corretti  # clipfix su ogni pacchetto, e un report per l'autore
 python tools/bgrun.py start                         # il gioco in background, per registrare con il PC in uso
@@ -149,6 +150,13 @@ per un fotogramma (la manovella della macchina dei soldi falsi: 17 cm al fotogra
 punto del Sim nello spazio dell'oggetto, se non è dato, viene stimato e risulta quello della mod al millimetro.
 modfix mette queste segnalazioni nel suo report. Misurato in gioco (17/12/2026), le interazioni della mod fanno
 partire le due clip di una coppia entro 0,03 s, come paircheck presuppone.
+
+`tools/jazzcheck.py` legge le macchine Jazz di una mod come sono fatte quelle del gioco (si leggono tutte quelle del
+gioco e le 349 dei 74 pacchetti di mod installati qui; due no). Ripara il pattern di un nodo Play scritto senza lo zero
+che EA mette dopo i caratteri (lo scrittore di s3py lo omette): altrimenti un pattern di lunghezza pari come `{Clip}`
+finisce 4 byte prima. Con la vasca dell'amore di TheSims3AspirationSystem il gioco andava in crash nel codice Jazz a
+ogni ingresso (ACCESS_VIOLATION a 0x007f74e3, due volte su due); con le macchine riparate il Sim entra e si siede
+(17/12/2026). Anche modfix le ripara e le elenca nel report.
 
 ## Contribuire
 
