@@ -501,6 +501,32 @@ def spread_turns(rig: rigmod.Rig, c: cm.Clip, table: list | None = None) -> tupl
 # The game's own adult clips have them in 55 of 3343 (on fire, fights, slaps, tantrums), the converted ones three to
 # five times as often (rewards 5.5 %, Open for Business 8.4 %). With the turn spreading, off by default.
 WOBBLE, WOBBLE_BACK = 45.0, 15.0
+# A wobble is smoothed only if the limb's end (hand or foot; the head for neck and spine) does not move more jerkily
+# for it: its change of velocity around the keys grows by under JERK cm a frame. flourSackBaby_rock's forearm turns
+# 49 degrees there and back while the hand keeps a steady path (the hand turns the other way): smoothed alone, the
+# hand jumped 8 cm off its path, 16 cm a frame in game.
+JERK = 1.0
+
+
+def _end(name: str) -> str | None:
+    """The bone at the end of the limb a LIMBS bone moves (none for the end bones themselves and the root)."""
+    for side in 'LR':
+        if name.startswith((f'b__{side}_Clavicle', f'b__{side}_UpperArm__', f'b__{side}_Forearm__')):
+            return f'b__{side}_Hand__'
+        if name.startswith((f'b__{side}_Thigh__', f'b__{side}_Calf__')):
+            return f'b__{side}_Foot__'
+    if name.startswith(('b__Neck', 'b__Spine')):
+        return 'b__Head__'
+    return None
+
+
+def _jerk(rig: rigmod.Rig, c: cm.Clip, bone: str, f0: int, f1: int) -> float:
+    """The largest change of velocity of a bone (model space, cm) over frames f0..f1."""
+    i = rig.names.index(bone)
+    model = ikfix._poses(rig, c)[1]
+    f0, f1 = max(f0, 0), min(f1, len(model) - 1)
+    p = np.array([[float(x) for x in model[k][i][0:3]] for k in range(f0, f1 + 1)]) * 100
+    return float(np.linalg.norm(np.diff(p, 2, axis=0), axis=1).max()) if len(p) > 2 else 0.0
 
 
 def smooth_wobbles(rig: rigmod.Rig, c: cm.Clip, table: list | None = None) -> tuple[dict, list[str]]:
@@ -556,8 +582,19 @@ def smooth_wobbles(rig: rigmod.Rig, c: cm.Clip, table: list | None = None) -> tu
             if weighs and any(weighs[f] for f in range(int(frames[a]), min(int(frames[b]) + 1, len(weighs)))):
                 continue
             between = Slerp([0.0, 1.0], Rotation.concatenate([r[a], r[b]]))
+            trial = values.copy()
             for j in range(a + 1, b):
-                values[j, :4] = between([(j - a) / (b - a)])[0].as_quat().astype(np.float32)
+                trial[j, :4] = between([(j - a) / (b - a)])[0].as_quat().astype(np.float32)
+            end = _end(names[track])
+            if end is not None and end in rig.names:
+                f0, f1 = int(frames[a]) - 1, int(frames[b]) + 1
+                before = _jerk(rig, c, end, f0, f1)
+                c.tracks[track][cm.ORIENTATION] = cm.Curve(cm.ORIENTATION, curve.frames, trial, curve.no_blend)
+                after = _jerk(rig, c, end, f0, f1)
+                c.tracks[track][cm.ORIENTATION] = cm.Curve(cm.ORIENTATION, curve.frames, values, curve.no_blend)
+                if after > before + JERK:
+                    continue
+            values = trial
             done.append(f'{int(frames[a + 1])}-{int(frames[b - 1])} ({deg:.0f}°)')
         if done:
             new = cm.Curve(cm.ORIENTATION, curve.frames, values, curve.no_blend)

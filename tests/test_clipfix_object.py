@@ -139,3 +139,17 @@ def test_a_steady_fast_turn_is_not_a_wobble():
     rig = rigmod.Rig.__new__(rigmod.Rig)
     rig.names, rig.hashes = ['b__R_UpperArm__'], [0x1234]
     assert clipfix.smooth_wobbles(rig, clip_of([0, 50, 100, 150, 200, 250, 300, 350]))[0] == {}
+
+
+def test_a_wobble_that_steadies_the_hand_is_left_alone(monkeypatch):
+    from engine import rig as rigmod
+    rig = rigmod.Rig.__new__(rigmod.Rig)
+    rig.names, rig.hashes = ['b__R_Forearm__', 'b__R_Hand__'], [0x1234, 0x5678]
+    deg = [0, 5, 10, 15, 20, 25, 50, -5, 30, 45, 50, 55]
+    # flourSackBaby_rock: the hand turns the other way and keeps a steady path; smoothed alone, the hand jumps
+    monkeypatch.setattr(clipfix, '_jerk', lambda rig, c, bone, f0, f1: 1.0 if angles(c)[7] < 0 else 9.0)
+    c = clip_of(deg)
+    assert clipfix.smooth_wobbles(rig, c) == ({}, [])
+    assert np.allclose(angles(c), deg, atol=1e-3)
+    monkeypatch.setattr(clipfix, '_jerk', lambda rig, c, bone, f0, f1: 9.0 if angles(c)[7] < 0 else 1.0)
+    assert clipfix.smooth_wobbles(rig, clip_of(deg))[1]
