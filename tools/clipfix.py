@@ -426,7 +426,8 @@ OBJECT_TURN, OBJECT_ISOLATED = 45.0, 0.2
 # one frame: LemonadeStandAdult_SellAdult's right hand, 170 degrees at frame 68, 90 degrees per 1/60 s squared in game,
 # where EA's clips stay under 30) is spread over the frames around it, at most SPREAD degrees a frame. The game's own
 # adult clips have such turns too (85 of 3343, mostly throws and grabs), the converted ones four or five times as often
-# (rewards 9 %, Open for Business 13 %): off by default (spread=True in fixed, --spread-turns).
+# (rewards 9 %, Open for Business 13 %). In game no clip got worse (rewards fixed15-17, Open for Business v5-v6),
+# and the jumps over 60 degrees per 1/60 s went 11 -> 1: on by default (spread=False in fixed, --keep-turns).
 SPREAD = 30.0
 FAST = 10.0             # cm a frame: a bone moving faster around its turn swings (a throw), and keeps its turn
 
@@ -499,7 +500,7 @@ def spread_turns(rig: rigmod.Rig, c: cm.Clip, table: list | None = None) -> tupl
 # where the way across the four keys around it is under a third of WOBBLE a frame (reNuYuSenso_getOut's upper arm
 # rolls 21, -63, +32 degrees at frames 27-29 between steps of 4 to 9: the hand turned 52 degrees per 1/60 s in game).
 # The game's own adult clips have them in 55 of 3343 (on fire, fights, slaps, tantrums), the converted ones three to
-# five times as often (rewards 5.5 %, Open for Business 8.4 %). With the turn spreading, off by default.
+# five times as often (rewards 5.5 %, Open for Business 8.4 %). With the turn spreading (--keep-turns leaves both).
 WOBBLE, WOBBLE_BACK = 45.0, 15.0
 # A wobble is smoothed only if the limb's end (hand or foot; the head for neck and spine) does not move more jerkily
 # for it: its change of velocity around the keys grows by under JERK cm a frame. flourSackBaby_rock's forearm turns
@@ -752,7 +753,7 @@ def wanted(c: cm.Clip, table: list, names: set[str], rig: rigmod.Rig | None = No
 
 
 def fixed(rig: rigmod.Rig, data: bytes, arms: bool, poles: bool, arm_slot: str,
-          spikes: bool = True, object_spans: list[tuple[int, int]] = (), spread: bool = False) -> tuple[bytes, str, list[str]]:
+          spikes: bool = True, object_spans: list[tuple[int, int]] = (), spread: bool = True) -> tuple[bytes, str, list[str]]:
     """The clip with its spikes smoothed and the IK channels written, a line on its check and the spike lines."""
     before = cm.read(data)
     c = cm.read(data)
@@ -802,7 +803,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument('--no-poles', action='store_true')
     ap.add_argument('--arm-slot', default='b__ROOT__')
     ap.add_argument('--keep-spikes', action='store_true')
-    ap.add_argument('--spread-turns', action='store_true', help='spread turns that stay (SPREAD) and smooth wobbles (WOBBLE)')
+    ap.add_argument('--keep-turns', action='store_true',
+                    help='leave the turns that stay (SPREAD) and the wobbles (WOBBLE) as they are')
     a = ap.parse_args(argv[1:])
     if Path(a.out).resolve() == Path(a.package).resolve():
         raise SystemExit('write to another file: the original is read while the copy is written')
@@ -831,7 +833,7 @@ def main(argv: list[str]) -> int:
         if c.name in objects or not wanted(c, cm.ik_table(data), set(a.clip), rig):
             continue
         out, line, notes = fixed(rig, data, not a.no_arms, not a.no_poles, a.arm_slot, not a.keep_spikes,
-                                 spans.get(c.name.lower(), ()), a.spread_turns)
+                                 spans.get(c.name.lower(), ()), not a.keep_turns)
         replace[(e.type, e.group, e.instance)] = out
         print(f'{c.name}: {line}')
         for note in notes:

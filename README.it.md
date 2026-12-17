@@ -139,15 +139,21 @@ nomi: mettetele al posto degli originali (tenendo gli originali fuori da `Mods`)
   fotogramma (una mano a 66 cm all'inizio di ogni giro di `repossess_loopUpDown`; una clip delle ricompense, una di
   Open for Business, nessuna di 1500 del gioco).
 
-`--spread-turns` (spento di default) distribuisce anche la rotazione di un osso oltre 90 gradi in un fotogramma che
-poi resta (una posa della mano cambiata di colpo) su alcuni fotogrammi, al massimo 30 gradi ciascuno, salvo che l'osso
-si muova veloce (un lancio): in gioco la mano di `LemonadeStandAdult_SellAdult` è passata da 86 a 16 gradi per 1/60 s
-di cambio di rotazione, dove le clip del gioco restano sotto 30; cambierebbe 50 delle 3343 clip del gioco (prese con le
-dita, qualche polso), quindi è una scelta. Smussa anche un arto che trema (un passo oltre 45 gradi fra passi nel verso
-opposto, dove il percorso fra i fotogrammi attorno è lento: il braccio di reNuYuSenso_getOut che ruota di +21, -63,
-+32 gradi fra passi di 4-9; la rotazione della mano per fotogramma è passata da 70 a 8 gradi); le clip del gioco lo
-fanno in 38 su 3343 (fuoco, risse), le ricompense in 12 su 348, Open for Business in 62 su 901. Le braccia che tengono
-un oggetto con l'IK sono lasciate all'IK.
+Le clip convertite ricevono anche due correzioni di cui le clip del gioco hanno raramente bisogno (`--keep-turns`
+le lascia fuori):
+- la rotazione di un osso oltre 90 gradi in un fotogramma che poi resta (una posa della mano cambiata di colpo) è
+  distribuita su alcuni fotogrammi, al massimo 30 gradi ciascuno, salvo che l'osso si muova veloce (un lancio): in
+  gioco la mano di `LemonadeStandAdult_SellAdult` è passata da 86 a 16 gradi per 1/60 s di cambio di rotazione, dove
+  le clip del gioco restano sotto 30 (cambierebbe 50 delle 3343 clip del gioco: prese con le dita, qualche polso);
+- un arto che trema (un passo oltre 45 gradi fra passi nel verso opposto, dove il percorso fra i fotogrammi attorno è
+  lento: il braccio di reNuYuSenso_getOut che ruota di +21, -63, +32 gradi fra passi di 4-9) viene smussato, salvo
+  che la mano o il piede alla sua estremità mantenga un percorso regolare (un avambraccio che si torce mentre la mano
+  ruota nel verso opposto: smussato da solo, la mano salterebbe); la rotazione della mano di reNuYuSenso_getOut per
+  fotogramma è passata da 70 a 8 gradi. Le clip del gioco lo fanno in 27 su 3343 (fuoco, risse), le ricompense in 12
+  su 348, Open for Business in 47 su 901.
+
+Le braccia che tengono un oggetto con l'IK sono lasciate all'IK. Sulle ricompense in gioco le rotazioni delle ossa
+oltre 60 gradi per 1/60 s dopo la fusione sono passate da 11 clip a 1, e nessuna è peggiorata nelle prove ripetute.
 
 Ogni regola è tarata sulle clip adulte del Sim del gioco (le 3343 di FullBuild0): le regole della traiettoria e
 della piroetta non ne cambierebbero nessuna; quella dei capovolgimenti ne smussa 45 (19 solo sulle dita, le altre per

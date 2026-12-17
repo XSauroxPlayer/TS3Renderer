@@ -132,14 +132,19 @@ place of the originals (keep the originals out of `Mods`). What the copies get:
   start of each round of `repossess_loopUpDown`; one clip of the rewards, one of Open for Business, none of 1500 of
   the game's).
 
-`--spread-turns` (off by default) also spreads a bone's turn over 90 degrees in one frame that stays there (a hand
-pose switched at once) over a few frames, at most 30 degrees each, unless the bone is moving fast (a throw): in game
-`LemonadeStandAdult_SellAdult`'s hand went from 86 to 16 degrees per 1/60 s of change of turn, where the game's own
-clips stay under 30; it would change 50 of the game's 3343 clips (finger grabs, a few wrists), so it is a choice. It
-also smooths a limb that wobbles (a step over 45 degrees between steps the other way, where the way across is slow:
-reNuYuSenso_getOut's upper arm rolling +21, -63, +32 degrees between steps of 4 to 9; its hand's turn per frame went
-from 70 to 8 degrees); the game's own clips do it in 38 of 3343 (fires, fights), the rewards in 12 of 348, Open for
-Business in 62 of 901. Arms that hold an object by IK are left to the IK.
+The converted clips also get two fixes the game's own clips rarely need (`--keep-turns` leaves them out):
+- a bone's turn over 90 degrees in one frame that stays there (a hand pose switched at once) is spread over a few
+  frames, at most 30 degrees each, unless the bone is moving fast (a throw): in game
+  `LemonadeStandAdult_SellAdult`'s hand went from 86 to 16 degrees per 1/60 s of change of turn, where the game's own
+  clips stay under 30 (it would change 50 of the game's 3343 clips: finger grabs, a few wrists);
+- a limb that wobbles (a step over 45 degrees between steps the other way, where the way across is slow:
+  reNuYuSenso_getOut's upper arm rolling +21, -63, +32 degrees between steps of 4 to 9) is smoothed, unless the
+  hand or foot at its end keeps a steady path through it (a forearm twisting while the hand turns back the other
+  way: smoothed alone, the hand would jump); reNuYuSenso_getOut's hand went from 70 to 8 degrees a frame. The
+  game's own clips do it in 27 of 3343 (fires, fights), the rewards in 12 of 348, Open for Business in 47 of 901.
+
+Arms that hold an object by IK are left to the IK. Over the rewards in game the bone turns over 60 degrees per
+1/60 s after the blend in went from 11 clips to 1, and none got worse over repeated runs.
 
 Each rule is calibrated on the game's own adult Sim clips (FullBuild0's 3343): the path and spin rules would change
 none of them; the flip rule smooths 45 (19 of them on fingers only, most others in fights), and 13 share the twist

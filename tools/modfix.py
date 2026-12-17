@@ -3,7 +3,7 @@ folders goes through tools/clipfix.py (IK channels, flips, excursions, spins), t
 tools/clipcheck.py and tools/paircheck.py (each Sim clip against its object's), the package's Jazz machines through
 tools/jazzcheck.py (a clip pattern without its zero unit is mended), and what is left needs the author's hands.
 
-    python tools/modfix.py <package or folder> ... --out <folder> [--report report.md] [--keep-spikes] [--spread-turns]
+    python tools/modfix.py <package or folder> ... --out <folder> [--report report.md] [--keep-spikes] [--keep-turns]
 
 <out> receives a fixed copy of each package that had something to fix, under the same name and subfolder; put them in
 place of the originals (keep the originals out of Mods: two packages with the same clips leave it to the load order
@@ -44,7 +44,7 @@ ADVICE = {
 }
 
 
-def run(paths: list[str], out: Path, keep_spikes: bool = False, spread: bool = False) -> list[dict]:
+def run(paths: list[str], out: Path, keep_spikes: bool = False, spread: bool = True) -> list[dict]:
     """Fixes every package; returns per package {name, written, clips: [{name, changed, notes, left}]}."""
     rig = rigmod.read(pkg.game().get(pkg.RIG, clipfix.AURIG))
     results = []
@@ -149,14 +149,15 @@ def main(argv: list[str]) -> int:
     ap.add_argument('--out', required=True)
     ap.add_argument('--report')
     ap.add_argument('--keep-spikes', action='store_true')
-    ap.add_argument('--spread-turns', action='store_true', help="clipfix's turn spreading (clipfix.SPREAD)")
+    ap.add_argument('--keep-turns', action='store_true',
+                    help="no turn spreading or wobble smoothing (clipfix.SPREAD, clipfix.WOBBLE)")
     a = ap.parse_args(argv[1:])
     out = Path(a.out)
     sources = [Path(p).resolve() for p in a.paths]
     if any(out.resolve() == s or s in out.resolve().parents for s in sources if s.is_dir()):
         raise SystemExit('write to a folder outside the mod: the originals are read while the copies are written')
     out.mkdir(parents=True, exist_ok=True)
-    results = run(a.paths, out, a.keep_spikes, a.spread_turns)
+    results = run(a.paths, out, a.keep_spikes, not a.keep_turns)
     text = report(results)
     target = Path(a.report) if a.report else out / 'report.md'
     target.write_text(text, encoding='utf-8')

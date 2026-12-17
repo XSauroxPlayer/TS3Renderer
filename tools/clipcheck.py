@@ -215,7 +215,7 @@ def check(rig: rigmod.Rig, data: bytes, turn: float) -> tuple[str, list[str]] | 
                      + ' (clipfix.py gives them that frame)')
     for line in clipfix.smooth_wobbles(rig, c, table)[1]:      # c: after the spikes above were smoothed
         found.append('wobble: ' + line.replace('wobble smoothed', 'turns there and back within three frames')
-                     + ' (clipfix.py --spread-turns smooths it)')
+                     + ' (clipfix.py smooths it)')
     return c.name, found
 
 
