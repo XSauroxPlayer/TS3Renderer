@@ -507,6 +507,9 @@ WOBBLE, WOBBLE_BACK = 45.0, 15.0
 # 49 degrees there and back while the hand keeps a steady path (the hand turns the other way): smoothed alone, the
 # hand jumped 8 cm off its path, 16 cm a frame in game.
 JERK = 1.0
+# An arm's wobble is left to the IK only where its object's target weighs in full: reNuYuSenso_succeed's arm swings
+# 71 degrees out and 84 back at frame 409 while the target ramps from the handle (0.35) to the world: 35 cm in game.
+HELD = 0.99
 
 
 def _end(name: str) -> str | None:
@@ -533,7 +536,7 @@ def _jerk(rig: rigmod.Rig, c: cm.Clip, bone: str, f0: int, f1: int) -> float:
 def smooth_wobbles(rig: rigmod.Rig, c: cm.Clip, table: list | None = None) -> tuple[dict, list[str]]:
     """The wobbles of limb bones (keys one frame apart) smoothed in place: the two keys inside the four around the
     step take the rotation between the outer two. An arm chain's bones are left alone where an object target of
-    `table` weighs over those keys (the IK holds the hand there). Returns the curves changed and a line each."""
+    `table` weighs in full (HELD) over those keys (the IK holds the hand there). Returns the curves changed and a line each."""
     from scipy.spatial.transform import Rotation, Slerp
     names = dict(zip(rig.hashes, rig.names))
     found = {}                                  # track -> [(first inner key, inner keys, degrees)]
@@ -568,7 +571,7 @@ def smooth_wobbles(rig: rigmod.Rig, c: cm.Clip, table: list | None = None) -> tu
                 continue
             chain = rig.chains[k]
             info = [chain.info[n] for n, actor, _ in entries if actor != 'x' and 0 <= n < len(chain.info)]
-            weighs = [any(float(local[i, 2]) > 0.0 for i in info) for local in locals_]
+            weighs = [any(float(local[i, 2]) >= HELD for i in info) for local in locals_]
             for bone in chain.bones:
                 held[rig.hashes[bone]] = weighs
     changed, lines = {}, []

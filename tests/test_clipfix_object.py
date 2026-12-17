@@ -153,3 +153,18 @@ def test_a_wobble_that_steadies_the_hand_is_left_alone(monkeypatch):
     assert np.allclose(angles(c), deg, atol=1e-3)
     monkeypatch.setattr(clipfix, '_jerk', lambda rig, c, bone, f0, f1: 9.0 if angles(c)[7] < 0 else 1.0)
     assert clipfix.smooth_wobbles(rig, clip_of(deg))[1]
+
+
+def test_an_arm_wobble_is_left_to_the_ik_only_where_the_object_weighs_in_full(monkeypatch):
+    from types import SimpleNamespace
+    from engine import rig as rigmod
+    rig = rigmod.Rig.__new__(rigmod.Rig)
+    rig.names, rig.hashes = ['b__R_UpperArm__', 'info'], [0x1234, 0x5678]
+    rig.chains = [SimpleNamespace(bones=[], info=[]), SimpleNamespace(bones=[0], info=[1])]
+    deg = [0, 5, 10, 15, 20, 25, 50, -5, 30, 45, 50, 55]
+    table = [[], [(0, 'object', 'slot_handle_ik')]]
+    for weight, smoothed in ((1.0, False), (0.35, True)):     # reNuYuSenso_succeed: the target ramping out
+        local = np.zeros((2, 3))
+        local[1, 2] = weight
+        monkeypatch.setattr(clipfix.ikfix, '_poses', lambda rig, c, at=None: ([local] * 12, None))
+        assert bool(clipfix.smooth_wobbles(rig, clip_of(deg), table)[1]) == smoothed
