@@ -149,10 +149,10 @@ le lascia fuori):
   lento: il braccio di reNuYuSenso_getOut che ruota di +21, -63, +32 gradi fra passi di 4-9) viene smussato, salvo
   che la mano o il piede alla sua estremità mantenga un percorso regolare (un avambraccio che si torce mentre la mano
   ruota nel verso opposto: smussato da solo, la mano salterebbe); la rotazione della mano di reNuYuSenso_getOut per
-  fotogramma è passata da 70 a 8 gradi. Le clip del gioco lo fanno in 27 su 3343 (fuoco, risse), le ricompense in 12
+  fotogramma è passata da 70 a 8 gradi. Le clip del gioco lo fanno in 32 su 3343 (fuoco, risse), le ricompense in 13
   su 348, Open for Business in 47 su 901.
 
-Le braccia che tengono un oggetto con l'IK sono lasciate all'IK. Sulle ricompense in gioco le rotazioni delle ossa
+Le braccia sono lasciate all'IK dove il bersaglio di un oggetto le tiene del tutto. Sulle ricompense in gioco le rotazioni delle ossa
 oltre 60 gradi per 1/60 s dopo la fusione sono passate da 11 clip a 1, e nessuna è peggiorata nelle prove ripetute.
 
 Ogni regola è tarata sulle clip adulte del Sim del gioco (le 3343 di FullBuild0): le regole della traiettoria e

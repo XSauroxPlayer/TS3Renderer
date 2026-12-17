@@ -141,9 +141,9 @@ The converted clips also get two fixes the game's own clips rarely need (`--keep
   reNuYuSenso_getOut's upper arm rolling +21, -63, +32 degrees between steps of 4 to 9) is smoothed, unless the
   hand or foot at its end keeps a steady path through it (a forearm twisting while the hand turns back the other
   way: smoothed alone, the hand would jump); reNuYuSenso_getOut's hand went from 70 to 8 degrees a frame. The
-  game's own clips do it in 27 of 3343 (fires, fights), the rewards in 12 of 348, Open for Business in 47 of 901.
+  game's own clips do it in 32 of 3343 (fires, fights), the rewards in 13 of 348, Open for Business in 47 of 901.
 
-Arms that hold an object by IK are left to the IK. Over the rewards in game the bone turns over 60 degrees per
+Arms are left to the IK where an object's target holds them in full. Over the rewards in game the bone turns over 60 degrees per
 1/60 s after the blend in went from 11 clips to 1, and none got worse over repeated runs.
 
 Each rule is calibrated on the game's own adult Sim clips (FullBuild0's 3343): the path and spin rules would change
