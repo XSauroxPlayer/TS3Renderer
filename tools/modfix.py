@@ -74,7 +74,7 @@ def run(paths: list[str], out: Path, keep_spikes: bool = False, spread: bool = F
             if c.name in objects or pkg.fnv32('b__pelvis__') not in c.tracks:
                 continue                        # not a Sim clip (an object's)
             changed, notes, now = '', [], data
-            if clipfix.wanted(c, cm.ik_table(data), set()):
+            if clipfix.wanted(c, cm.ik_table(data), set(), rig):
                 now, changed, notes = clipfix.fixed(rig, data, True, True, 'b__ROOT__', not keep_spikes,
                                                     spans.get(c.name.lower(), ()), spread)
                 replace[(e.type, e.group, e.instance)] = now

@@ -574,11 +574,26 @@ def rig_names(package: str) -> dict[int, str]:
     return out
 
 
-def wanted(c: cm.Clip, table: list, names: set[str]) -> bool:
+def _armless(rig: rigmod.Rig, c: cm.Clip, table: list) -> bool:
+    """An arm chain with no target whose Info bone weighs in some key (keyed position z above 0)."""
+    for k in range(2):
+        info = rig.chains[k].info
+        if not any(0 <= n < len(info) and (curve := c.tracks.get(rig.hashes[info[n]], {}).get(cm.POSITION)) is not None
+                   and float(curve.values[:, 2].max()) > 0.0 for n, _, _ in (table[k] if k < len(table) else [])):
+            return True
+    return False
+
+
+def wanted(c: cm.Clip, table: list, names: set[str], rig: rigmod.Rig | None = None) -> bool:
+    """A Sim's clip to fix: not one with world targets already (ours, or the game's), unless an arm has no live
+    target (Open for Business's bag clips: world targets, but the left hand's only target never weighs, and the game
+    held that hand where the clip before put it until the blend ended, 33 cm off)."""
     if names:
         return c.name in names
+    if not (c.name.lower().startswith('a') and pkg.fnv32('b__pelvis__') in c.tracks):
+        return False
     slots = {s for chain in table for _, _, s in chain}
-    return c.name.lower().startswith('a') and pkg.fnv32('b__pelvis__') in c.tracks and 'rootWorld' not in slots
+    return 'rootWorld' not in slots or (rig is not None and _armless(rig, c, table))
 
 
 def fixed(rig: rigmod.Rig, data: bytes, arms: bool, poles: bool, arm_slot: str,
@@ -653,7 +668,7 @@ def main(argv: list[str]) -> int:
                 for note in notes:
                     print(f'    {note}')
     for e, data, c in read:
-        if c.name in objects or not wanted(c, cm.ik_table(data), set(a.clip)):
+        if c.name in objects or not wanted(c, cm.ik_table(data), set(a.clip), rig):
             continue
         out, line, notes = fixed(rig, data, not a.no_arms, not a.no_poles, a.arm_slot, not a.keep_spikes,
                                  spans.get(c.name.lower(), ()), a.spread_turns)
