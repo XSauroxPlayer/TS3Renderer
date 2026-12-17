@@ -143,8 +143,8 @@ The converted clips also get two fixes the game's own clips rarely need (`--keep
   way: smoothed alone, the hand would jump); reNuYuSenso_getOut's hand went from 70 to 8 degrees a frame. The
   game's own clips do it in 32 of 3343 (fires, fights), the rewards in 13 of 348, Open for Business in 47 of 901.
 
-Arms are left to the IK where an object's target holds them in full. Over the rewards in game the bone turns over 60 degrees per
-1/60 s after the blend in went from 11 clips to 1, and none got worse over repeated runs.
+Arms are left to the IK where an object's target holds them in full. Over the rewards in game the bone turns over 60
+degrees per 1/60 s after the blend in went from 11 clips to 1, and none got worse over repeated runs.
 
 Each rule is calibrated on the game's own adult Sim clips (FullBuild0's 3343): the path and spin rules would change
 none of them; the flip rule smooths 45 (19 of them on fingers only, most others in fights), and 13 share the twist
