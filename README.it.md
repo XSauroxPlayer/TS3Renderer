@@ -98,6 +98,7 @@ python tools/bodyshape.py <registrazione.ts3rec>
 python tools/animcheck.py s.npz --start <tick>  # difetti di una scena giocata: dentro gli oggetti, pavimento, scatti
 python tools/ikfix.py s.json <clip> corretta.npz  # la stessa scena con la clip dotata dei canali IK del gioco
 python tools/clipcheck.py <pacchetto o cartella della mod>   # controllo rapido delle clip del Sim, senza scena
+python tools/paircheck.py <pacchetto o cartella della mod>   # ogni clip del Sim contro la clip del suo oggetto
 python tools/clipfix.py mod.package corretto.package       # le clip adulte del Sim della mod con le correzioni scritte
 python tools/modfix.py <cartella della mod> --out corretti  # clipfix su ogni pacchetto, e un report per l'autore
 python tools/bgrun.py start                         # il gioco in background, per registrare con il PC in uso
@@ -124,7 +125,12 @@ nomi: mettetele al posto degli originali (tenendo gli originali fuori da `Mods`)
 - i capovolgimenti di un osso per un fotogramma smussati (un polso girato per una key), le mani, i piedi o la testa
   che escono dalla traiettoria per uno-tre fotogrammi e tornano, e un fotogramma del corpo che esce da una piroetta;
 - una torsione che la sorgente teneva fra -90 e 90 gradi fatta proseguire oltre 90 (un polso la cui pelle girava di
-  170 gradi in un fotogramma).
+  170 gradi in un fotogramma);
+- nella clip di un oggetto accoppiata a una clip del Sim (`o2a_x` con `a2o_x`), un osso con una key fuori dalla sua
+  rotazione per un fotogramma (la controrotazione di una manovella con una key a metà del salto di 360 gradi: lo slot
+  che il Sim tiene con l'IK girava di 148 gradi e la mano saltava di 30 cm), e le braccia della clip del Sim che
+  tengono quell'oggetto negli stessi fotogrammi (il convertitore le aveva prese dalla key sbagliata). Fra le 3503
+  clip di oggetti del gioco una sola ha una key così.
 
 Ogni regola è tarata sulle clip adulte del Sim del gioco (le 3343 di FullBuild0): le regole della traiettoria e
 della piroetta non ne cambierebbero nessuna; quella dei capovolgimenti ne smussa 45 (19 solo sulle dita, le altre per
@@ -134,6 +140,15 @@ della clip, una posa della mano cambiata in un fotogramma, un braccio che cambia
 `tools/clipcheck.py` dà le stesse segnalazioni senza scrivere nulla. Verificato in gioco sulle ricompense di
 TheSims3AspirationSystem (145 clip registrate nei due modi): le clip con uno scatto oltre 10 cm entrando sono passate
 da 93 a 4.
+
+`tools/paircheck.py` controlla ogni clip del Sim contro la clip del suo oggetto (`a2o_x` contro `o2a_x`). Dove l'IK
+del Sim tiene una mano sull'oggetto a peso pieno, il gioco mette la mano sullo slot dell'oggetto più l'offset della
+clip, che un convertitore ricava dalla mano della clip stessa: le due coincidono (0,1 cm in tutte le coppie delle
+ricompense). Segnala i fotogrammi in cui si separano (un braccio cambiato senza il suo oggetto) e uno slot che salta
+per un fotogramma (la manovella della macchina dei soldi falsi: 17 cm al fotogramma 41 di `counterfeit_stop`). Il
+punto del Sim nello spazio dell'oggetto, se non è dato, viene stimato e risulta quello della mod al millimetro.
+modfix mette queste segnalazioni nel suo report. Misurato in gioco (17/12/2026), le interazioni della mod fanno
+partire le due clip di una coppia entro 0,03 s, come paircheck presuppone.
 
 ## Contribuire
 

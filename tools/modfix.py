@@ -1,6 +1,7 @@
 """Fixes a mod's Sim animations in one go and writes a report for its author: every package of the given files or
 folders goes through tools/clipfix.py (IK channels, flips, excursions, spins), the result through
-tools/clipcheck.py, and what is left needs the author's hands.
+tools/clipcheck.py and tools/paircheck.py (each Sim clip against its object's), and what is left needs the author's
+hands.
 
     python tools/modfix.py <package or folder> ... --out <folder> [--report report.md] [--keep-spikes]
 
@@ -21,6 +22,7 @@ from engine import clip as cm, pkg  # noqa: E402
 from engine import rig as rigmod  # noqa: E402
 import clipcheck  # noqa: E402
 import clipfix  # noqa: E402
+import paircheck  # noqa: E402
 
 # What the author can do about each finding clipfix leaves (clipcheck's kinds).
 ADVICE = {
@@ -34,6 +36,8 @@ ADVICE = {
     'excursion': 'a hand, foot or head left its path again after the fix: look at those frames',
     'detour': 'a key of the body left its turn again after the fix: look at those frames',
     'not read': 'the clip format is not known to the reader: the clip is copied as it is',
+    'pair': 'where the Sim\'s IK holds the object, the hand is pulled off the clip\'s own arm, or the object\'s slot '
+            'jumps: look at both clips at those frames',
 }
 
 
@@ -45,21 +49,31 @@ def run(paths: list[str], out: Path, keep_spikes: bool = False) -> list[dict]:
     for path in clipcheck.packages(paths):
         base = next((r for r in roots if r.is_dir() and r in path.parents), path.parent)
         rel = path.relative_to(base)
-        replace, clips = {}, []
+        replace, clips, read = {}, [], []
         for e in pkg.read_index(str(path)):
             if e.type != pkg.CLIP:
                 continue
             data = pkg.read(e)
             try:
-                c = cm.read(data)
+                read.append((e, data, cm.read(data)))
             except Exception as ex:
                 clips.append({'name': f'{e.instance:016X}', 'changed': '', 'notes': [], 'left': [f'not read: {ex!r}'[:100]]})
-                continue
-            if pkg.fnv32('b__pelvis__') not in c.tracks:
+        objects = clipfix.paired_objects({c.name: data for _, data, c in read}) if not keep_spikes else set()
+        bones = clipfix.rig_names(str(path)) if objects else {}
+        spans = {}              # a2o name (lower case) -> its object's smoothed spans
+        for e, data, c in read:
+            if c.name in objects:
+                now, notes, spans['a2o_' + c.name[4:].lower()] = clipfix.fixed_object(data, bones)
+                if now is not None:             # an object's clip paired with a Sim clip: its spikes
+                    replace[(e.type, e.group, e.instance)] = now
+                    clips.append({'name': c.name, 'changed': 'object clip', 'notes': notes, 'left': []})
+        for e, data, c in read:
+            if c.name in objects or pkg.fnv32('b__pelvis__') not in c.tracks:
                 continue                        # not a Sim clip (an object's)
             changed, notes, now = '', [], data
             if clipfix.wanted(c, cm.ik_table(data), set()):
-                now, changed, notes = clipfix.fixed(rig, data, True, True, 'b__ROOT__', not keep_spikes)
+                now, changed, notes = clipfix.fixed(rig, data, True, True, 'b__ROOT__', not keep_spikes,
+                                                    spans.get(c.name.lower(), ()))
                 replace[(e.type, e.group, e.instance)] = now
             checked = clipcheck.check(rig, now, clipfix.TURN)
             # a flip still found in the written clip sits at the edge of clipfix's rule (the keys' rounding)
@@ -72,6 +86,10 @@ def run(paths: list[str], out: Path, keep_spikes: bool = False) -> list[dict]:
             written = out / rel
             written.parent.mkdir(parents=True, exist_ok=True)
             pkg.copy_package(str(path), str(written), replace)
+        by_name = {c['name']: c for c in clips}
+        for pair in paircheck.check(str(written or path)):
+            if pair['clip'] in by_name:
+                by_name[pair['clip']]['left'] += paircheck.lines(pair)
         if clips:
             results.append({'name': str(rel), 'written': written, 'clips': clips, 'fixed': len(replace)})
     return results
@@ -81,7 +99,8 @@ def report(results: list[dict]) -> str:
     lines = ['# Sim animation report', '',
              'Made by TS3Renderer `tools/modfix.py`. "Fixed" clips got the IK channels the game\'s own clips carry '
              '(so they blend in from the idles without a jump) and had their one-frame flips, excursions and spin '
-             'keys smoothed. "Left" lists what needs the author.', '',
+             'keys smoothed; an object\'s clip paired with a Sim clip had its one-frame bad keys smoothed, and the '
+             'arms that hold it the same frames. "Left" lists what needs the author.', '',
              '| package | Sim clips | fixed | with something left |', '|---|---|---|---|']
     for r in results:
         left = sum(1 for c in r['clips'] if c['left'])

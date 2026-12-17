@@ -94,6 +94,7 @@ python tools/bodyshape.py <recording.ts3rec>   # a Sim's body shape from its out
 python tools/animcheck.py s.npz --start <tick>  # defects of a played scene: inside objects, floor, slides, jumps
 python tools/ikfix.py s.json <clip> fixed.npz     # the same scene with the clip given the game's IK channels
 python tools/clipcheck.py <mod package or folder> # quick check of a mod's Sim clips, no scene
+python tools/paircheck.py <mod package or folder> # each Sim clip against its object's clip (a2o/o2a)
 python tools/clipfix.py mod.package fixed.package  # the mod's adult Sim clips with the fixes written
 python tools/modfix.py <mod folder> --out fixed      # clipfix on every package, and a report for the author
 python tools/bgrun.py start                         # the game in the background, for a recording on a PC in use
@@ -118,7 +119,11 @@ place of the originals (keep the originals out of `Mods`). What the copies get:
   pose, so the clip blends in from the Sims' idles without the jump at the end of the blend;
 - one-frame flips of a bone smoothed (a wrist turned over for a key), hands, feet or a head that leave their path for
   one to three keys and come back, and a key of the body that leaves a spin;
-- a twist the source kept within -90..90 degrees turned on past 90 (a wrist whose skin spun 170 degrees in a frame).
+- a twist the source kept within -90..90 degrees turned on past 90 (a wrist whose skin spun 170 degrees in a frame);
+- in an object's clip paired with a Sim clip (`o2a_x` with `a2o_x`), a bone keyed off its turn for a frame (a crank's
+  counter-rotation keyed halfway across the 360 degree wrap, so the slot the Sim holds by IK turned 148 degrees and
+  the hand swung 30 cm), and the arms of the Sim clip that hold that object over the same frames (the converter had
+  taken them from the bad key). Of the game's 3503 object clips one has such a key.
 
 Each rule is calibrated on the game's own adult Sim clips (FullBuild0's 3343): the path and spin rules would change
 none of them; the flip rule smooths 45 (19 of them on fingers only, most others in fights), and 13 share the twist
@@ -127,6 +132,14 @@ per package and clip, what was changed and what is left for the author (a body t
 root, a hand pose switched in one frame, an arm switching targets at once...) with what to do about it.
 `tools/clipcheck.py` gives the same findings without writing anything. Checked in game on TheSims3AspirationSystem's
 rewards (145 clips recorded both ways): clips with a jump over 10 cm when they blend in went from 93 to 4.
+
+`tools/paircheck.py` checks each Sim clip against its object's clip (`a2o_x` against `o2a_x`). Where the Sim's IK
+holds a hand on the object at full weight, the game puts the hand on the object's slot plus the clip's offset, which
+a converter makes from the clip's own hand: the two meet (0.1 cm in every pair of the rewards). It reports the frames
+where they part (an arm changed without its object) and a slot that jumps for a frame (the counterfeiting machine's
+crank: 17 cm at frame 41 of `counterfeit_stop`). The Sim's spot in the object's space is fitted when not given, and
+comes out as the mod's own to the millimetre. modfix puts these findings in its report. Measured in game
+(2026-12-17), the mod's interactions start a pair's two clips within 0.03 s, which is what paircheck assumes.
 
 ## Layout
 

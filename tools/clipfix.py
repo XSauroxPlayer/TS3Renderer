@@ -16,7 +16,9 @@ fights, catches and deaths), 74 of the 416 of TheSims3AspirationSystem's rewards
 stay are listed, not changed, except a key of the body's core (ROOT_bind, pelvis, spine, neck, head) that lies off
 the turn between the keys around it (a spin turning back for two frames). Then a hand, foot or head that leaves its path for one to three keys and comes back
 (an excursion: the reNuYu's hand 111 cm away and back) gets the bone that moves it smoothed the same way; none of
-the game's 3292 adult Sim clips of FullBuild0 has one over the thresholds, 9 of the rewards' clips do.
+the game's 3292 adult Sim clips of FullBuild0 has one over the thresholds, 9 of the rewards' clips do. An object's
+clip paired with a Sim clip in the package (o2a_x with a2o_x) gets its isolated one-frame keys smoothed
+(OBJECT_TURN), and the Sim clip's arms that hold that object by IK the same frames.
 
 Put the copy in place of the original package (keep the original out of Mods: two packages with the same clips
 leave it to the load order which one plays).
@@ -157,13 +159,15 @@ def _spikes(name: str, q: np.ndarray) -> tuple[list[tuple[int, int]], list[tuple
     return found, stays, detours
 
 
-def despike(rig: rigmod.Rig, c: cm.Clip, excursions: bool = True) -> tuple[dict, list[str]]:
+def despike(rig: rigmod.Rig, c: cm.Clip, excursions: bool = True,
+            follow: dict[int, list[tuple[int, int]]] | None = None) -> tuple[dict, list[str]]:
     """Skinned bones that turn more than TURN degrees from one key to the next and come back within BACK degrees
     of where they were in at most SPAN keys (a flipped wrist for a frame or two), or a limb bone's smaller isolated
     turn (LOW, ISOLATED): those keys get the rotation between the two around them, in place in the clip, and so do
     the bone's descendants (a body flipped with its pelvis keeps its legs on it). Then, unless `excursions` is false,
     a hand, foot or head that leaves its path and comes back (EXCURSION) gets the bone that moves it smoothed the same
-    way. Returns
+    way. `follow` ({bone: [(frame before, frame after)]}) smooths those bones too, at the end (an arm whose object's
+    clip was smoothed there: see fixed). Returns
     the curves changed and a line each; turns that do not come back are left alone and listed."""
     names = dict(zip(rig.hashes, rig.names))
     curves = {}
@@ -182,6 +186,7 @@ def despike(rig: rigmod.Rig, c: cm.Clip, excursions: bool = True) -> tuple[dict,
             lines.append(f'{name}: wrap taken back at frame ' + ', '.join(str(int(curve.frames[k])) for k in keys))
     # again after each smoothing: a smaller flip next to a large one is isolated only once the large one is gone
     # (profVonBall_end's hand: 154 degrees at 38, then 58 at 35)
+    put_back = set()                    # (bone, frame before, frame after) of spikes left as they were
     for step in range(3):
         ranges, detours = {}, {}
         for track, (name, curve, q) in curves.items():
@@ -190,11 +195,29 @@ def despike(rig: rigmod.Rig, c: cm.Clip, excursions: bool = True) -> tuple[dict,
                 lines.append(f'{name}: turns {turn:.0f}° at frame {int(curve.frames[k])} and stays (left alone)')
             for into, spans in ((ranges, found), (detours, off)):
                 for k, back in spans:
-                    into.setdefault(rig.names.index(name), []).append((int(curve.frames[k - 1]),
-                                                                       int(curve.frames[back])))
+                    span = (int(curve.frames[k - 1]), int(curve.frames[back]))
+                    if into is ranges and (rig.names.index(name), *span) in put_back:
+                        continue
+                    into.setdefault(rig.names.index(name), []).append(span)
         if step and not (ranges or detours):
             break
+        before = ikfix._poses(rig, c)[1] if ranges else None
+        kept = {t: q.copy() for t, (_, _, q) in curves.items()}
+        first = {b: list(spans) for b, spans in ranges.items()}
         changed.update(_smooth(rig, c, curves, ranges, 'spike', lines, wrapped if step == 0 else frozenset()))
+        # a spike its parent made up for (reNuYu fail_stop, frame 43: the forearm 45 degrees out and back, the upper
+        # arm 42 the other way, the hand on its path): smoothed alone it sends the hand 20 cm off, so the parent too
+        for _ in range(2):
+            ranges = _worse(rig, c, ranges, before)
+            if not ranges:
+                break
+            changed.update(_smooth(rig, c, curves, ranges, 'counter-turn', lines))
+        # still worse two parents up: a fast swing the bones share (the game's a2a_soc_Amorous_LeapIntoArms: the
+        # hand down 119, 83, 34, 6 cm, the forearm's turn made up by the arm and clavicle), not a spike: put back
+        if ranges and _worse(rig, c, ranges, before):
+            back = _put_back(rig, c, curves, kept, ranges, first, lines)
+            changed.update(back[0])
+            put_back |= back[1]
         changed.update(_smooth(rig, c, curves, detours, 'detour', lines))
     # again after each smoothing: an excursion over three keys whose largest part went first (the SimVac's hand:
     # 266-268, then 264-267) shows the rest against the smoothed key
@@ -203,7 +226,83 @@ def despike(rig: rigmod.Rig, c: cm.Clip, excursions: bool = True) -> tuple[dict,
         if not more:
             break
         changed.update(_smooth(rig, c, curves, more, 'excursion', lines))
+    if follow:
+        changed.update(_smooth(rig, c, curves, follow, "object's spike", lines))
     return changed, lines
+
+
+# A smoothing that puts a hand, foot or head more than MOVE cm farther from the line between the keys around than it
+# was: the bone smoothed made up for its parent's turn.
+MOVE = 2.0
+
+
+def _worse(rig: rigmod.Rig, c: cm.Clip, ranges: dict, before: list) -> dict[int, list[tuple[int, int]]]:
+    """Of the ranges just smoothed ({bone: [(key before, key after)]}), those where an end below the bone (ENDS) now
+    lies farther off its path than `before` (the models before the smoothing), given to the bone's parent."""
+    if not ranges:
+        return {}
+    after = ikfix._poses(rig, c)[1]
+    out: dict[int, list[tuple[int, int]]] = {}
+    for bone, spans in ranges.items():
+        parent = int(rig.parents[bone])
+        if parent < 0 or rig.names[parent] == 'b__ROOT__' or any(h in rig.names[parent] for h in HELPERS):
+            continue
+        ends = []
+        for end in ENDS:
+            j = rig.names.index(end)
+            while j >= 0 and j != bone:
+                j = int(rig.parents[j])
+            if j == bone:
+                ends.append(rig.names.index(end))
+        for f0, f1 in spans:
+            if f1 - f0 < 2 or f1 >= len(after):
+                continue
+            for i in ends:
+                p0, p1 = _path(before[f0:f1 + 1], i, None), _path(after[f0:f1 + 1], i, None)
+                if _off(p1, 1, f1 - f0 - 1) > _off(p0, 1, f1 - f0 - 1) + MOVE:
+                    out.setdefault(parent, []).append((f0, f1))
+                    break
+    return out
+
+
+def _put_back(rig: rigmod.Rig, c: cm.Clip, curves: dict, kept: dict, ranges: dict, first: dict,
+              lines: list[str]) -> tuple[dict, set]:
+    """For each range's bone, every key of it and its descendants as it was (`kept`) over the frames smoothed in this
+    pass below it (`first`, the spikes, and the range): returns the curves written again and the spikes put back,
+    (bone, frame before, frame after) each, to be left alone from then on."""
+    below = {}
+    for i, parent in enumerate(rig.parents):
+        below.setdefault(int(parent), []).append(i)
+    out, done = {}, set()
+    for bone, spans in ranges.items():
+        todo, sub = [bone], []
+        while todo:
+            j = todo.pop()
+            sub.append(j)
+            todo += below.get(j, [])
+        for g0, g1 in spans:
+            hits = [(b, f0, f1) for b in sub for f0, f1 in first.get(b, ()) if f0 < g1 and f1 > g0]
+            a = min([g0] + [f0 for _, f0, _ in hits])
+            z = max([g1] + [f1 for _, _, f1 in hits])
+            done |= set(hits)
+            for j in sub:
+                track = rig.hashes[j]
+                if track not in curves:
+                    continue
+                name, curve, q = curves[track]
+                frames = np.asarray(curve.frames, int)
+                inside = (frames > a) & (frames < z)
+                if not inside.any():
+                    continue
+                q[inside] = kept[track][inside]
+                values = curve.values.copy()
+                values[:, :4] = q.astype(np.float32)
+                new = cm.Curve(cm.ORIENTATION, curve.frames, values, curve.no_blend)
+                c.tracks[track][cm.ORIENTATION] = new
+                out[(track, cm.ORIENTATION)] = new
+            lines.append(f"{rig.names[bone]} and below: left as they were at frame {a + 1}-{z - 1} (a fast swing "
+                         f"its bones share: smoothed, the hand, foot or head left its path)")
+    return out, done
 
 
 def _off(p: np.ndarray, k: int, span: int) -> float:
@@ -315,6 +414,98 @@ def _smooth(rig: rigmod.Rig, c: cm.Clip, curves: dict, ranges: dict, what: str, 
     return changed
 
 
+# An object's clip paired with a Sim clip (o2a_x with a2o_x): a bone whose key turns more than OBJECT_TURN and comes
+# back within BACK (and half that turn) in at most SPAN keys, on keys one frame apart, where the keys before it and after its return move less
+# than OBJECT_ISOLATED times that turn. The counterfeiting machine's handle counter-rotates its crank; one key of it
+# lies halfway across the 360 degree wrap (-39.8 between -244.3 and 100.4 = -259.6), so the crank slot the Sim's hand
+# holds by IK turns 148 degrees for a frame and the hand swings 30 cm (64 degrees in counterfeit_loopLook). FullBuild0's 3503 object clips have one
+# (a2o_bbq_grill_loopExpert_hotDogs, a hot dog's); the rewards' 32 o2a have two.
+OBJECT_TURN, OBJECT_ISOLATED = 45.0, 0.2
+
+
+def despike_object(c: cm.Clip, names: dict[int, str] | None = None) -> tuple[dict, list[str], list[tuple[int, int]]]:
+    """The isolated spikes of an object's clip (see OBJECT_ISOLATED) smoothed in place, the bone alone (its children
+    are relative to it); returns the curves changed, a line each and the spans smoothed (frame before, frame after)."""
+    names = names or {}
+    changed, lines, spans_all = {}, [], []
+    for track, kinds in c.tracks.items():
+        curve = kinds.get(cm.ORIENTATION)
+        if curve is None or len(curve.frames) < 3:
+            continue
+        q = curve.values.astype(np.float64)[:, :4].copy()
+        frames = [int(f) for f in curve.frames]
+        spans, k0 = [], 1
+        while k0 < len(q):
+            turn = _angle(q[k0 - 1], q[k0])
+            back = next((j for j in range(k0 + 1, min(k0 + SPAN + 1, len(q)))
+                         if _angle(q[k0 - 1], q[j]) < min(BACK, turn / 2)), None) if turn > OBJECT_TURN else None
+            if back is not None:
+                turn = max(_angle(q[k0 - 1], q[j]) for j in range(k0, back))
+                around = max(_angle(q[k0 - 2], q[k0 - 1]) if k0 >= 2 else 0.0,
+                             _angle(q[back], q[back + 1]) if back + 1 < len(q) else 0.0)
+                if frames[back] - frames[k0 - 1] == back - k0 + 1 and around < OBJECT_ISOLATED * turn:
+                    spans.append((k0, back))
+                    k0 = back
+            k0 += 1
+        if not spans:
+            continue
+        spans_all += [(frames[k0 - 1], frames[back]) for k0, back in spans]
+        for k0, back in spans:
+            a, b = q[k0 - 1], q[back] * (1 if np.dot(q[k0 - 1], q[back]) >= 0 else -1)
+            for k in range(k0, back):
+                t = (frames[k] - frames[k0 - 1]) / (frames[back] - frames[k0 - 1])
+                v = (1 - t) * a + t * b
+                q[k] = v / np.linalg.norm(v)
+        values = curve.values.copy()
+        values[:, :4] = q.astype(np.float32)
+        new = cm.Curve(cm.ORIENTATION, curve.frames, values, curve.no_blend)
+        c.tracks[track][cm.ORIENTATION] = new
+        changed[(track, cm.ORIENTATION)] = new
+        lines.append(f"{names.get(track, f'{track:08X}')}: spike smoothed at frame "
+                     + ', '.join(f'{frames[k0]}' if back - k0 == 1 else f'{frames[k0]}-{frames[back - 1]}'
+                                 for k0, back in spans))
+    return changed, lines, spans_all
+
+
+def paired_objects(clips: dict[str, bytes]) -> set[str]:
+    """Of a package's clips by name, the objects' clips (o2a_x) whose Sim clip (a2o_x) is there too."""
+    lower = {n.lower() for n in clips}
+    return {n for n in clips if n.lower().startswith('o2a_') and 'a2o_' + n[4:].lower() in lower}
+
+
+def fixed_object(data: bytes, names: dict[int, str] | None = None) -> tuple[bytes | None, list[str], list[tuple[int, int]]]:
+    """An object's clip with its isolated spikes smoothed (None when it has none), a line each and the spans
+    smoothed (frame before, frame after)."""
+    before = cm.read(data)
+    c = cm.read(data)
+    changed, lines, spans = despike_object(c, names)
+    if not changed:
+        return None, [], []
+    out = clipwrite.write(data, changed, cm.ik_table(data))
+    after = cm.read(out)
+    for track, kinds in before.tracks.items():
+        for kind, curve in kinds.items():
+            again = after.tracks[track][kind]
+            if (track, kind) in changed:
+                if np.abs(again.values - changed[(track, kind)].values).max() > 1e-3:
+                    raise AssertionError(f'{before.name}: curve {track:08X} not written as meant')
+            elif not (np.array_equal(curve.values, again.values) and np.array_equal(curve.frames, again.frames)):
+                raise AssertionError(f'{before.name}: curve {track:08X}/{kind} changed')
+    if cm.last_needed_event(out) != cm.last_needed_event(data):
+        raise AssertionError(f'{before.name}: events changed')
+    return out, lines, spans
+
+
+def rig_names(package: str) -> dict[int, str]:
+    """Bone names by track hash of the rigs in a package (an object's)."""
+    out = {}
+    for e in pkg.read_index(package):
+        if e.type == pkg.RIG:
+            r = rigmod.read(pkg.read(e))
+            out.update(zip(r.hashes, r.names))
+    return out
+
+
 def wanted(c: cm.Clip, table: list, names: set[str]) -> bool:
     if names:
         return c.name in names
@@ -323,11 +514,17 @@ def wanted(c: cm.Clip, table: list, names: set[str]) -> bool:
 
 
 def fixed(rig: rigmod.Rig, data: bytes, arms: bool, poles: bool, arm_slot: str,
-          spikes: bool = True) -> tuple[bytes, str, list[str]]:
+          spikes: bool = True, object_spans: list[tuple[int, int]] = ()) -> tuple[bytes, str, list[str]]:
     """The clip with its spikes smoothed and the IK channels written, a line on its check and the spike lines."""
     before = cm.read(data)
     c = cm.read(data)
-    smoothed, notes = despike(rig, c) if spikes else ({}, [])
+    # where its object's clip was smoothed (object_spans), the arms that hold that object by IK: the converter took
+    # their keys from the object's spike (counterfeit_stop's right hand 29 cm off the smoothed crank at frame 41)
+    follow = {}
+    for k, entries in enumerate(cm.ik_table(data)[:2]):
+        if k < len(rig.chains) and any(a != 'x' for _, a, _ in entries):
+            follow[rig.chains[k].bones[0]] = list(object_spans)
+    smoothed, notes = despike(rig, c, follow={b: s for b, s in follow.items() if s}) if spikes else ({}, [])
     table, added = ikfix.fix(rig, c, arms, poles, arm_slot, cm.ik_table(data))
     out = clipwrite.write(data, {**smoothed, **added}, table)
     after = cm.read(out)
@@ -362,19 +559,31 @@ def main(argv: list[str]) -> int:
     if Path(a.out).resolve() == Path(a.package).resolve():
         raise SystemExit('write to another file: the original is read while the copy is written')
     rig = rigmod.read(pkg.game().get(pkg.RIG, AURIG))
-    replace = {}
+    replace, read = {}, []
     for e in pkg.read_index(a.package):
         if e.type != pkg.CLIP:
             continue
         data = pkg.read(e)
         try:
-            c = cm.read(data)
+            read.append((e, data, cm.read(data)))
         except Exception as ex:     # a clip the reader does not know is copied as it is
             print(f'{e.instance:016X}: not read ({ex!r}), copied')
+    objects = paired_objects({c.name: data for _, data, c in read}) if not a.keep_spikes else set()
+    bones = rig_names(a.package) if objects else {}
+    spans = {}                  # a2o name (lower case) -> its object's smoothed spans
+    for e, data, c in read:
+        if c.name in objects and (not a.clip or c.name in a.clip):
+            out, notes, spans['a2o_' + c.name[4:].lower()] = fixed_object(data, bones)
+            if out is not None:
+                replace[(e.type, e.group, e.instance)] = out
+                print(f'{c.name}: object clip')
+                for note in notes:
+                    print(f'    {note}')
+    for e, data, c in read:
+        if c.name in objects or not wanted(c, cm.ik_table(data), set(a.clip)):
             continue
-        if not wanted(c, cm.ik_table(data), set(a.clip)):
-            continue
-        out, line, notes = fixed(rig, data, not a.no_arms, not a.no_poles, a.arm_slot, not a.keep_spikes)
+        out, line, notes = fixed(rig, data, not a.no_arms, not a.no_poles, a.arm_slot, not a.keep_spikes,
+                                 spans.get(c.name.lower(), ()))
         replace[(e.type, e.group, e.instance)] = out
         print(f'{c.name}: {line}')
         for note in notes:
