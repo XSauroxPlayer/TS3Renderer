@@ -169,14 +169,6 @@ def start_offset(rig: rigmod.Rig, c: cm.Clip) -> float:
     return float(np.hypot(float(a[0]) - float(b[0]), float(a[2]) - float(b[2]))) * 100
 
 
-def _live(rig: rigmod.Rig, c: cm.Clip, k: int, targets: list) -> bool:
-    """Whether one of chain k's targets weighs in some key (its Info bone keyed above 0): a chain whose targets
-    never weigh does not bend the limb, and its pole does not matter (the TS4 conversions' template chains)."""
-    info = rig.chains[k].info
-    return any(0 <= n < len(info) and (curve := c.tracks.get(rig.hashes[info[n]], {}).get(cm.POSITION)) is not None
-               and float(curve.values[:, 2].max()) > 0.0 for n, _, _ in targets)
-
-
 def check(rig: rigmod.Rig, data: bytes, turn: float) -> tuple[str, list[str]] | None:
     """(clip name, findings) of a clip that moves a Sim, else None."""
     c = cm.read(data)
@@ -202,7 +194,8 @@ def check(rig: rigmod.Rig, data: bytes, turn: float) -> tuple[str, list[str]] | 
         found.append(f'start: the body starts {away:.0f} cm from the clip\'s root: played from an idle, the Sim slides '
                      f'there during the blend in (route the Sim to where the body starts, or move the clip\'s root)')
     for k, chain in enumerate(rig.chains[:len(table)]):
-        if table[k] and chain.pole >= 0 and rig.hashes[chain.pole] not in c.tracks and _live(rig, c, k, table[k]):
+        if (table[k] and chain.pole >= 0 and rig.hashes[chain.pole] not in c.tracks
+                and clipfix.live(rig, c, k, table[k])):
             found.append(f'poles: chain {k} has targets, {rig.names[chain.pole]} is not keyed')
     if adult:
         found += swing(rig, c, table)

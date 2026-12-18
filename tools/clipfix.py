@@ -741,12 +741,15 @@ def _armless(rig: rigmod.Rig, c: cm.Clip, table: list) -> bool:
     play them with it, so they are left as they are)."""
     if any(a != 'x' for chain in table[2:5] for _, a, _ in chain):
         return False
-    for k in range(2):
-        info = rig.chains[k].info
-        if not any(0 <= n < len(info) and (curve := c.tracks.get(rig.hashes[info[n]], {}).get(cm.POSITION)) is not None
-                   and float(curve.values[:, 2].max()) > 0.0 for n, _, _ in (table[k] if k < len(table) else [])):
-            return True
-    return False
+    return not all(live(rig, c, k, table[k] if k < len(table) else []) for k in range(2))
+
+
+def live(rig: rigmod.Rig, c: cm.Clip, k: int, targets: list) -> bool:
+    """Whether one of chain k's targets weighs in some key: its Info bone keyed with a position z above 0 (one not
+    keyed, or keyed at 0 throughout, never weighs)."""
+    info = rig.chains[k].info
+    return any(0 <= n < len(info) and (curve := c.tracks.get(rig.hashes[info[n]], {}).get(cm.POSITION)) is not None
+               and float(curve.values[:, 2].max()) > 0.0 for n, _, _ in targets)
 
 
 # The actors a clip's name can start with: a (adult, teen, elder), c (child), p (toddler), b (baby); ad, al, ac, ah
