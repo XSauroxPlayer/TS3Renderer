@@ -129,7 +129,9 @@ out. What the copies get:
   taken them from the bad key). Of the game's 3503 object clips one has such a key;
 - a clip that already has world targets but no live target on an arm gets the arm's too (Open for Business's 24
   shopping-bag clips: the left hand's only target never weighs, so the game held that hand where the clip before put
-  it for the whole blend and it jumped 33 cm when the blend ended);
+  it for the whole blend and it jumped 33 cm when the blend ended). Targets keyed at weight 0 throughout do the
+  same: TS4 conversions such as CowplantTS4 and edited phone clips jumped 17.6 cm at the median in game, 1.65 cm
+  fixed (50 clips). A Sim seated or lying on an object (feet and root held on its `sit_template`) is left as it is;
 - a loop whose first frame or two hold another pose takes the pose its last frame closes on (a hand 66 cm off at the
   start of each round of `repossess_loopUpDown`; one clip of the rewards, one of Open for Business, none of 1500 of
   the game's).

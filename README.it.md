@@ -136,7 +136,10 @@ nome, oltre un eventuale prefisso della mod (`cpTS4_a2o_cowplant_feed_idle_x` è
   clip di oggetti del gioco una sola ha una key così;
 - una clip che ha già i bersagli nel mondo ma nessun bersaglio attivo su un braccio riceve anche quello del braccio
   (le 24 clip con la borsa della spesa di Open for Business: l'unico bersaglio della mano sinistra non pesa mai, così
-  il gioco teneva quella mano dove l'aveva messa la clip precedente per tutta la fusione e alla fine saltava di 33 cm);
+  il gioco teneva quella mano dove l'aveva messa la clip precedente per tutta la fusione e alla fine saltava di 33 cm).
+  Lo stesso vale per bersagli con peso 0 per tutta la clip: conversioni da TS4 come CowplantTS4 e clip del telefono
+  modificate saltavano in gioco di 17,6 cm (mediana), corrette di 1,65 cm (50 clip). Un Sim seduto o sdraiato su un
+  oggetto (piedi e radice tenuti sul suo `sit_template`) resta com'è;
 - un ciclo il cui primo fotogramma o i primi due tengono un'altra posa prende la posa su cui si chiude l'ultimo
   fotogramma (una mano a 66 cm all'inizio di ogni giro di `repossess_loopUpDown`; una clip delle ricompense, una di
   Open for Business, nessuna di 1500 del gioco).
