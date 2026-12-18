@@ -77,7 +77,8 @@ the test drives it with clicks, keys and console lines, and takes screenshots fr
   registry, or set `TS3_ROOT` to the folder holding `The Sims 3` and its packs. `TS3_USER` overrides the Documents
   folder (for mods).
 - To record: Visual Studio 2022 (C++ x86) for the recorder, .NET SDK and s3pe for the script probe (see
-  [CONTRIBUTING.md](CONTRIBUTING.md)).
+  [CONTRIBUTING.md](CONTRIBUTING.md)). Runs in the background (`tools/bgrun.py`) also need the elevated helper of
+  TS3PlayTestingTools, a separate tool not published here; the fixes for mods need none of this.
 
 ## Quick start
 

@@ -81,7 +81,8 @@ lo guida con clic, tasti e righe di console e prende gli screenshot dal back buf
   registro, oppure `TS3_ROOT` indica quella che contiene `The Sims 3` e le espansioni. `TS3_USER` cambia la cartella
   Documenti (per le mod).
 - Per registrare: Visual Studio 2022 (C++ x86) per il registratore, .NET SDK e s3pe per la sonda di script (vedi
-  [CONTRIBUTING.md](CONTRIBUTING.md)).
+  [CONTRIBUTING.md](CONTRIBUTING.md)). Le partite in background (`tools/bgrun.py`) vogliono anche l'aiutante elevato
+  di TS3PlayTestingTools, uno strumento a parte non pubblicato qui; le correzioni delle mod non hanno bisogno di nulla di questo.
 
 ## Per iniziare
 
