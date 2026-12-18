@@ -8,3 +8,6 @@ CLAUDE.local.md
 examples/*.npz
 examples/*.png
 examples/*.mp4
+
+# working notes of the sessions (local only)
+docs/handoff/

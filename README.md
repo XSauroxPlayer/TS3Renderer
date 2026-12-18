@@ -50,7 +50,7 @@ Milk, a Sim clip and the object's paired clip, recorded with the probe's `ts3r_o
 from the moment the converted clip starts. `tools/animcheck.py` looks for the defects of a played scene: the body
 inside an object or itself, feet under the floor or sliding, sudden jumps. On the Smart Milk it finds the jump the
 game shows too: the idle's IK (hands on the thighs, feet and root held in the world) lets go at once when the
-0.53 s blend into a converted clip without IK chains ends (`docs/handoff/2026-12-14-f4-clip-di-mod.md`).
+0.53 s blend into a converted clip without IK chains ends.
 `tools/ikfix.py` plays the scene again with the clip given the IK channels the game's own clips carry (computed from
 its pose: world bones, hand offsets, poles): no jump left, and after the blend the pose stays the clip's (0.09 cm on
 average). `tools/clipcheck.py` reads every Sim clip of a mod's packages, no scene needed: missing IK chains, unkeyed
@@ -63,7 +63,7 @@ leave all of the game's own adult Sim clips (FullBuild0) untouched. Checked in g
 `getSmartMilk_success` played from the written package no longer jumps when its blend in ends (root 5.5 cm, left
 hand 55 cm in one frame before; under 1 cm and 2 cm after, as the clip moves). Over the 145 reward clips of
 TheSims3AspirationSystem recorded both ways, clips with a jump over 10 cm in the blend in went from 93 to 4, and
-clips with a jump over 30 cm after it from 9 to 1 (`docs/handoff/2026-12-16-f4-escursioni.md`).
+clips with a jump over 30 cm after it from 9 to 1.
 
 The recorder can also run the game in the background (`tools/bgrun.py`), for recordings on a PC someone is using:
 the window stays behind the others and is never activated, the real mouse and keyboard never reach the game, and
