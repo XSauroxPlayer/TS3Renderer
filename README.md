@@ -114,7 +114,9 @@ python tools/modfix.py "<Mods folder of the mod, or some of its packages>" --out
 ```
 
 `fixed/` gets a copy of every package whose adult Sim clips needed something, under the same names; put them in
-place of the originals (keep the originals out of `Mods`). What the copies get:
+place of the originals (keep the originals out of `Mods`). A clip's actor is read from its name, past a prefix of
+the mod's own (`cpTS4_a2o_cowplant_feed_idle_x` is an adult's); pets' clips (`ad`, `al`, `ac`, `ah`...) are left
+out. What the copies get:
 
 - the IK chains the game's own clips carry (feet and root in the world, hands, poles), computed from each clip's own
   pose, so the clip blends in from the Sims' idles without the jump at the end of the blend;

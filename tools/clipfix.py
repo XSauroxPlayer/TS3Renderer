@@ -4,8 +4,8 @@ they blend in from the Sims' idles without the jump (tools/ikfix.py tells the wh
     python tools/clipfix.py <package> <out.package> [--clip name ...] [--no-arms] [--no-poles]
                             [--arm-slot b__ROOT__]
 
-By default every adult clip (its name starts with "a") that moves a Sim (keys b__Pelvis__) and has no rootWorld
-chain; --clip picks clips by name. Every other resource is copied as it is. Each written clip is read back: its old
+By default every adult clip (its name starts with "a", after any prefix of the mod's own: actor()) that moves a Sim
+(keys b__Pelvis__) and has no rootWorld chain; --clip picks clips by name. Every other resource is copied as it is. Each written clip is read back: its old
 curves must decode as before, its IK table and needed events must be the ones meant; the largest quantization error
 of the curves added is printed (positions in cm, orientations as quaternion components).
 
@@ -26,6 +26,7 @@ leave it to the load order which one plays).
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -743,13 +744,29 @@ def _armless(rig: rigmod.Rig, c: cm.Clip, table: list) -> bool:
     return False
 
 
+# The actors a clip's name can start with: a (adult, teen, elder), c (child), p (toddler), b (baby); ad, al, ac, ah
+# (adult dog, little dog, cat, horse) and cd, cl, cc, ch (their young), alone or before what they act on (a2o, ac2a).
+ACTOR = re.compile(r'(a|c|p|b|ad|al|ac|ah|cd|cl|cc|ch)(2[a-z]{1,3})?')
+PETS = ('ad', 'al', 'ac', 'ah', 'cd', 'cl', 'cc', 'ch')
+
+
+def actor(name: str) -> str | None:
+    """The actor a clip is for, from its name: its first part that is an actor prefix, so that a mod's own prefix in
+    front is skipped (cpTS4_a2o_cowplant_feed_idle_x is an adult's, rcT_c2o_controller_get_x a child's). None for a
+    name without one."""
+    for part in name.lower().split('_')[:3]:
+        if m := ACTOR.fullmatch(part):
+            return m[1]
+    return None
+
+
 def wanted(c: cm.Clip, table: list, names: set[str], rig: rigmod.Rig | None = None) -> bool:
     """A Sim's clip to fix: not one with world targets already (ours, or the game's), unless an arm has no live
     target (Open for Business's bag clips: world targets, but the left hand's only target never weighs, and the game
     held that hand where the clip before put it until the blend ended, 33 cm off)."""
     if names:
         return c.name in names
-    if not (c.name.lower().startswith('a') and pkg.fnv32('b__pelvis__') in c.tracks):
+    if not (actor(c.name) == 'a' and pkg.fnv32('b__pelvis__') in c.tracks):
         return False
     slots = {s for chain in table for _, _, s in chain}
     return 'rootWorld' not in slots or (rig is not None and _armless(rig, c, table))

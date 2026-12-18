@@ -3,11 +3,12 @@ scene and no game: a quick first pass before tools/animcheck.py.
 
     python tools/clipcheck.py <package or folder> ... [--turn 90] [--swing 5] [--json out.json] [--all]
 
-Per clip that moves a Sim (it keys b__Pelvis__):
-  ik     (adult clips, named a...) the IK chains the game's standing clips carry and this one lacks: the feet and root (L/R_footWorld,
-         rootWorld; 793 of 800 of the game's adult a2o clips have them) and the arms (711 of 800). Without them the
-         body jumps when the blend in from the idle ends: the idle's targets hold it alone until then (the Smart
-         Milk in game: 5 to 11 cm, a hand 50 to 90). tools/ikfix.py shows the clip with them.
+Per clip that moves a Sim (it keys b__Pelvis__; a pet's clip, named ad, al, ac, ah..., is left out):
+  ik     (adult clips, named a..., after any prefix of the mod's own) the IK chains the game's standing clips carry
+         and this one lacks: the feet and root (L/R_footWorld, rootWorld; 793 of 800 of the game's adult a2o clips
+         have them) and the arms (711 of 800). Without them the body jumps when the blend in from the idle ends:
+         the idle's targets hold it alone until then (the Smart Milk in game: 5 to 11 cm, a hand 50 to 90).
+         tools/ikfix.py shows the clip with them.
   poles  IK chains without their limb's export pole keyed: the 3-bone IK bends the elbow or knee in the rest pole's
          plane, not the clip's.
   turn   a skinned bone turning more than --turn degrees in one key (in 600 of the game's a2o clips 99% of the
@@ -171,13 +172,14 @@ def start_offset(rig: rigmod.Rig, c: cm.Clip) -> float:
 def check(rig: rigmod.Rig, data: bytes, turn: float) -> tuple[str, list[str]] | None:
     """(clip name, findings) of a clip that moves a Sim, else None."""
     c = cm.read(data)
-    if pkg.fnv32('b__pelvis__') not in c.tracks:
-        return None
+    who = clipfix.actor(c.name)
+    if pkg.fnv32('b__pelvis__') not in c.tracks or who in clipfix.PETS:
+        return None                     # not a Sim's (a pet's: the checks are the human rig's)
     names = dict(zip(rig.hashes, rig.names))
     found = []
     table = cm.ik_table(data)
     slots = {s for chain in table for _, _, s in chain}
-    adult = c.name.lower().startswith('a')       # the game's child clips mostly have no IK (173 of 200 c2o_)
+    adult = who == 'a'                  # the game's child clips mostly have no IK (173 of 200 c2o_)
     missing = [w for w in WORLD if w not in slots] if adult else []
     if missing:
         found.append('ik: no ' + ', '.join(missing) + ' chain (the body jumps when the blend in ends)')

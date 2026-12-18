@@ -13,6 +13,7 @@ with what to do about it. No game needed: the game's installed packages are read
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -36,6 +37,14 @@ ADVICE = {
           'only)',
     'excursion': 'a hand, foot or head left its path again after the fix: look at those frames',
     'detour': 'a key of the body left its turn again after the fix: look at those frames',
+    'wobble': 'a limb turning there and back within three frames, left where the hand or foot at its end keeps a '
+              'steady path through it (smoothed alone, it would jump): look at those frames',
+    'wrap': 'a twist kept within -90..90 degrees by the source or the converter jumps to the other end: let it turn '
+            'on past 90 there',
+    'stray': 'a loop\'s first frames hold another pose than the one its last frame closes on: key them as that one',
+    'not changed': 'the clip already carries the IK channels the game\'s clips carry (made like the game\'s own, '
+                   'or fixed before), or is not an adult\'s: modfix leaves it as it is, and lists what clipcheck '
+                   'finds in it for a look',
     'not read': 'the clip format is not known to the reader: the clip is copied as it is',
     'pair': 'where the Sim\'s IK holds the object, the hand is pulled off the clip\'s own arm, or the object\'s slot '
             'jumps: look at both clips at those frames',
@@ -71,17 +80,21 @@ def run(paths: list[str], out: Path, keep_spikes: bool = False, spread: bool = T
                     replace[(e.type, e.group, e.instance)] = now
                     clips.append({'name': c.name, 'changed': 'object clip', 'notes': notes, 'left': []})
         for e, data, c in read:
-            if c.name in objects or pkg.fnv32('b__pelvis__') not in c.tracks:
-                continue                        # not a Sim clip (an object's)
+            if c.name in objects or pkg.fnv32('b__pelvis__') not in c.tracks or clipfix.actor(c.name) in clipfix.PETS:
+                continue                        # not a Sim clip (an object's or a pet's)
             changed, notes, now = '', [], data
             if clipfix.wanted(c, cm.ik_table(data), set(), rig):
                 now, changed, notes = clipfix.fixed(rig, data, True, True, 'b__ROOT__', not keep_spikes,
                                                     spans.get(c.name.lower(), ()), spread)
                 replace[(e.type, e.group, e.instance)] = now
             checked = clipcheck.check(rig, now, clipfix.TURN)
-            # a flip still found in the written clip sits at the edge of clipfix's rule (the keys' rounding)
-            left = [line.replace('(clipfix.py smooths it)', '(at the edge of clipfix\'s rule)')
-                    for line in (checked[1] if checked else [])]
+            left = checked[1] if checked else []
+            if changed:     # a flip still found in the written clip sits at the edge of clipfix's rule (rounding)
+                left = [line.replace('(clipfix.py smooths it)', '(at the edge of clipfix\'s rule)') for line in left]
+            elif left:      # a clip clipfix does not take: what clipcheck finds, without what clipfix would do
+                why = ('it already carries the game\'s IK channels' if clipfix.actor(c.name) == 'a'
+                       else 'clipfix changes adult clips only')
+                left = [f'not changed: {why}'] + [re.sub(r' \(clipfix\.py [^)]*\)', '', line) for line in left]
             notes = [n for n in notes if not n.endswith('(left alone)')]     # listed under "left"
             clips.append({'name': c.name, 'changed': changed, 'notes': notes, 'left': left})
         fixed = len(replace)
