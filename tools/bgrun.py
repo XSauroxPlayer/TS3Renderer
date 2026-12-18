@@ -13,7 +13,8 @@ Commands of send (coordinates in the game window's client area, as in the screen
 move x y, click x y [hold ms], rclick x y, down vk, up vk, key vk, text <characters>, wait ms, shot name, quit.
 
 Needs TS3Rec.asi installed (tools/install-recorder.ps1) and the elevated helper of TS3PlayTestingTools running
-(tools/game-agent.ps1): TS3W.exe runs elevated. start mutes the game in Options.ini (sound effects, music, ambient,
+(tools/game-agent.ps1, a separate tool not published here; TS3PLAY_TOOLS names its folder, by default next to this
+repository): TS3W.exe runs elevated. start mutes the game in Options.ini (sound effects, music, ambient,
 voices; a copy goes to out/bg) and stop puts the file back. Should a game window ever take the foreground, the
 recorder gives it back and ends the game itself.
 """
@@ -33,7 +34,7 @@ OUT = ROOT / 'out' / 'bg'
 GAME_DOCS = Path(os.path.expanduser('~')) / 'Documents' / 'Electronic Arts' / 'The Sims 3'
 REC_DIR = Path(os.environ.get('TS3REC_DIR') or GAME_DOCS / 'TS3Rec')
 OPTIONS = GAME_DOCS / 'Options.ini'
-SEND = Path(os.environ.get('TS3PLAY_TOOLS', r'E:\repos\TS3PlayTestingTools')) / 'tools' / 'send-command.ps1'
+SEND = Path(os.environ.get('TS3PLAY_TOOLS', ROOT.parent / 'TS3PlayTestingTools')) / 'tools' / 'send-command.ps1'
 MUTES = ('soundfxmute', 'musicmute', 'ambientmute', 'voicemute')
 STATE = OUT / 'log_offset.txt'
 
