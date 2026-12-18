@@ -735,7 +735,12 @@ def rig_names(package: str) -> dict[int, str]:
 
 
 def _armless(rig: rigmod.Rig, c: cm.Clip, table: list) -> bool:
-    """An arm chain with no target whose Info bone weighs in some key (keyed position z above 0)."""
+    """An arm chain with no target whose Info bone weighs in some key (keyed position z above 0), in a clip whose
+    feet and root are not held on another actor (a Sim seated on a chair or lying in bed by its sit_template: in game
+    without the chair such clips jumped 35 to 60 cm more at the blend end with a live arm added, and the test cannot
+    play them with it, so they are left as they are)."""
+    if any(a != 'x' for chain in table[2:5] for _, a, _ in chain):
+        return False
     for k in range(2):
         info = rig.chains[k].info
         if not any(0 <= n < len(info) and (curve := c.tracks.get(rig.hashes[info[n]], {}).get(cm.POSITION)) is not None
