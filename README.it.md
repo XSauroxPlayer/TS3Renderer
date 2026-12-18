@@ -120,8 +120,9 @@ python tools/modfix.py "<cartella della mod in Mods, o alcuni suoi pacchetti>" -
 
 In `corretti/` va una copia di ogni pacchetto le cui clip adulte del Sim avevano bisogno di qualcosa, con gli stessi
 nomi: mettetele al posto degli originali (tenendo gli originali fuori da `Mods`). L'attore di una clip si legge dal
-nome, oltre un eventuale prefisso della mod (`cpTS4_a2o_cowplant_feed_idle_x` è di un adulto); le clip degli animali
-(`ad`, `al`, `ac`, `ah`...) restano fuori. Cosa ricevono le copie:
+nome, oltre un eventuale prefisso della mod (`cpTS4_a2o_cowplant_feed_idle_x` è di un adulto), e dalla sua fine
+(`a2p_..._y` è del bambino piccolo); le clip di bambini, bambini piccoli e animali (`ad`, `al`, `ac`, `ah`...) restano
+fuori. Cosa ricevono le copie:
 
 - le catene IK che hanno le clip del gioco (piedi e radice nel mondo, mani, poli), calcolate dalla posa di ogni
   clip, così la clip entra dagli idle dei Sim senza lo scatto alla fine della fusione;

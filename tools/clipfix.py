@@ -752,19 +752,30 @@ def live(rig: rigmod.Rig, c: cm.Clip, k: int, targets: list) -> bool:
                and float(curve.values[:, 2].max()) > 0.0 for n, _, _ in targets)
 
 
-# The actors a clip's name can start with: a (adult, teen, elder), c (child), p (toddler), b (baby); ad, al, ac, ah
-# (adult dog, little dog, cat, horse) and cd, cl, cc, ch (their young), alone or before what they act on (a2o, ac2a).
-ACTOR = re.compile(r'(a|c|p|b|ad|al|ac|ah|cd|cl|cc|ch)(2[a-z]{1,3})?')
+# The actors a clip's name can start with: a (adult, young adult, elder; t teen, on the same rig), c (child),
+# p (toddler), b (baby); ad, al, ac, ah (adult dog, little dog, cat, horse) and cd, cl, cc, ch (their young), alone
+# or before the one they act with (a2o, ac2a, a2p). The name ends with whose clip it is: _x the first's (or no such ending), _y the
+# second's, _z a third's (of the same kind as the first where the name gives no second: a2o_..._y, a_..._z).
+ACTOR = re.compile(r'(a|t|c|p|b|ad|al|ac|ah|cd|cl|cc|ch)(?:2([a-z]{1,3}))?')
 PETS = ('ad', 'al', 'ac', 'ah', 'cd', 'cl', 'cc', 'ch')
 
 
 def actor(name: str) -> str | None:
     """The actor a clip is for, from its name: its first part that is an actor prefix, so that a mod's own prefix in
-    front is skipped (cpTS4_a2o_cowplant_feed_idle_x is an adult's, rcT_c2o_controller_get_x a child's). None for a
-    name without one."""
-    for part in name.lower().split('_')[:3]:
+    front is skipped (cpTS4_a2o_cowplant_feed_idle_x is an adult's, rcT_c2o_controller_get_x a child's), and of the
+    two it names the second when the name ends with _y (a2p_feedToddlerOnLap_loop2_y is the toddler's). A teen's
+    counts as an adult's. None for a name without one, or a third actor's where the name gives two (_z:
+    a2a_soc_talkToHeldChild_shy_z is the held child's)."""
+    parts = name.lower().split('_')
+    for part in parts[:3]:
         if m := ACTOR.fullmatch(part):
-            return m[1]
+            end = re.fullmatch(r'([xyz])\d*', parts[-1])
+            two = bool(m[2] and ACTOR.fullmatch(m[2]))          # the name gives a second Sim (a2p, c2a)
+            if end and end[1] == 'z' and two:
+                return None
+            second = m[2] if end and end[1] == 'y' and two else None
+            who = second or m[1]
+            return 'a' if who == 't' else who
     return None
 
 
