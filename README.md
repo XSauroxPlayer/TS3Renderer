@@ -94,6 +94,8 @@ python tools/rec2scene.py <rec> <first> <last> <object ids> --choices --looks --
 python tools/bodyshape.py <recording.ts3rec>   # a Sim's body shape from its outfit
 python tools/animcheck.py s.npz --start <tick>  # defects of a played scene: inside objects, floor, slides, jumps
 python tools/ikfix.py s.json <clip> fixed.npz     # the same scene with the clip given the game's IK channels
+python tools/ikpull.py <recording.ts3rec> --names mod.package  # how far the game's IK moved each clip's hands, feet, pelvis
+python tools/rec2npz.py <recording.ts3rec> s.npz --objd <OBJD>  # a recording's own poses as a scene npz, for animcheck
 python tools/clipcheck.py <mod package or folder> # quick check of a mod's Sim clips, no scene
 python tools/paircheck.py <mod package or folder> # each Sim clip against its object's clip (a2o/o2a)
 python tools/jazzcheck.py <mod package or folder> [--out fixed] # Jazz machines not laid out as EA's, mended

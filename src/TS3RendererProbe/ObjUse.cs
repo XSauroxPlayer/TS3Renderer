@@ -16,22 +16,45 @@ namespace TS3RendererProbe
     // what ts3r_objclip plays one clip at a time from the Sim's idle.
     //
     // The object (its OBJD instance, in hex) is made two metres in front of the active Sim. The interaction is the first
-    // of the object's whose definition's type name contains <interaction type> (case ignored; "?" lists them in a mark
+    // of the object's whose definition's type name contains <interaction type> (case ignored; name:<text> matches the
+    // name the pie menu shows instead; "?" lists them in a mark
     // and stops). The recording traces the Sim and the object; it stops when the Sim's queue is empty, or after
-    // `seconds` (default 40), when the interaction is cancelled and given 8 s to end.
+    // `seconds` (default 40), when the interaction is cancelled and given 8 s to end, then `hold` seconds more (default
+    // 2: a Sim left seated is recorded seated). Every run starts from the same place: the active Sim's spot at the first
+    // ts3r_objuse, where a Sim left seated or lying by the run before is reset to, standing (2026-12-18: after a lounge
+    // chair every later Sit found the Sim already seated and ended at once).
     internal static class ObjUse
     {
         private const float kInFront = 2f;
         private const float kSettle = 3f;
+        private static bool sHomeSet;
+        private static Vector3 sHome, sHomeForward;
 
         internal static string Start(object[] p)
         {
-            if (p.Length < 2) return "ts3r_objuse x<objd> <interaction type> [seconds]";
+            if (p.Length < 2) return "ts3r_objuse x<objd> <interaction type> [seconds] [hold] [camera degrees]";
             Sim sim = Sim.ActiveActor;
             if (sim == null) return "no active Sim";
             ulong objd = Convert.ToUInt64(p[0].ToString().Replace("0x", "").TrimStart('x', 'X'), 16);
             string wanted = p[1].ToString();
             float seconds = p.Length > 2 ? float.Parse(p[2].ToString(), System.Globalization.CultureInfo.InvariantCulture) : 40f;
+            float hold = p.Length > 3 ? float.Parse(p[3].ToString(), System.Globalization.CultureInfo.InvariantCulture) : 2f;
+            // the camera's side of the Sim while it acts: 0 in front, 90 on its right, -90 on its left (default 20)
+            sCameraAngle = p.Length > 4 ? float.Parse(p[4].ToString(), System.Globalization.CultureInfo.InvariantCulture) * (float)Math.PI / 180f : 0.35f;
+            if (!sHomeSet)
+            {
+                sHome = sim.Position;
+                sHomeForward = sim.ForwardVector;
+                sHomeForward.y = 0f;
+                sHomeSet = true;
+            }
+            else if (sim.Posture != sim.Standing || (sim.Position - sHome).LengthSqr() > 0.01f)
+            {
+                sim.InteractionQueue.CancelAllInteractions();
+                sim.SetObjectToReset();
+                sim.SetPosition(sHome);
+                sim.SetForward(sHomeForward);
+            }
             GameObject obj = GlobalFunctions.CreateObjectOutOfWorld(new ResourceKey(objd, 0x319E4F1D, 0u)) as GameObject;
             if (obj == null) return "no object with OBJD " + objd.ToString("X16");
             if (obj is FailureObject)
@@ -39,9 +62,8 @@ namespace TS3RendererProbe
                 obj.Destroy();
                 return "OBJD " + objd.ToString("X16") + " made a FailureObject (its package did not load)";
             }
-            Vector3 forward = sim.ForwardVector;
-            forward.y = 0f;
-            Vector3 position = sim.Position + forward * kInFront;
+            Vector3 forward = sHomeForward;
+            Vector3 position = sHome + forward * kInFront;
             if (!GlobalFunctions.FindGoodLocationNearby(obj, ref position, ref forward))
             {
                 obj.Destroy();
@@ -50,14 +72,30 @@ namespace TS3RendererProbe
             obj.SetPosition(position);
             obj.SetForward(forward);
             obj.AddToWorld();
+            // the camera on the spot between the Sim and the object, for screenshots of the use
+            CameraController.RequestLerpToTarget((sHome + position) * 0.5f, 0.5f, false);
             List<InteractionObjectPair> pairs = obj.GetAllInteractionsForActor(sim);
             InteractionObjectPair found = null;
             string names = "";
             foreach (InteractionObjectPair pair in pairs)
             {
                 string type = pair.InteractionDefinition.GetType().FullName;
-                names += (names.Length > 0 ? "|" : "") + type;
-                if (found == null && wanted != "?" && type.ToLowerInvariant().Contains(wanted.ToLowerInvariant())) found = pair;
+                string shown = "";
+                try
+                {
+                    InteractionInstanceParameters parameters = new InteractionInstanceParameters(pair, sim,
+                        new InteractionPriority(InteractionPriorityLevel.UserDirected), false, true);
+                    shown = pair.InteractionDefinition.GetInteractionName(ref parameters) ?? "";
+                }
+                catch (Exception)
+                {
+                }
+                names += (names.Length > 0 ? "|" : "") + type + (shown.Length > 0 ? "=" + shown : "");
+                // name:<text> picks by the name the pie menu shows (a mod's debug entry per clip), else by the type
+                bool match = wanted.StartsWith("name:", StringComparison.OrdinalIgnoreCase)
+                    ? shown.ToLowerInvariant().Contains(wanted.Substring(5).ToLowerInvariant())
+                    : type.ToLowerInvariant().Contains(wanted.ToLowerInvariant());
+                if (found == null && wanted != "?" && match) found = pair;
             }
             if (found == null)
             {
@@ -67,12 +105,14 @@ namespace TS3RendererProbe
             InteractionObjectPair chosen = found;
             Simulator.AddObject(new Scenes.Director(delegate
             {
-                Run(sim, obj, chosen, seconds);
+                Run(sim, obj, chosen, seconds, hold);
             }));
             return "objuse: " + sim.FullName + " " + chosen.InteractionDefinition.GetType().FullName + " on " + objd.ToString("X16");
         }
 
-        private static void Run(Sim sim, GameObject obj, InteractionObjectPair pair, float seconds)
+        private static float sCameraAngle;
+
+        private static void Run(Sim sim, GameObject obj, InteractionObjectPair pair, float seconds, float hold)
         {
             sim.InteractionQueue.CancelAllInteractions();
             sim.Motives.MaxEverything();
@@ -80,7 +120,7 @@ namespace TS3RendererProbe
             try
             {
                 Scenes.Wait(kSettle);
-                Recorder.Start(seconds + 30f, "objuse", sim.ObjectId, obj.ObjectId);
+                Recorder.Start(seconds + hold + 30f, "objuse", sim.ObjectId, obj.ObjectId);
                 Recorder.Mark("scene objuse begin " + obj.ObjectId.Value.ToString("X16") + " " + pair.InteractionDefinition.GetType().Name);
                 InteractionInstance instance = pair.InteractionDefinition.CreateInstance(obj, sim,
                     new InteractionPriority(InteractionPriorityLevel.UserDirected), false, true);
@@ -90,7 +130,17 @@ namespace TS3RendererProbe
                 }
                 else
                 {
-                    Scenes.WaitUntil(delegate { return sim.InteractionQueue.Count == 0; }, seconds);
+                    // the camera follows the Sim's chest, for screenshots of the use
+                    Scenes.WaitUntil(delegate
+                    {
+                        // in front of the Sim, a little to its right and above, looking at its chest and hands
+                        var chest = sim.Position + new Vector3(0f, 1.1f, 0f);
+                        var f = sim.ForwardVector;
+                        float c = (float)Math.Cos(sCameraAngle), s = (float)Math.Sin(sCameraAngle);
+                        var front = new Vector3(f.x * c + f.z * s, 0f, f.z * c - f.x * s) * 2.3f + new Vector3(0f, 0.9f, 0f);
+                        CameraController.RequestLerpToPositionAndTarget(chest + front, chest, 0.2f, false);
+                        return sim.InteractionQueue.Count == 0;
+                    }, seconds);
                     if (sim.InteractionQueue.Count > 0)
                     {
                         Recorder.Mark("scene objuse cancel");
@@ -98,7 +148,7 @@ namespace TS3RendererProbe
                         Scenes.WaitUntil(delegate { return sim.InteractionQueue.Count == 0; }, 8f);
                     }
                 }
-                Scenes.Wait(2f);
+                Scenes.Wait(hold);
                 Recorder.Mark("scene objuse end");
                 Recorder.Stop();
             }

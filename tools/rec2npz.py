@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import ts3rec  # noqa: E402
-from engine import bodyshape, objmesh, pkg  # noqa: E402
+from engine import bodyshape, objmesh, pkg, pose  # noqa: E402
 from engine import rig as rigmod  # noqa: E402
 
 SIM_CLASS = 'Sims3.Gameplay.Actors.Sim'
@@ -34,6 +34,27 @@ def outfits(rec: ts3rec.Recording) -> dict:
         if text.startswith('outfit '):
             o = bodyshape.parse_outfit(text)
             out[o.object_id] = o
+    return out
+
+
+class Static:
+    """A pose of an object drawn without bones: its rig's rest pose at the place of its obj mark."""
+    qpc = 0
+
+    def __init__(self, matrices: np.ndarray, world: np.ndarray):
+        self.matrices, self.world = matrices, world
+
+
+def placed(rec: ts3rec.Recording) -> list:
+    """World matrices of the traced objects that are not Sims, from their obj marks ("obj <id> x y z fx fy fz
+    <class> <name>"): the facing is the model's +Z, Y up."""
+    traced = {m.split()[1] for _, m in rec.marks if m.startswith('trace ')}
+    out = []
+    for _, m in rec.marks:
+        f = m.split()
+        if f[0] == 'obj' and f[1] in traced and f[8] != SIM_CLASS:
+            x, y, z, fx, _fy, fz = map(float, f[2:8])
+            out.append(np.array([[fz, 0, -fx, 0], [0, 1, 0, 0], [fx, 0, fz, 0], [x, y, z, 1]]))
     return out
 
 
@@ -63,22 +84,31 @@ def main(argv: list[str]) -> int:
     objd = int(a.objd, 16)
     obj_rig = objmesh.library().rig(objd)
     n_bones = len(rigmod.read(pkg.game().get(pkg.RIG, obj_rig)).names)
+    obj_rig_data = rigmod.read(pkg.game().get(pkg.RIG, obj_rig))
     sims = [o for o in by_obj if o in tied and tied[o].object_id in dressed]
     things = [o for o in by_obj if o not in sims and (o not in tied or tied[o].cls != SIM_CLASS)
               and len(by_obj[o][0].matrices) == n_bones]
-    if not sims or not things:
+    static = [] if things else placed(rec)
+    if not sims or not (things or static):
         raise SystemExit(f'found {len(sims)} Sims with an outfit and {len(things)} other objects')
+    if static:
+        # an object the game draws without bones (a chair): its rest pose where its obj mark puts it
+        rest = pose.matrices(obj_rig_data, pose.rest(obj_rig_data)).astype(np.float64)
+        obj_poses = [Static(rest, w) for w in static]
 
     def gap(s, o):
         """How close the Sim comes to the object: the user is the one that ends up nearest."""
         end = by_obj[s][-1].world[3, :3]
-        return min(np.linalg.norm(p.world[3, :3] - end) for p in by_obj[o])
+        return min(np.linalg.norm(p.world[3, :3] - end) for p in (by_obj[o] if o is not None else obj_poses))
 
-    sim, thing = min(((s, o) for s in sims for o in things), key=lambda so: gap(*so))
+    sim, thing = min(((s, o) for s in sims for o in (things or [None])), key=lambda so: gap(*so))
     t0 = by_obj[sim][0].qpc
     freq = rec.qpc_frequency
     sim_poses = [p for p in by_obj[sim] if (p.qpc - t0) / freq >= a.start][::a.every]
-    obj_poses = by_obj[thing]
+    if not static:
+        obj_poses = by_obj[thing]
+    else:
+        obj_poses = [min(obj_poses, key=lambda p: np.linalg.norm(p.world[3, :3] - by_obj[sim][-1].world[3, :3]))]
 
     def at(q):
         best = obj_poses[0]
