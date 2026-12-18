@@ -101,7 +101,13 @@ def check(path: str, names: set[str] = frozenset(), spot=None) -> list[dict]:
             except Exception:
                 continue
             clips[c.name.lower()] = (c, data)
-    rigs = [rigmod.read(pkg.read(e)) for e in ix if e.type == pkg.RIG]
+    rigs = []
+    for e in ix:
+        if e.type == pkg.RIG:
+            try:
+                rigs.append(rigmod.read(pkg.read(e)))
+            except Exception:       # a Granny2 rig (some store objects'): not read, its pairs get "no rig"
+                pass
     sim_rig = rigmod.read(pkg.game().get(pkg.RIG, clipfix.AURIG))
     out = []
     for name, (c, data) in sorted(clips.items()):
