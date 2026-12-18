@@ -5,7 +5,8 @@ Layout of the resource, as the game's and the converters' clips have it: a 56-by
 clip offset, u32 clip block size, then self-relative u32 offsets to the clip block, IK table, actor name, events,
 two u32, the offset of the closing 16 bytes, 16 bytes), the clip block ('_pilC3S_': 40 bytes of header, the curve
 table at 48, the clip and source names, the frame data), '~' up to four bytes, the IK table, the actor name and
-everything after it.
+everything after it. A clip some tool rewrote with a new curve table after its frame data (and the old one left at 48)
+is laid out that way too.
 
 The block is rebuilt: the curve table grows by the curves added (the frame data and names move down by as much,
 so every key offset moves too), the keys of the new curves go after the old frame data, and a curve that replaces
@@ -87,17 +88,25 @@ def write(data: bytes, curves: dict[tuple[int, int], np.ndarray | cm.Curve],
     c = 8
     n_old = struct.unpack_from("<I", block, c + 16)[0]
     curve_at, frames_at, name_at, source_at = struct.unpack_from('<4I', block, c + 24)
-    if curve_at != 48 or name_at != 48 + 20 * n_old or frames_at < source_at:
-        raise ValueError('clip block in an unknown layout')
     entries = [list(struct.unpack_from('<IIffHBB', block, curve_at + 20 * k)) for k in range(n_old)]
+    if curve_at == 48 and name_at == 48 + 20 * n_old and name_at <= source_at <= frames_at:
+        tail = block[frames_at:]                   # the old frame data, kept whole
+    elif (name_at <= source_at <= frames_at <= curve_at and curve_at + 20 * n_old == len(block)
+          and all(frames_at <= e[0] < curve_at or e[0] == curve_at and e[4] == 0 for e in entries)):
+        # a clip some tool rewrote by putting a new curve table after the frame data (TS3BustTheDust's, an unused
+        # older table at 48): the frame data up to it is kept, the block laid out as above
+        tail = block[frames_at:curve_at]
+    else:
+        raise ValueError('clip block in an unknown layout')
     where = {(e[1], e[6]): k for k, e in enumerate(entries)}
     added = [key for key in curves if key not in where]
-    delta = 20 * len(added)
+    names = block[name_at:frames_at]
+    new_frames_at = 48 + 20 * (n_old + len(added)) + len(names)
+    delta = new_frames_at - frames_at              # how far the old frame data moves
     for e in entries:
         e[0] += delta
-    tail = block[frames_at:]                       # the old frame data, kept whole
     new_keys = b''
-    key_base = frames_at + delta + len(tail)
+    key_base = new_frames_at + len(tail)
     for key in list(curves):
         fmt, offset, scale, count, keys = encode(key[1], curves[key])
         entry = [key_base + len(new_keys), key[0], offset, scale, count, fmt, key[1]]
@@ -106,12 +115,12 @@ def write(data: bytes, curves: dict[tuple[int, int], np.ndarray | cm.Curve],
             entries[where[key]] = entry
         else:
             entries.append(entry)
-    head = bytearray(block[:curve_at])
+    head = bytearray(block[:48])
     struct.pack_into("<I", head, c + 16, len(entries))
     if frames is not None:
         struct.pack_into('<H', head, c + 12, frames)
-    struct.pack_into('<4I', head, c + 24, curve_at, frames_at + delta, name_at + delta, source_at + delta)
-    names = block[name_at:frames_at]
+    new_name_at = 48 + 20 * len(entries)
+    struct.pack_into('<4I', head, c + 24, 48, new_frames_at, new_name_at, new_name_at + source_at - name_at)
     new_block = bytes(head) + b''.join(struct.pack('<IIffHBB', *e) for e in entries) + names + tail + new_keys
     # What follows the block: the IK table (rebuilt), then the actor name and the rest as they were.
     rel = lambda at: (at + struct.unpack_from('<I', data, at)[0]) if struct.unpack_from('<I', data, at)[0] else None

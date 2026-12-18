@@ -45,6 +45,7 @@ ADVICE = {
     'not changed': 'the clip already carries the IK channels the game\'s clips carry (made like the game\'s own, '
                    'or fixed before), or is not an adult\'s: modfix leaves it as it is, and lists what clipcheck '
                    'finds in it for a look',
+    'not written': 'clipfix could not write the fixed clip (a layout it does not know): the clip is copied as it is',
     'not read': 'the clip format is not known to the reader: the clip is copied as it is',
     'pair': 'where the Sim\'s IK holds the object, the hand is pulled off the clip\'s own arm, or the object\'s slot '
             'jumps: look at both clips at those frames',
@@ -75,7 +76,11 @@ def run(paths: list[str], out: Path, keep_spikes: bool = False, spread: bool = T
         spans = {}              # a2o name (lower case) -> its object's smoothed spans
         for e, data, c in read:
             if c.name in objects:
-                now, notes, spans['a2o_' + c.name[4:].lower()] = clipfix.fixed_object(data, bones)
+                try:
+                    now, notes, spans['a2o_' + c.name[4:].lower()] = clipfix.fixed_object(data, bones)
+                except Exception as ex:     # copied as it is
+                    clips.append({'name': c.name, 'changed': '', 'notes': [], 'left': [f'not written: {ex!r}'[:120]]})
+                    continue
                 if now is not None:             # an object's clip paired with a Sim clip: its spikes
                     replace[(e.type, e.group, e.instance)] = now
                     clips.append({'name': c.name, 'changed': 'object clip', 'notes': notes, 'left': []})
@@ -84,9 +89,14 @@ def run(paths: list[str], out: Path, keep_spikes: bool = False, spread: bool = T
                 continue                        # not a Sim clip (an object's or a pet's)
             changed, notes, now = '', [], data
             if clipfix.wanted(c, cm.ik_table(data), set(), rig):
-                now, changed, notes = clipfix.fixed(rig, data, True, True, 'b__ROOT__', not keep_spikes,
-                                                    spans.get(c.name.lower(), ()), spread)
-                replace[(e.type, e.group, e.instance)] = now
+                try:
+                    now, changed, notes = clipfix.fixed(rig, data, True, True, 'b__ROOT__', not keep_spikes,
+                                                        spans.get(c.name.lower(), ()), spread)
+                    replace[(e.type, e.group, e.instance)] = now
+                except Exception as ex:     # the clip is copied as it is
+                    clips.append({'name': c.name, 'changed': '', 'notes': [],
+                                  'left': [f'not written: {ex!r}'[:120]]})
+                    continue
             checked = clipcheck.check(rig, now, clipfix.TURN)
             left = checked[1] if checked else []
             if changed:     # a flip still found in the written clip sits at the edge of clipfix's rule (rounding)
