@@ -73,14 +73,15 @@ def fix(rig: rigmod.Rig, c: cm.Clip, arms: bool = True, poles: bool = True, arm_
     """Adds the channels to the clip in place; returns its new IK table (engine.clip.ik_table's form) and the
     curves added ({(track hash, kind): values a frame}, for engine/clipwrite.py). A chain
     that already has targets in `table` (the clip's own: a hand on an object) keeps them where they weigh in full, the
-    clip's own hand elsewhere, and a blend of the two while theirs ramp in or out; channels the clip already keys
-    (world bones, poles) are kept."""
+    clip's own hand elsewhere, and a blend of the two while theirs ramp in or out; poles the clip already keys are
+    kept, and world bones that have their chain (one keyed with no chain is unused by the game, and in the mods seen
+    a single rest key 3 to 47 cm off the bone: it is written anew)."""
     table = [list(t) for t in (table or [])] + [[] for _ in range(5 - len(table or []))]
     locals_, models = _poses(rig, c)
     added: dict = {}
     for w, bone in WORLD.items():
-        if table[2 + ['L_footWorld', 'R_footWorld', 'rootWorld'].index(w)] or pkg.fnv32(w.lower()) in c.tracks:
-            continue
+        if table[2 + ['L_footWorld', 'R_footWorld', 'rootWorld'].index(w)]:
+            continue        # a world track with no chain is not the game's (an exporter's one rest key): replaced
         i = rig.names.index(bone)
         _track(c, added, w, cm.POSITION, [[*m[i][0:3], 0.0] for m in models])
         _track(c, added, w, cm.ORIENTATION, [m[i][4:8] for m in models])
