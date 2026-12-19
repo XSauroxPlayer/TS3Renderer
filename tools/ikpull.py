@@ -6,9 +6,19 @@ placed elsewhere than the clip was made for, a converted clip's targets).
 
 Each traced update's pose tree holds two IK nodes (docs/albero-pose.md): IK:inner under the look-at node and IK:root
 at the top. For each, the pose its child handed it and the pose it returned are both recorded (Node.local); the
-end bones' model-space positions are computed from those local poses and compared. Reported per clip playing at the
-time (the clip nodes' keys, named from the recording's anim records): the largest move of each hand, foot and of
-the root and pelvis, in cm, and the span of time it lasted above --min.
+bones' model-space frames are computed from those local poses and compared; the larger move of the two nodes
+counts. Two measures, in cm, per clip playing at the time (the clip nodes' keys, named with --names):
+- body: how far the pelvis moved. EA's own seats and beds slide the whole body into place this way (rootWorld: 54 to
+  58 cm on a sofa, about a metre on a bed): no defect by itself;
+- each hand and foot in the pelvis' frame: the limb bent to reach a target, the "deformed" Sim. EA's seats and beds
+  stay under 9 cm but for a hand on the bed's edge (15).
+A clip is flagged (<--) when a limb moved more than --min, with the span of time it lasted.
+
+A pull is what IK mended, not a defect by itself: a converted clip's hands go to the object's slots at runtime
+(TS2's slot IK), and where the retargeted arm misses the lever the IK closes the gap. The Counterfeiting Machine's
+crank: both hands pulled 18 cm for the whole loop, and in game they hold the crank, the body undeformed
+(2026-12-19). Look at the flagged clips in game; a Sim standing elsewhere than its clip's route (rec2npz, the
+recording's obj marks) is what makes the pull grow into a deformed body.
 
 The look-at's own turn of the head is not counted (its node sits between the two IK nodes, not inside either).
 """
@@ -30,7 +40,8 @@ import trees  # noqa: E402
 import ts3rec  # noqa: E402
 
 IK_TYPES = {'IK:root', 'IK:inner'}
-END_BONES = ('b__L_Hand__', 'b__R_Hand__', 'b__L_Foot__', 'b__R_Foot__', 'b__ROOT_bind__', 'b__Pelvis__')
+LIMB_ENDS = ('b__L_Hand__', 'b__R_Hand__', 'b__L_Foot__', 'b__R_Foot__')
+PELVIS = 'b__Pelvis__'
 
 
 def kind(node: ts3rec.Node) -> str:
@@ -50,9 +61,9 @@ def quat_matrix(q: np.ndarray) -> np.ndarray:
     return m
 
 
-def positions(local: np.ndarray, parents: list[int]) -> np.ndarray:
-    """Model-space bone positions from a local pose (position, pad, quaternion xyzw, scale per bone; parents before
-    children). Scale is left out: the game's Sim bones keep 1."""
+def frames(local: np.ndarray, parents: list[int]) -> tuple[np.ndarray, np.ndarray]:
+    """Model-space bone positions (n, 3) and rotations (n, 3, 3) from a local pose (position, pad, quaternion xyzw,
+    scale per bone; parents before children). Scale is left out: the game's Sim bones keep 1."""
     rot = quat_matrix(local[:, 4:8].astype(np.float64))
     pos = local[:, 0:3].astype(np.float64)
     wr = np.empty_like(rot)
@@ -63,7 +74,20 @@ def positions(local: np.ndarray, parents: list[int]) -> np.ndarray:
         else:
             wr[i] = rot[i] @ wr[p]
             wp[i] = pos[i] @ wr[p] + wp[p]
-    return wp
+    return wp, wr
+
+
+def positions(local: np.ndarray, parents: list[int]) -> np.ndarray:
+    return frames(local, parents)[0]
+
+
+def moves(before: tuple, after: tuple, ends: list[int], pelvis: int) -> np.ndarray:
+    """cm: the pelvis' move, then each end bone's move in the pelvis' frame."""
+    (bp, br), (ap, ar) = before, after
+    out = [np.linalg.norm(ap[pelvis] - bp[pelvis])]
+    for j in ends:
+        out.append(np.linalg.norm((ap[j] - ap[pelvis]) @ ar[pelvis].T - (bp[j] - bp[pelvis]) @ br[pelvis].T))
+    return np.array(out) * 100
 
 
 def children(nodes: list[ts3rec.Node], i: int) -> list[int]:
@@ -115,27 +139,28 @@ def main(argv: list[str]) -> int:
             continue
         parents = rig.parents
         index = {n: i for i, n in enumerate(rig.names)}
-        ends = [(b, index[b]) for b in END_BONES if b in index]
-        if not ends:
+        ends = [(b, index[b]) for b in LIMB_ENDS if b in index]
+        if not ends or PELVIS not in index:
             continue
+        columns = ['body'] + [b[3:-2] for b, _j in ends]
         playing = [names.get(trees.clip_key(n)[:8], struct.unpack_from('<Q', trees.clip_key(n))[0].__format__('016X'))
                    for n in nodes if n.vtable == trees.VT_CLIP and trees.weight(n) > 0.01]
-        moved = np.zeros(len(ends))
+        moved = np.zeros(len(ends) + 1)
         for i, n in enumerate(nodes):
             if kind(n) not in IK_TYPES:
                 continue
             kids = children(nodes, i)
             if len(kids) != 1 or nodes[kids[0]].local.shape != n.local.shape:
                 continue
-            before = positions(nodes[kids[0]].local, parents)
-            after = positions(n.local, parents)
-            moved += np.array([np.linalg.norm(after[j] - before[j]) for _b, j in ends]) * 100
+            # the larger of the two nodes' moves, not their sum: IK:root can take back what IK:inner did
+            moved = np.maximum(moved, moves(frames(nodes[kids[0]].local, parents), frames(n.local, parents),
+                                            [j for _b, j in ends], index[PELVIS]))
         t = (nodes[0].qpc - t0) / freq
         for name in set(playing) or {'(none)'}:
-            for (bone, _j), cm in zip(ends, moved):
-                r = report[obj][name][bone]
+            for column, cm in zip(columns, moved):
+                r = report[obj][name][column]
                 r[0] = max(r[0], float(cm))
-                if cm >= args.min:
+                if cm >= args.min and column != 'body':
                     r[1] += 1
                     r[2] = t if r[2] is None else r[2]
                     r[3] = t
@@ -143,12 +168,12 @@ def main(argv: list[str]) -> int:
     for obj, clips in report.items():
         out[f'{obj:X}'] = {}
         for name, bones in sorted(clips.items()):
-            worst = max(v[0] for v in bones.values())
+            worst = max(v[0] for b, v in bones.items() if b != 'body')
             out[f'{obj:X}'][name] = {b: {'max_cm': round(v[0], 1), 'updates_over': v[1],
                                          'from_s': None if v[2] is None else round(v[2], 2),
                                          'to_s': None if v[3] is None else round(v[3], 2)} for b, v in bones.items()}
             flag = '  <--' if worst >= args.min else ''
-            short = ' '.join(f'{b[3:-2]}={v[0]:.1f}' for b, v in bones.items())
+            short = ' '.join(f'{b}={v[0]:.1f}' for b, v in bones.items())
             print(f'{obj:X} {name[:60]:60s} {short}{flag}')
     if args.json:
         Path(args.json).write_text(json.dumps(out, indent=1))
