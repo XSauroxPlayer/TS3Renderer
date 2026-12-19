@@ -32,7 +32,7 @@ namespace TS3RendererProbe
 
         internal static string Start(object[] p)
         {
-            if (p.Length < 2) return "ts3r_objuse x<objd> <interaction type> [seconds] [hold] [camera degrees]";
+            if (p.Length < 2) return "ts3r_objuse x<objd> <interaction type> [seconds] [hold] [camera degrees] [turn degrees]";
             Sim sim = Sim.ActiveActor;
             if (sim == null) return "no active Sim";
             ulong objd = Convert.ToUInt64(p[0].ToString().Replace("0x", "").TrimStart('x', 'X'), 16);
@@ -41,6 +41,9 @@ namespace TS3RendererProbe
             float hold = p.Length > 3 ? float.Parse(p[3].ToString(), System.Globalization.CultureInfo.InvariantCulture) : 2f;
             // the camera's side of the Sim while it acts: 0 in front, 90 on its right, -90 on its left (default 20)
             sCameraAngle = p.Length > 4 ? float.Parse(p[4].ToString(), System.Globalization.CultureInfo.InvariantCulture) * (float)Math.PI / 180f : 0.35f;
+            // the object turned about the vertical from facing the way the Sim faces (0: its back to the Sim; 180: its
+            // front)
+            float turn = p.Length > 5 ? float.Parse(p[5].ToString(), System.Globalization.CultureInfo.InvariantCulture) * (float)Math.PI / 180f : 0f;
             if (!sHomeSet)
             {
                 sHome = sim.Position;
@@ -62,8 +65,9 @@ namespace TS3RendererProbe
                 obj.Destroy();
                 return "OBJD " + objd.ToString("X16") + " made a FailureObject (its package did not load)";
             }
-            Vector3 forward = sHomeForward;
-            Vector3 position = sHome + forward * kInFront;
+            float tc = (float)Math.Cos(turn), ts = (float)Math.Sin(turn);
+            Vector3 forward = new Vector3(sHomeForward.x * tc + sHomeForward.z * ts, 0f, sHomeForward.z * tc - sHomeForward.x * ts);
+            Vector3 position = sHome + sHomeForward * kInFront;
             if (!GlobalFunctions.FindGoodLocationNearby(obj, ref position, ref forward))
             {
                 obj.Destroy();
@@ -141,6 +145,10 @@ namespace TS3RendererProbe
                         CameraController.RequestLerpToPositionAndTarget(chest + front, chest, 0.2f, false);
                         return sim.InteractionQueue.Count == 0;
                     }, seconds);
+                    // how it ended: a Sit that never routes ends with the Sim standing where it started
+                    Recorder.Mark("scene objuse state " + (sim.Posture != null ? sim.Posture.GetType().Name : "none") + " dist "
+                        + (sim.Position - obj.Position).Length().ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
+                        + " queue " + sim.InteractionQueue.Count);
                     if (sim.InteractionQueue.Count > 0)
                     {
                         Recorder.Mark("scene objuse cancel");
