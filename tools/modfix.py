@@ -28,7 +28,8 @@ import paircheck  # noqa: E402
 
 # What the author can do about each finding clipfix leaves (clipcheck's kinds).
 ADVICE = {
-    'start': 'route the Sim to where the body starts, or move the clip\'s root to it, in the mod or its converter',
+    'start': 'route the Sim to where the body starts, or move the clip\'s root to it, in the mod or its converter '
+             '(nothing to do when the object\'s script already puts the Sim there, at a slot: check it in game)',
     'turn': 'a bone turning far in one frame and staying there (a hand pose switched at once, or a wrist twisted '
             'the long way): look at it in the source animation',
     'swing': 'an arm switching targets in one key with offsets far apart: key the switch over a few frames',

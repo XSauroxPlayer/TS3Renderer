@@ -155,7 +155,9 @@ NEAR = 2
 # (the bicycle's, the pool's getOut, two portrait poses: each played after a clip that ends there; the game's
 # getIn/start clips at most 126 cm), 17 of TheSims3AspirationSystem's rewards (the hot tub's getIn, 157-254 cm: a
 # whole-body jump of 17-19 cm in game where the blend in ends, after the body slid there at 13 cm a tick; the
-# energizer's thrash and getOut, 140 cm, the getOut played from an idle: 37 cm).
+# energizer's thrash and getOut, 140 cm, the getOut played from an idle: 37 cm). Not a defect when the object's
+# script puts the Sim there first: TS3Medieval's judgement pit sets the Sim on a slot 368 cm from its root and
+# plays clips that start 370 cm away; in game (2026-12-19, JumpIntoPit) the body moves under 1 cm.
 START = 135.0
 
 
@@ -192,7 +194,8 @@ def check(rig: rigmod.Rig, data: bytes, turn: float) -> tuple[str, list[str]] | 
     away = start_offset(rig, c)
     if away > START:
         found.append(f'start: the body starts {away:.0f} cm from the clip\'s root: played from an idle, the Sim slides '
-                     f'there during the blend in (route the Sim to where the body starts, or move the clip\'s root)')
+                     f'there during the blend in, unless the object\'s script puts it there first (route the Sim '
+                     f'to where the body starts, or move the clip\'s root)')
     for k, chain in enumerate(rig.chains[:len(table)]):
         if (table[k] and chain.pole >= 0 and rig.hashes[chain.pole] not in c.tracks
                 and clipfix.live(rig, c, k, table[k])):
