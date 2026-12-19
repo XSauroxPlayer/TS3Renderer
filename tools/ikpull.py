@@ -20,6 +20,11 @@ crank: both hands pulled 18 cm for the whole loop, and in game they hold the cra
 (2026-12-19). Look at the flagged clips in game; a Sim standing elsewhere than its clip's route (rec2npz, the
 recording's obj marks) is what makes the pull grow into a deformed body.
 
+A pull that grows while a clip blends in and drops to 0 in one tick when the blend ends is the other kind: the clip
+has no IK channels of its own (clipcheck's finding, ikfix's fix), so the outgoing idle's IK holds the feet, root and
+hands where the idle had them at full strength, then lets go, and the limbs jump. The Castaway mod's converted clips
+(2026-12-19): 50 to 150 cm jumps in game; the same clips through modfix: 1 to 8 cm.
+
 The look-at's own turn of the head is not counted (its node sits between the two IK nodes, not inside either).
 """
 from __future__ import annotations
