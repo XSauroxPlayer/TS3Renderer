@@ -4,9 +4,10 @@ better and what got worse, with no scene and no game.
     python tools/clipdiff.py <old package or folder> <new package or folder> [--turn 15] [--step 5] [--json out.json]
 
 Packages pair by file name (a folder against a folder) and clips by instance. Per clip that moves a Sim (it keys
-b__Pelvis__), each of the arms', legs', pelvis' and head's bones gives its worst one-frame change: how far it turns in
-the world (degrees) and how far it moves (cm). A clip whose worst turn changed by more than --turn degrees, or whose
-worst step by more than --step cm, is listed with the bone and frame on each side; the rest count as the same.
+b__Pelvis__), each of the arms' (the wrist roll bones too), legs', pelvis' and head's bones gives its worst one-frame
+change: how far it turns in the world (degrees) and how far it moves (cm). A clip whose worst turn changed by more
+than --turn degrees, or whose worst step by more than --step cm, is listed with the bone and frame on each side; the
+rest count as the same.
 A fix that helps one clip can make others worse: the converter's two-bone IK, made a hinge everywhere to stop one
 forearm twisting half a turn about itself, made 9 of the Love Tub's 176 clips worse (2026-12-20).
 """
@@ -26,7 +27,8 @@ from engine import rig as rigmod  # noqa: E402
 import clipcheck  # noqa: E402
 import clipfix  # noqa: E402
 
-BONES = ('b__L_UpperArm__', 'b__L_Forearm__', 'b__L_Hand__', 'b__R_UpperArm__', 'b__R_Forearm__', 'b__R_Hand__',
+BONES = ('b__L_UpperArm__', 'b__L_Forearm__', 'b__L_Wrist__', 'b__L_Hand__',
+         'b__R_UpperArm__', 'b__R_Forearm__', 'b__R_Wrist__', 'b__R_Hand__',
          'b__L_Thigh__', 'b__L_Calf__', 'b__L_Foot__', 'b__R_Thigh__', 'b__R_Calf__', 'b__R_Foot__',
          'b__Pelvis__', 'b__Head__')
 
