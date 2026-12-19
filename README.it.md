@@ -99,6 +99,7 @@ python tools/bodyshape.py <registrazione.ts3rec>
 python tools/animcheck.py s.npz --start <tick>  # difetti di una scena giocata: dentro gli oggetti, pavimento, scatti
 python tools/ikfix.py s.json <clip> corretta.npz  # la stessa scena con la clip dotata dei canali IK del gioco
 python tools/clipcheck.py <pacchetto o cartella della mod>   # controllo rapido delle clip del Sim, senza scena
+python tools/clipdiff.py <vecchia> <nuova>                   # due versioni delle clip del Sim di una mod: cosa migliora e cosa peggiora
 python tools/paircheck.py <pacchetto o cartella della mod>   # ogni clip del Sim contro la clip del suo oggetto
 python tools/jazzcheck.py <pacchetto o cartella della mod> [--out corretti]   # macchine Jazz non come quelle di EA, riparate
 python tools/clipfix.py mod.package corretto.package       # le clip adulte del Sim della mod con le correzioni scritte

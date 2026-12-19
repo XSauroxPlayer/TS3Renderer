@@ -97,6 +97,7 @@ python tools/ikfix.py s.json <clip> fixed.npz     # the same scene with the clip
 python tools/ikpull.py <recording.ts3rec> --names mod.package  # how far the game's IK moved each clip's hands, feet, pelvis
 python tools/rec2npz.py <recording.ts3rec> s.npz --objd <OBJD>  # a recording's own poses as a scene npz, for animcheck
 python tools/clipcheck.py <mod package or folder> # quick check of a mod's Sim clips, no scene
+python tools/clipdiff.py <old> <new>              # two versions of a mod's Sim clips: what got better or worse
 python tools/paircheck.py <mod package or folder> # each Sim clip against its object's clip (a2o/o2a)
 python tools/jazzcheck.py <mod package or folder> [--out fixed] # Jazz machines not laid out as EA's, mended
 python tools/clipfix.py mod.package fixed.package  # the mod's adult Sim clips with the fixes written
