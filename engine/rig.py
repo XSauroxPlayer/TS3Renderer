@@ -50,7 +50,12 @@ class Rig:
         return self._by_name.get(name.lower(), -1)
 
 
+GRANNY = bytes.fromhex('b867b0caf86db10f84728c7e5e19001e')     # a Granny 2 file (older pack objects' rigs)
+
+
 def read(data: bytes) -> Rig:
+    if data[:16] == GRANNY:
+        raise ValueError('the rig is a Granny 2 file, which is not read')
     major, _minor, n = struct.unpack_from('<III', data, 0)
     o = 12
     names, parents, hashes, flags, mirrors, pos, rot, scale = [], [], [], [], [], [], [], []
