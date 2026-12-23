@@ -96,6 +96,7 @@ python tools/animcheck.py s.npz --start <tick>  # defects of a played scene: ins
 python tools/ikfix.py s.json <clip> fixed.npz     # the same scene with the clip given the game's IK channels
 python tools/ikpull.py <recording.ts3rec> --names mod.package  # how far the game's IK moved each clip's hands, feet, pelvis
 python tools/rec2npz.py <recording.ts3rec> s.npz --objd <OBJD>  # a recording's own poses as a scene npz, for animcheck
+python tools/seatcheck.py s.npz                   # a Sim seated on a mod's seat: floats, sinks, half off, arms inside
 python tools/clipcheck.py <mod package or folder> # quick check of a mod's Sim clips, no scene
 python tools/clipdiff.py <old> <new>              # two versions of a mod's Sim clips: what got better or worse
 python tools/paircheck.py <mod package or folder> # each Sim clip against its object's clip (a2o/o2a)
@@ -179,6 +180,13 @@ EA puts after its characters (s3py's writer leaves it out) is mended: an even-le
 ends 4 bytes early. With TheSims3AspirationSystem's Love Tub this crashed the game in its Jazz code at every get in
 (ACCESS_VIOLATION at 0x007f74e3, twice); with the mended machines the Sim gets in and sits (2026-12-17). modfix mends
 them too and lists them in its report.
+
+`tools/seatcheck.py` tells how a Sim sits on a seat from a recording (made into an npz by `tools/rec2npz.py`): how far
+the lower torso and thighs float over the seat's upward faces, how deep they go into it, how much of them rests on
+it, and whether the arms go into the armrests. A mod's chair, sofa or stool runs the game's seating script and clips,
+so a seat whose mesh does not match its slots shows here. The limits come from 6 of the game's seats and 128 mod
+seats recorded in game (2026-12-22: Castaway, Medieval and third-party CC, all within them); a seat 8 to 10 cm off
+in a recording is caught, 5 cm is not.
 
 ## Layout
 
