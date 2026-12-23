@@ -14,7 +14,8 @@ Sim's own bones and on the seat's bones at rest (_IKtarget_sitTemplate_butt...),
 Against the 122 recorded seats below (the posture each recording ended in, the seat bone the Sim used) it gives the
 game's numbers: gap within 0.1 cm and sink within 0.2 cm for 9 in 10, cover within 0.02. Not covered: a lounge
 chair (its loop stands on the chair's root), a seat the get-in moves (a barstool pulled out reads at rest; one
-Medieval stool 2.6 cm off).
+Medieval stool 2.6 cm off). A class outside the game's Seating namespace (a mod's own, or the game's novelty seats) is
+measured with the living loops and marked: its script may play other clips (TS3Medieval's interrogation chair does).
 
 Recorded (an npz of tools/rec2npz.py): a draw counts as seated when at least 20 points of the lower half of the Sim's
 torso and thighs have one of the object's upward faces within 15 cm straight under or over them; the result is the
@@ -131,6 +132,7 @@ OUTFIT = bodyshape.Outfit(0, 0x1120, (0.0, 0.52734375, 0.3359375, 0.0),
                            0x04C2965A57D88E84, 0xDB96EDF045B620DD, 0x113326A037C20275, 0x132C1C36DEF539CE,
                            0x80EE9E30E54BEECA], [])
 SIM_ID, SEAT_ID = 1, 2
+SEATING = 'Sims3.Gameplay.Objects.Seating.'     # the game's seat classes, which play these loops
 OBJK_CLASS = re.compile(rb'Sims3\.Gameplay\.Objects\.[A-Za-z0-9_.+]+')
 
 
@@ -311,9 +313,11 @@ def offline(a) -> int:
             bad += bool(wrong)
             span = lambda k: (f"{min(r[k] for r in rows):+.1f}..{max(r[k] for r in rows):+.1f}"
                               if all(np.isfinite(r[k]) for r in rows) else 'off')
+            own = '' if cls.startswith(SEATING) else (' (not one of the game\'s Seating classes: its script may play '
+                                                      'its own clips instead of these loops)')
             print(f"{name}: {len(rows)} seat poses, gap {span('gap_cm')} cm, cover "
                   f"{min(r['cover'] for r in rows):.2f}.., sink ..{max(r['sink_cm'] for r in rows):.1f} cm, arms "
-                  f"..{max(r['arms_cm'] for r in rows):.1f} cm: {' | '.join(wrong) or 'fine'}")
+                  f"..{max(r['arms_cm'] for r in rows):.1f} cm: {' | '.join(wrong) or 'fine'}{own}")
     save(a.json, report)
     return 1 if bad else 0
 
