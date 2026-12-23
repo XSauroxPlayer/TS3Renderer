@@ -58,6 +58,13 @@ def placed(rec: ts3rec.Recording) -> list:
     return out
 
 
+def is_traced(rec: ts3rec.Recording, tied: dict, o) -> bool:
+    """Whether a drawn object is one the recording traced (its trace marks name the scene's objects): a phone in the
+    Sim's hand has as few bones as a chair. A recording without trace marks keeps every object."""
+    traced = {int(m.split()[1], 16) for _, m in rec.marks if m.startswith('trace ')}
+    return not traced or (o in tied and tied[o].object_id in traced)
+
+
 def draws(poses: list) -> list:
     """One pose per draw: the last one of each qpc."""
     by = {}
@@ -87,7 +94,7 @@ def main(argv: list[str]) -> int:
     obj_rig_data = rigmod.read(pkg.game().get(pkg.RIG, obj_rig))
     sims = [o for o in by_obj if o in tied and tied[o].object_id in dressed]
     things = [o for o in by_obj if o not in sims and (o not in tied or tied[o].cls != SIM_CLASS)
-              and len(by_obj[o][0].matrices) == n_bones]
+              and len(by_obj[o][0].matrices) == n_bones and is_traced(rec, tied, o)]
     static = [] if things else placed(rec)
     if not sims or not (things or static):
         raise SystemExit(f'found {len(sims)} Sims with an outfit and {len(things)} other objects')

@@ -58,6 +58,16 @@ def test_mlod_mesh_and_skin():
     assert np.allclose(posed[:, 2], [0.0, 1.0, 128 / 255], atol=1e-5)
 
 
+def test_a_mesh_without_a_skin_moves_with_the_root():
+    rig = make_rig()
+    rest = pose.matrices(rig, pose.rest(rig))
+    rigid = objmesh.Model(np.array([[0.0, 0, 0], [1, 0, 0]]), np.zeros((0, 3), int), np.zeros((2, 4), np.int64),
+                          np.array([[1.0, 0, 0, 0]] * 2))
+    placed = rest.copy()
+    placed[:, 3, :3] += [10.0, 0, 5]            # the whole object placed in the world (rec2npz bakes it in)
+    assert np.allclose(objmesh.skin(rigid, rig.names, rest, placed), [[10, 0, 5], [11, 0, 5]])
+
+
 def test_objk_vpxy():
     keys = struct.pack('<I', 1) + struct.pack('<IIQ', objmesh.VPXY, 1, 0x1234)
     data = struct.pack('<II', 7, 4) + b'\0' * 4 + keys

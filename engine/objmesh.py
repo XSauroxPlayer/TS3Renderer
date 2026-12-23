@@ -217,11 +217,12 @@ def library() -> Library:
 
 def skin(model: Model, names: list[str], rest: np.ndarray, posed: np.ndarray) -> np.ndarray:
     """(v, 3) vertex positions in the object's space: `names` the rig's bones, rest and posed its (n, 4, 4) model
-    matrices (row vectors, as the game keeps them). A vertex on a bone the rig lacks stays where it is."""
+    matrices (row vectors, as the game keeps them). A vertex on no bone of the rig (a mesh without a skin, all
+    on bone 0) moves with the root, as the game draws a rigid mesh with its object: a recording's poses
+    (tools/rec2npz.py) carry the object's place in the root."""
     index = {pkg.fnv32(n): i for i, n in enumerate(names)}
     m = np.linalg.inv(rest.astype(np.float64)) @ posed.astype(np.float64)
-    m = np.concatenate([m, np.eye(4)[None]])                            # the last: no bone
-    bones = np.vectorize(lambda h: index.get(int(h), len(names)), otypes=[np.int64])(model.bones)
+    bones = np.vectorize(lambda h: index.get(int(h), 0), otypes=[np.int64])(model.bones)
     v = np.concatenate([model.positions, np.ones((len(model.positions), 1))], axis=1)
     weights = model.weights.astype(np.float64)
     total = weights.sum(axis=1, keepdims=True)
