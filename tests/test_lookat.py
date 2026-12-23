@@ -84,7 +84,9 @@ def test_head_and_eyes_turn_to_a_target_on_the_side():
 def test_yaw_and_eyes_stop_at_their_limits():
     rig = make_rig()
     out, state = run(rig, aim_at(5, 1.55, -5), 120, offset=(0.0, 0.0, 0.0001))
-    assert math.isclose(abs(state.yaw), math.radians(65), abs_tol=1e-6)
+    # rsqrtss differs between processors (engine/f32.py): on some the head-to-spine deviation comes out at a few
+    # 1e-4 radians instead of 0, and its fade takes as much off the yaw.
+    assert math.isclose(abs(state.yaw), math.radians(65), abs_tol=1e-3)
     (head, _), (eye, _) = forward(rig, out, 2), forward(rig, out, 4)
     assert math.degrees(math.acos(min(1.0, float(head @ eye)))) <= 30.001
 
@@ -177,9 +179,9 @@ def test_a_pet_turns_neck_and_head_towards_a_target_and_holds_the_yaw():
     for _ in range(60):     # two seconds: the weight and the smoothed angles settle
         aim = aim_at(0.3, 0.35, 1.0)
         out, state = lookat.evaluate(rig, local, WORLD, state, DT, lookat.Aim(aim.world, np.eye(4, dtype=np.float32)))
-    assert state.weight == 1 and state.deviation == 0
+    assert state.weight == 1 and abs(state.deviation) < 1e-3     # 0 up to the processor's rsqrtss (engine/f32.py)
     # A target far to the side: the yaw stops at 70 degrees, a fifth of it on each neck bone and the head.
-    assert abs(abs(float(state.yaw)) - math.radians(70)) < 1e-5
+    assert abs(abs(float(state.yaw)) - math.radians(70)) < 1e-3
     for bone in range(1, 6):
         assert not np.array_equal(out[bone, 4:8], local[bone, 4:8])
     np.testing.assert_array_equal(out[0], local[0])
