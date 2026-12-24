@@ -92,3 +92,52 @@ def test_objk_class():
     assert m.group() == b'Sims3.Gameplay.Objects.Seating.Mimics.SofaClub'
     assert seatcheck.SEAT_CLASS.search(m.group().decode())
     assert not seatcheck.SEAT_CLASS.search('Sims3.Gameplay.Objects.Tables.Mimics.TableCoffee')
+
+
+def test_may_sit():
+    sim = {seatcheck.PELVIS}
+    seat = [[(0, 'diningChair', '_IKtarget_sitTemplate_butt'), (1, 'x', 'rootWorld')]]
+    assert seatcheck.may_sit('a_wedding_happyLook_seated_loop_x', seat, sim)
+    assert seatcheck.may_sit('a_drink_spitOut_seated_x', [[(0, 'x', 'rootWorld')]], sim)     # a seated name
+    assert seatcheck.may_sit('a2o_chair_sit_02_x', [[(0, 'chair', 'sit_template_02')]], sim)  # a sofa's seat bone
+    assert seatcheck.may_sit('mymod_a_sit_x', [], sim)                                        # a mod's prefix
+    assert not seatcheck.may_sit('a_idle_breathe_x', [[(0, 'x', 'rootWorld')]], sim)          # nothing says sit
+    assert not seatcheck.may_sit('a2o_bathtub_sit_x', [[(0, 'bathtub', '_slot_0')]], sim)     # an object's slot
+    assert not seatcheck.may_sit('ad_sit_x', [], sim)                                         # a dog's
+    assert not seatcheck.may_sit('a2o_book_carry_sit_book', [], set())                        # the book's half
+    assert seatcheck.may_sit('a2o_book_readBook_sitting_x', [], sim)                           # a prop, seated
+    assert not seatcheck.may_sit('a2o_lemonadeStand_getAdvice_start_sit_x', [], sim)          # the stand's own seat
+    assert not seatcheck.may_sit('a2o_sitTemplate_getIn_x', [], sim)                          # starts standing
+    assert not seatcheck.may_sit('a2o_hotTub_idles_x', [[(0, 'hotTub', 'sit_template_01')]], sim)
+    assert seatcheck.may_sit('a2o_gameTable_roll_x', [[(0, 'chairX', 'sit_template')]], sim)
+
+
+def test_grouped_faults():
+    rows = [{'seat': '364 sit_template', 'faults': seatcheck.faults(9.0, 0.04, 0.0, 0.0)},
+            {'seat': '598 sit_template', 'faults': []},
+            {'seat': '365 sit_template', 'faults': seatcheck.faults(10.2, 0.02, 0.0, 0.0)}]
+    assert seatcheck.grouped(rows) == ['floats 9.0..10.2 cm over the seat (seats 364, 365)',
+                                       'barely on the seat (cover 0.02..0.04: half off it, or floating over it) '
+                                       '(seats 364, 365)']
+
+
+def test_thigh_angle():
+    class Legs:
+        names = ['b__L_Thigh__', 'b__L_Calf__', 'b__R_Thigh__', 'b__R_Calf__']
+
+    def at(*points):
+        m = np.tile(np.eye(4), (len(points), 1, 1))
+        m[:, 3, :3] = points
+        return m
+
+    standing = at((0.1, 0.9, 0), (0.1, 0.45, 0), (-0.1, 0.9, 0), (-0.1, 0.45, 0))
+    seated = at((0.1, 0.5, 0), (0.1, 0.48, 0.45), (-0.1, 0.5, 0), (-0.1, 0.48, 0.45))
+    assert seatcheck.thigh_angle(Legs, standing) == 0
+    assert 85 < seatcheck.thigh_angle(Legs, seated) < 90
+
+
+def test_seats_for():
+    assert seatcheck.seats_for('a2o_chairDining_idle_breathe') == seatcheck.DINING_SEATS
+    assert seatcheck.seats_for('a_GraphicalXTC_CouchSitDown_AF') == seatcheck.LIVING_SEATS
+    assert seatcheck.seats_for('a_drink_spitOut_seated_barStool_glass') == seatcheck.STOOLS
+    assert seatcheck.seats_for('a_drink_spitOut_seated_x') == seatcheck.DINING_SEATS + seatcheck.LIVING_SEATS

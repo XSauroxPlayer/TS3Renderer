@@ -97,6 +97,7 @@ python tools/ikfix.py s.json <clip> fixed.npz     # the same scene with the clip
 python tools/ikpull.py <recording.ts3rec> --names mod.package  # how far the game's IK moved each clip's hands, feet, pelvis
 python tools/rec2npz.py <recording.ts3rec> s.npz --objd <OBJD>  # a recording's own poses as a scene npz, for animcheck
 python tools/seatcheck.py --package mod.package   # every seat of a mod, offline: does a Sim float, sink, sit half off
+python tools/seatcheck.py --clips --package mod.package  # a mod's own seated clips on the game's chairs and sofa
 python tools/seatcheck.py s.npz                   # the same for a Sim recorded on a mod's seat
 python tools/clipcheck.py <mod package or folder> # quick check of a mod's Sim clips, no scene
 python tools/clipdiff.py <old> <new>              # two versions of a mod's Sim clips: what got better or worse
@@ -188,8 +189,11 @@ into the armrests. A mod's seat runs the game's seating script and clips, so a m
 shows here. With `--package` it needs no game run: it seats a Sim on every seat bone with every loop the game plays
 there and solves the clips' IK on the seat's bones as the game does; on 122 seats recorded in game it gives the same
 numbers (gap within 0.1 cm for 9 in 10). The limits sit just past the game's own seats (205 of them, every posture,
-none flagged); a seat 8 cm off is caught, 3 to 5 cm is within what the game's own seats do. A recording made into an
-npz by `tools/rec2npz.py` can be checked the same way.
+none flagged); a seat 8 cm off is caught, 3 to 5 cm is within what the game's own seats do. With `--clips` it checks a
+mod's own clips for a seated Sim instead, on base game chairs and a sofa: a clip that keeps the Sim over the seat or
+in it, and one that leaves the legs straight (an upper body clip of another game, such as TS2's seated overlays,
+made into a whole body clip: the Sim stands in the chair). Of the game's own 476 such clips only one goes past a
+limit (a snack bowl eaten seated: the arms into a living chair's armrests). A recording made into an npz by `tools/rec2npz.py` can be checked the same way.
 
 ## Layout
 
