@@ -3,7 +3,8 @@ better and what got worse, with no scene and no game.
 
     python tools/clipdiff.py <old package or folder> <new package or folder> [--turn 15] [--step 5] [--json out.json]
 
-Packages pair by file name (a folder against a folder) and clips by instance. Per clip that moves a Sim (it keys
+Packages pair by file name (a folder against a folder) and clips by instance. A folder of loose .clip files (a
+converter's clips folder, before they go into a package) is read as one set of clips. Per clip that moves a Sim (it keys
 b__Pelvis__), each of the arms' (the wrist roll bones too), legs', pelvis' and head's bones gives its worst one-frame
 change: how far it turns in the world (degrees) and how far it moves (cm). A clip whose worst turn changed by more
 than --turn degrees, or whose worst step by more than --step cm, is listed with the bone and frame on each side; the
@@ -81,23 +82,30 @@ def _top(found: dict, key: str) -> str:
     return f'{found[bone][key]:.1f}{unit} {bone[3:-2]} at {found[bone][key + "_frame"]}'
 
 
+def _loose(path: Path) -> list[Path]:
+    return sorted(path.glob('*.clip')) if path.is_dir() else []
+
+
 def sim_clips(path: Path) -> dict[int, cm.Clip]:
+    """{instance: clip} of the Sim clips of a package or of a folder of loose .clip files."""
+    if path.is_dir():
+        found = ((pkg.clip_instance(p.stem), p.read_bytes) for p in _loose(path))
+    else:
+        found = ((e.instance, lambda e=e: pkg.read(e)) for e in pkg.read_index(str(path)) if e.type == pkg.CLIP)
     out = {}
-    for e in pkg.read_index(str(path)):
-        if e.type != pkg.CLIP:
-            continue
+    for instance, data in found:
         try:
-            c = cm.read(pkg.read(e))
+            c = cm.read(data())
         except Exception:               # a clip the reader does not know: not compared
             continue
         if pkg.fnv32('b__pelvis__') in c.tracks and clipfix.actor(c.name) not in clipfix.PETS:
-            out[e.instance] = c
+            out[instance] = c
     return out
 
 
 def pairs(old: str, new: str) -> list[tuple[Path, Path]]:
     a, b = Path(old), Path(new)
-    if a.is_file() and b.is_file():
+    if (a.is_file() and b.is_file()) or (_loose(a) and _loose(b)):
         return [(a, b)]
     olds = {p.name: p for p in clipcheck.packages([old])}
     return [(olds[p.name], p) for p in clipcheck.packages([new]) if p.name in olds]

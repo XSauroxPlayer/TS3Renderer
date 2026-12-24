@@ -41,3 +41,12 @@ def test_verdict_reads_the_worst_bone_on_each_side_and_worse_wins():
     assert clipdiff.verdict(worst(43, 42), worst(89, 75), 15, 5) == 'worse'
     # a turn fixed while a hand now jumps 10 cm more: worse, it needs a look
     assert clipdiff.verdict(worst(154, 5), worst(63, 15), 15, 5) == 'worse'
+
+
+def test_two_folders_of_loose_clips_are_one_pair(tmp_path):
+    old, new = tmp_path / 'old', tmp_path / 'new'
+    for d in (old, new):
+        d.mkdir()
+        (d / 'a2o_x.clip').write_bytes(b'not a clip')
+    assert clipdiff.pairs(str(old), str(new)) == [(old, new)]
+    assert clipdiff.sim_clips(old) == {}            # a file the clip reader refuses is not compared
