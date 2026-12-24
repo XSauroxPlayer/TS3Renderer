@@ -421,38 +421,51 @@ def recorded(a) -> int:
     return 0 if result is not None and not result['faults'] else 1
 
 
+def seat_results(path: str, sitter: Sitter, wanted: set[int] = frozenset()) -> list[dict]:
+    """Per seat of the package (all, or the OBJK instances `wanted`): {'name', 'rows', 'line', 'faulted', 'error'},
+    `line` the summary the command prints."""
+    out = []
+    for objd, cls in seats(path):
+        if wanted and objd not in wanted:
+            continue
+        name = f'{Path(path).name} {objd:016X} {cls.rsplit(".", 1)[-1]}'
+        item = {'name': name, 'rows': [], 'faulted': False, 'error': False}
+        out.append(item)
+        try:
+            rows = fit(objd, cls, sitter)
+        except Exception as e:      # no mesh, one whose positions do not decode, a rig or clip it cannot read
+            item.update(line=f'{name}: could not be checked ({type(e).__name__}: {e})', error=True)
+            continue
+        if not rows:
+            item['line'] = f'{name}: not checked (no sit_template bone, or a lounge chair)'
+            continue
+        wrong = [f"{r['slot']} {r['posture']}: {'; '.join(r['faults'])}" for r in rows if r['faults']]
+        span = lambda k: (f"{min(r[k] for r in rows):+.1f}..{max(r[k] for r in rows):+.1f}"
+                          if all(np.isfinite(r[k]) for r in rows) else 'off')
+        own = '' if cls.startswith(SEATING) else (' (not one of the game\'s Seating classes: its script may play '
+                                                  'its own clips instead of these loops)')
+        item.update(rows=rows, faulted=bool(wrong),
+                    line=f"{name}: {len(rows)} seat poses, gap {span('gap_cm')} cm, cover "
+                         f"{min(r['cover'] for r in rows):.2f}.., sink ..{max(r['sink_cm'] for r in rows):.1f} cm, "
+                         f"arms ..{max(r['arms_cm'] for r in rows):.1f} cm: {' | '.join(wrong) or 'fine'}{own}")
+    return out
+
+
 def offline(a) -> int:
     pkg.use(a.package)
     sitter = Sitter()
     wanted = {int(x, 16) for x in a.objd}
     report, bad = {}, 0
     for path in a.package:
-        for objd, cls in seats(path):
-            if wanted and objd not in wanted:
-                continue
-            name = f'{Path(path).name} {objd:016X} {cls.rsplit(".", 1)[-1]}'
-            try:
-                rows = fit(objd, cls, sitter)
-            except Exception as e:      # no mesh, one whose positions do not decode, a rig or clip it cannot read
-                print(f'{name}: could not be checked ({type(e).__name__}: {e})')
-                continue
-            if not rows:
-                print(f'{name}: not checked (no sit_template bone, or a lounge chair)')
-                continue
-            report[name] = rows
+        for item in seat_results(path, sitter, wanted):
+            if item['rows']:
+                report[item['name']] = item['rows']
             if a.rows:
-                for r in rows:
+                for r in item['rows']:
                     print(f"  {r['slot']} {r['posture']}: gap {r['gap_cm']:+5.1f} cm cover {r['cover']:.2f} sink "
                           f"{r['sink_cm']:4.1f} cm arms {r['arms_cm']:4.1f} cm {'; '.join(r['faults'])}")
-            wrong = [f"{r['slot']} {r['posture']}: {'; '.join(r['faults'])}" for r in rows if r['faults']]
-            bad += bool(wrong)
-            span = lambda k: (f"{min(r[k] for r in rows):+.1f}..{max(r[k] for r in rows):+.1f}"
-                              if all(np.isfinite(r[k]) for r in rows) else 'off')
-            own = '' if cls.startswith(SEATING) else (' (not one of the game\'s Seating classes: its script may play '
-                                                      'its own clips instead of these loops)')
-            print(f"{name}: {len(rows)} seat poses, gap {span('gap_cm')} cm, cover "
-                  f"{min(r['cover'] for r in rows):.2f}.., sink ..{max(r['sink_cm'] for r in rows):.1f} cm, arms "
-                  f"..{max(r['arms_cm'] for r in rows):.1f} cm: {' | '.join(wrong) or 'fine'}{own}")
+            bad += item['faulted']
+            print(item['line'])
     save(a.json, report)
     return 1 if bad else 0
 
@@ -478,33 +491,45 @@ def grouped(rows: list[dict]) -> list[str]:
     return out
 
 
+def clip_results(path: str, sitter: Sitter) -> list[dict]:
+    """Per clip of the package that may play on a seated Sim and sits on some seat: {'name', 'rows', 'line',
+    'faulted', 'error'}, `line` the summary the command prints."""
+    out = []
+    for name, data in seated_clips(path):
+        try:
+            sitter.load(name, data)
+            rows = clip_fit(name, sitter)
+        except Exception as e:      # a clip or seat this reader does not decode
+            out.append({'name': name, 'rows': [], 'faulted': False, 'error': True,
+                        'line': f'{name}: could not be checked ({type(e).__name__}: {e})'})
+            continue
+        if not rows:
+            continue                # never on a chair: not a seated clip
+        wrong = grouped(rows)
+        sat = [r for r in rows if np.isfinite(r['gap_cm'])]
+        span = lambda k: f"{min(r[k] for r in sat):+.1f}..{max(r[k] for r in sat):+.1f}"
+        measured = (f"gap {span('gap_cm')} cm, cover {min(r['cover'] for r in sat):.2f}.., sink "
+                    f"..{max(r['sink_cm'] for r in sat):.1f} cm, arms ..{max(r['arms_cm'] for r in sat):.1f} cm"
+                    if sat else 'never seated')
+        out.append({'name': name, 'rows': rows, 'faulted': bool(wrong), 'error': False,
+                    'line': f"{name}: {len(rows)} seats, {measured}: {' | '.join(wrong) or 'fine'}"})
+    return out
+
+
 def clips(a) -> int:
     pkg.use(a.package)
     sitter = Sitter()
     report, bad = {}, 0
     for path in a.package:
-        for name, data in seated_clips(path):
-            try:
-                sitter.load(name, data)
-                rows = clip_fit(name, sitter)
-            except Exception as e:      # a clip or seat this reader does not decode
-                print(f'{name}: could not be checked ({type(e).__name__}: {e})')
-                continue
-            if not rows:
-                continue                # never on a chair: not a seated clip
-            report[name] = rows
+        for item in clip_results(path, sitter):
+            if item['rows']:
+                report[item['name']] = item['rows']
             if a.rows:
-                for r in rows:
+                for r in item['rows']:
                     print(f"  {r['seat']} (on it {r['on_seat']}): gap {r['gap_cm']:+5.1f} cm cover {r['cover']:.2f} "
                           f"sink {r['sink_cm']:4.1f} cm arms {r['arms_cm']:4.1f} cm {'; '.join(r['faults'])}")
-            wrong = grouped(rows)
-            bad += bool(wrong)
-            sat = [r for r in rows if np.isfinite(r['gap_cm'])]
-            span = lambda k: f"{min(r[k] for r in sat):+.1f}..{max(r[k] for r in sat):+.1f}"
-            measured = (f"gap {span('gap_cm')} cm, cover {min(r['cover'] for r in sat):.2f}.., sink "
-                        f"..{max(r['sink_cm'] for r in sat):.1f} cm, arms ..{max(r['arms_cm'] for r in sat):.1f} cm"
-                        if sat else 'never seated')
-            print(f"{name}: {len(rows)} seats, {measured}: {' | '.join(wrong) or 'fine'}")
+            bad += item['faulted']
+            print(item['line'])
     save(a.json, report)
     return 1 if bad else 0
 

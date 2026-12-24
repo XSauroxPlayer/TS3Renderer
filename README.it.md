@@ -169,6 +169,10 @@ della piroetta non ne cambierebbero nessuna; quella dei capovolgimenti ne smussa
 lo più nelle risse), e 13 hanno lo stesso scivolone della torsione (i polsi negli abbracci a letto). `corretti/report.md`
 elenca, per pacchetto e clip, cosa è stato cambiato e cosa resta all'autore (un corpo che parte a metri dalla radice
 della clip, una posa della mano cambiata in un fotogramma, un braccio che cambia bersaglio di colpo...) e cosa farne.
+Il report contiene anche ciò che danno i controlli più sotto sulle macchine Jazz, sulle sedute e sulle clip da seduto
+del pacchetto (jazzcheck, seatcheck --package e --clips: una seduta su cui il Sim galleggia o in cui affonda, una clip
+da seduto con le gambe dritte, un oggetto di scena che nessun pacchetto ha), così un solo comando copre una mod;
+`--no-seats` salta le sedute.
 `tools/clipcheck.py` dà le stesse segnalazioni senza scrivere nulla. Verificato in gioco sulle ricompense di
 TheSims3AspirationSystem (145 clip registrate nei due modi): le clip con uno scatto oltre 10 cm entrando sono passate
 da 93 a 4. Sulla conversione Open for Business di Elanvr (59 clip, ognuna registrata almeno due volte nei due modi) lo

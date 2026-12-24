@@ -2,9 +2,11 @@
 folders goes through tools/clipfix.py (IK channels, flips, excursions, spins), the result through
 tools/clipcheck.py and tools/paircheck.py (each Sim clip against its object's), the package's Jazz machines through
 tools/jazzcheck.py (a clip pattern without its zero unit is mended; a prop object no installed package has is
-listed), and what is left needs the author's hands.
+listed), the package's seats and its clips for a seated Sim through tools/seatcheck.py (a Sim floating over the seat,
+sinking into it, half off it, arms in the armrests, or standing in it), and what is left needs the author's hands.
 
     python tools/modfix.py <package or folder> ... --out <folder> [--report report.md] [--keep-spikes] [--keep-turns]
+        [--no-seats]
 
 <out> receives a fixed copy of each package that had something to fix, under the same name and subfolder; put them in
 place of the originals (keep the originals out of Mods: two packages with the same clips leave it to the load order
@@ -26,6 +28,7 @@ import clipcheck  # noqa: E402
 import clipfix  # noqa: E402
 import jazzcheck  # noqa: E402
 import paircheck  # noqa: E402
+import seatcheck  # noqa: E402
 
 # What the author can do about each finding clipfix leaves (clipcheck's kinds).
 ADVICE = {
@@ -53,17 +56,27 @@ ADVICE = {
             'jumps: look at both clips at those frames',
     'jazz': 'a state machine not laid out as EA\'s: write clip patterns with their zero unit (s3py\'s writer leaves it '
             'out), or use the fixed copy',
+    'seat': 'a Sim seated on this seat with the game\'s seated loops floats, sinks, sits half off or has its arms in '
+            'the armrests: move the seat\'s sit_template bones (or the mesh) by the gap, as tools/seatcheck.py '
+            '--package --rows shows per bone and loop',
+    'seated': 'the clip, played on a Sim seated on the game\'s chairs and sofa, floats, sinks, has its arms in the '
+              'armrests, or keeps straight legs (an upper body clip made into a whole body one): look at it with '
+              'tools/seatcheck.py --clips --rows',
     'prop': 'a state machine makes a prop from an object that no installed package has: ship the object\'s package '
             'with the mod (or name the expansion or store item it needs), else the Sim\'s hand stays empty',
 }
 
 
-def run(paths: list[str], out: Path, keep_spikes: bool = False, spread: bool = True) -> list[dict]:
-    """Fixes every package; returns per package {name, written, clips: [{name, changed, notes, left}]}."""
+def run(paths: list[str], out: Path, keep_spikes: bool = False, spread: bool = True, seats: bool = True) -> list[dict]:
+    """Fixes every package; returns per package {name, written, clips: [{name, changed, notes, left}], jazz, seats}."""
+    packages = clipcheck.packages(paths)
+    if seats:
+        pkg.use([str(p) for p in packages])     # a seat's own rig and mesh, when the mod is not installed
     rig = rigmod.read(pkg.game().get(pkg.RIG, clipfix.AURIG))
     results = []
     roots = [Path(p) for p in paths]
-    for path in clipcheck.packages(paths):
+    sitter = None
+    for path in packages:
         base = next((r for r in roots if r.is_dir() and r in path.parents), path.parent)
         rel = path.relative_to(base)
         replace, clips, read = {}, [], []
@@ -124,9 +137,22 @@ def run(paths: list[str], out: Path, keep_spikes: bool = False, spread: bool = T
         for pair in paircheck.check(str(written or path)):
             if pair['clip'] in by_name:
                 by_name[pair['clip']]['left'] += paircheck.lines(pair)
-        if clips or machines:
+        seat_lines = []
+        target = str(written or path)
+        if seats and (seatcheck.seats(target) or seatcheck.seated_clips(target)):
+            sitter = sitter or seatcheck.Sitter()
+            seat_lines = ['seat: ' + item['line'] for item in seatcheck.seat_results(target, sitter)
+                          if item['faulted'] or item['error']]
+            for item in seatcheck.clip_results(target, sitter):
+                if item['faulted'] or item['error']:
+                    line = 'seated: ' + item['line'].split(': ', 1)[1]
+                    if item['name'] in by_name:
+                        by_name[item['name']]['left'].append(line)
+                    else:
+                        seat_lines.append(f"seated: {item['line']}")
+        if clips or machines or seat_lines:
             results.append({'name': str(rel), 'written': written, 'clips': clips, 'fixed': fixed,
-                            'jazz': machines})
+                            'jazz': machines, 'seats': seat_lines})
     return results
 
 
@@ -145,12 +171,13 @@ def report(results: list[dict]) -> str:
         for c in r['clips']:
             for k in {line.split(':')[0] for line in c['left']}:
                 kinds[k] = kinds.get(k, 0) + 1
-        for k in {jazzcheck.lines(m)[0].split(':')[0] for m in r['jazz']}:
+        for k in {jazzcheck.lines(m)[0].split(':')[0] for m in r['jazz']} | {line.split(':')[0]
+                                                                             for line in r['seats']}:
             kinds[k] = kinds.get(k, 0) + 1
     if kinds:
         lines += ['', '## What is left, by kind', '']
         for k, n in sorted(kinds.items(), key=lambda x: -x[1]):
-            lines.append(f'- **{k}** ({n} {"packages" if k in ("jazz", "prop") else "clips"}): {ADVICE.get(k, "")}')
+            lines.append(f'- **{k}** ({n} {"packages" if k in ("jazz", "prop", "seat") else "clips"}): {ADVICE.get(k, "")}')
     for r in results:
         lines += ['', f"## {r['name']}", '']
         if r['written']:
@@ -160,6 +187,8 @@ def report(results: list[dict]) -> str:
             lines.append('')
         for m in r['jazz']:
             lines.append('- ' + jazzcheck.lines(m)[0])
+        for line in r['seats']:
+            lines.append('- ' + line)
         for c in sorted(r['clips'], key=lambda c: c['name']):
             if not (c['notes'] or c['left']):
                 continue
@@ -179,13 +208,14 @@ def main(argv: list[str]) -> int:
     ap.add_argument('--keep-spikes', action='store_true')
     ap.add_argument('--keep-turns', action='store_true',
                     help="no turn spreading or wobble smoothing (clipfix.SPREAD, clipfix.WOBBLE)")
+    ap.add_argument('--no-seats', action='store_true', help='skip the seat checks (tools/seatcheck.py)')
     a = ap.parse_args(argv[1:])
     out = Path(a.out)
     sources = [Path(p).resolve() for p in a.paths]
     if any(out.resolve() == s or s in out.resolve().parents for s in sources if s.is_dir()):
         raise SystemExit('write to a folder outside the mod: the originals are read while the copies are written')
     out.mkdir(parents=True, exist_ok=True)
-    results = run(a.paths, out, a.keep_spikes, not a.keep_turns)
+    results = run(a.paths, out, a.keep_spikes, not a.keep_turns, not a.no_seats)
     text = report(results)
     target = Path(a.report) if a.report else out / 'report.md'
     target.write_text(text, encoding='utf-8')

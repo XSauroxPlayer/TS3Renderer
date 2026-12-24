@@ -161,7 +161,10 @@ Each rule is calibrated on the game's own adult Sim clips (FullBuild0's 3343): t
 none of them; the flip rule smooths 45 (19 of them on fingers only, most others in fights), and 13 share the twist
 slip (wrists in bed cuddles). `fixed/report.md` lists,
 per package and clip, what was changed and what is left for the author (a body that starts metres from the clip's
-root, a hand pose switched in one frame, an arm switching targets at once...) with what to do about it.
+root, a hand pose switched in one frame, an arm switching targets at once...) with what to do about it. The report
+also holds what the package's state machines, seats and seated clips give in the checks below (jazzcheck,
+seatcheck --package and --clips: a seat a Sim floats over or sinks into, a seated clip with straight legs, a prop
+object no package has), so one command covers a mod; `--no-seats` skips the seats.
 `tools/clipcheck.py` gives the same findings without writing anything. Checked in game on TheSims3AspirationSystem's
 rewards (145 clips recorded both ways): clips with a jump over 10 cm when they blend in went from 93 to 4. On
 Elanvr's Open for Business conversion (59 clips, each recorded at least twice both ways), the median jump went from
