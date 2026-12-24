@@ -36,7 +36,7 @@ up to three objects of the given packages and the installed mods whose script cl
 (chairInterrogation: TsmInterrogationChair), on their sit_template bones, or on the object's origin when it has none;
 with no such object it is listed as not checked. Of the game's 476 only the 4 lifeguard chair ones are its own seat's.
 TS3Medieval (2026-12-24): its interrogation chair's 27 clips on the chair read gap +0.2..+5.2 cm, all fine but one
-pose on one of three chairs (cover 0.06). Open for Business: 44 of its 60 such clips are its booth's (not installed
+pose on one of three chairs (cover 0.06); its 18 throne loops and talks on the thrones +2.0..+3.8 cm, fine (as in game). Open for Business: 44 of its 60 such clips are its booth's (not installed
 here); of the rest, the seated toasts' listen sequences put the arms 6-10 cm into the armrests, like the snack bowl.
 
 Recorded (an npz of tools/rec2npz.py): a draw counts as seated when at least 20 points of the lower half of the Sim's
@@ -259,7 +259,7 @@ STOOLS = ((0x3EA, 'sit_template'),)
 SEATED_NAME = re.compile(r'seated|sitting|_sit|sit_|chair|sofa|couch|loveseat|stool|bench|throne', re.I)
 SEAT_ACTOR = re.compile(r'chair|sofa|couch|loveseat|stool|bench|throne|sit|seat', re.I)
 TRANSITION = re.compile(r'get_?in|get_?out|sit_?down|stand_?up', re.I)     # they start or end standing elsewhere
-SEAT_BONES = ('sit_template', '_iktarget_sittemplate_butt')
+SEAT_BONES = ('sit_template', '_iktarget_sittemplate')   # the seat bone, its butt and hand targets
 PELVIS = pkg.fnv32('b__pelvis__')
 CLIP_STEPS = 8              # poses per clip and seat, first to last frame
 THIGH_SEATED = 45.0         # degrees from straight down: a thigh nearer the vertical is a standing Sim's
