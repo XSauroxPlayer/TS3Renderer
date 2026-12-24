@@ -190,6 +190,11 @@ che EA mette dopo i caratteri (lo scrittore di s3py lo omette): altrimenti un pa
 finisce 4 byte prima. Con la vasca dell'amore di TheSims3AspirationSystem il gioco andava in crash nel codice Jazz a
 ogni ingresso (ACCESS_VIOLATION a 0x007f74e3, due volte su due); con le macchine riparate il Sim entra e si siede
 (17/12/2026). Anche modfix le ripara e le elenca nel report.
+Elenca anche i prop che le macchine di una mod creano da un oggetto che nessun pacchetto installato ha (quelli della
+mod, le altre mod, i prodotti del gioco): il gioco non crea niente e la mano del Sim resta vuota. Dei 540 oggetti di
+questo tipo nelle macchine del gioco e delle mod installate, qui ne mancavano cinque: oggetti dello store e di
+espansioni non installati, e l'ecografo di una mod sulla gravidanza di terzi, lasciato fuori dal suo download.
+`--no-props` salta questo controllo (legge l'indice di ogni pacchetto installato, circa 30 s).
 
 ## Contribuire
 

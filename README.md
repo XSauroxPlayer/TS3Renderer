@@ -182,6 +182,11 @@ EA puts after its characters (s3py's writer leaves it out) is mended: an even-le
 ends 4 bytes early. With TheSims3AspirationSystem's Love Tub this crashed the game in its Jazz code at every get in
 (ACCESS_VIOLATION at 0x007f74e3, twice); with the mended machines the Sim gets in and sits (2026-12-17). modfix mends
 them too and lists them in its report.
+It also lists the props a mod's machines make from an object no installed package has (the mod's own, the other
+mods, the game's products): the game makes nothing and the Sim's hand stays empty. Of 540 such objects in the game's
+and the installed mods' machines, five were missing here: store and expansion objects not installed, and a
+third-party pregnancy mod's ultrasound device left out of its download. `--no-props` skips this (it reads every
+installed package's index, about 30 s).
 
 `tools/seatcheck.py` tells how a Sim sits on a mod's chair, sofa, stool or bench: how far the lower torso and thighs
 float over the seat's upward faces, how deep they go into it, how much of them rests on it, and whether the arms go

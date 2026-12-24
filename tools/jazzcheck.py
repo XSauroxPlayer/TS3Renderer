@@ -1,6 +1,6 @@
 """Checks the Jazz state machines of packages (a mod's, or a converter's output) against EA's layout, with no game.
 
-    python tools/jazzcheck.py <package or folder> ... [--out <folder>]
+    python tools/jazzcheck.py <package or folder> ... [--out <folder>] [--no-props]
 
 Each machine is read with engine/jazz.py, which reads every chunk to its exact end as the game's own 0x02D5DF13
 resources are laid out (every machine of the game, and the 349 of 74 mod packages installed here, 2026-12-17). A
@@ -10,10 +10,18 @@ even-length patterns of JazzData.package); odd lengths hide its absence in the p
 pattern 4 bytes early. With the Love Tub of TheSims3AspirationSystem the game crashed in its Jazz code
 (ACCESS_VIOLATION at 0x007f74e3) when the seat machine played. With --out, a copy of each package with such machines
 mended is written there.
+
+Props: a Prop node makes the object its key names (an OBJD/OBJK instance and group) and gives it to an actor of the
+machine, the prop the Sim's clip holds. When no package has that object (the mod's own, the installed mods, the
+game's products), the game makes nothing and the clip plays with an empty hand. Of the 540 objects that 1314 machines
+of the game and the mods installed here make (2026-12-24), five were missing: store and expansion objects not
+installed here, and a third-party mod's prop left out of its download. Pass --no-props to skip this (reading
+every installed package's index takes about 30 s).
 """
 from __future__ import annotations
 
 import argparse
+import functools
 import struct
 import sys
 from pathlib import Path
@@ -24,6 +32,7 @@ from engine import jazz, pkg  # noqa: E402
 import clipcheck  # noqa: E402
 
 PLAY = 0x02EEDB5F
+OBJD, OBJK = 0x319E4F1D, 0x02DC343F     # the catalog object and the object key: either makes an object
 
 
 def _mend_play(c: bytes) -> bytes:
@@ -84,7 +93,67 @@ def check(path: str) -> tuple[list[dict], dict[tuple[int, int, int], bytes]]:
     return found, mended
 
 
+@functools.lru_cache(maxsize=1)
+def installed_objects() -> frozenset[int]:
+    """Instances of every object (OBJD or OBJK) of the installed mods and of the game's products."""
+    found = set()
+    for path in pkg.mod_packages() + pkg.game_packages():
+        try:
+            found.update(e.instance for e in pkg.read_index(path) if e.type in (OBJD, OBJK))
+        except (OSError, ValueError):
+            continue
+    return frozenset(found)
+
+
+def _actor_names(index: list) -> dict[int, str]:
+    """FNV32 hash -> name of the actors the package's clips animate."""
+    names = {}
+    for e in index:
+        if e.type != pkg.CLIP:
+            continue
+        try:
+            data = pkg.read(e)
+            at = struct.unpack_from('<I', data, 20)[0]
+            name = data[20 + at:data.index(b'\0', 20 + at)].decode('ascii') if at else ''
+        except (ValueError, UnicodeDecodeError, struct.error):
+            continue
+        if name:
+            names[pkg.fnv32(name)] = name
+    return names
+
+
+def missing_props(path: str, objects: frozenset[int]) -> list[dict]:
+    """[{'machine', 'object', 'actor'}] of a package's Prop nodes whose object is in none of `objects` nor in the
+    package itself: the game makes no prop for that actor."""
+    index = pkg.read_index(path)
+    own = {e.instance for e in index if e.type in (OBJD, OBJK)}
+    found, names = [], None
+    for e in index:
+        if e.type != jazz.STATE_MACHINE:
+            continue
+        try:
+            machine = jazz.read(pkg.read(e))
+        except Exception:  # noqa: BLE001 - check() reports a machine it cannot read
+            continue
+        for c in machine.chunks:
+            if c.kind != 'Prop' or not c.prop or not c.prop[2] or c.prop[2] in own or c.prop[2] in objects:
+                continue
+            names = _actor_names(index) if names is None else names
+            actor = c.actor.name if c.actor else 0
+            item = {'machine': f'{e.instance:016X}', 'object': f'{c.prop[1]:08X}:{c.prop[2]:016X}',
+                    'actor': names.get(actor, f'{actor:08X}')}
+            if item not in found:
+                found.append(item)
+    return found
+
+
 def lines(item: dict) -> list[str]:
+    if 'object' in item:
+        why = ('a mod\'s own object: a file of the mod left out, or another mod it needs'
+               if item['object'].startswith('00000000') else
+               'an object of a game product not installed here (expansion, stuff or store pack)')
+        return [f"prop: machine {item['machine']} makes object {item['object']} for actor {item['actor']}, which no "
+                f'installed package has, so the clip plays without its prop: {why}']
     return [f"jazz: machine {item['machine']}: {item['problem']}"
             + (' (mended in the fixed copy)' if item['mended'] else ' (not mended: the game may misread it)')]
 
@@ -93,10 +162,14 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('paths', nargs='+')
     ap.add_argument('--out')
+    ap.add_argument('--no-props', action='store_true')
     a = ap.parse_args(argv[1:])
     machines = bad = 0
+    objects = frozenset() if a.no_props else installed_objects()
     for path in clipcheck.packages(a.paths):
         found, mended = check(str(path))
+        if not a.no_props:
+            found += missing_props(str(path), objects)
         machines += sum(1 for e in pkg.read_index(str(path)) if e.type == jazz.STATE_MACHINE)
         bad += len(found)
         if found:
@@ -106,7 +179,7 @@ def main(argv: list[str]) -> int:
         if mended and a.out:
             Path(a.out).mkdir(parents=True, exist_ok=True)
             pkg.copy_package(str(path), str(Path(a.out) / path.name), mended)
-    print(f'{machines} machines read, {bad} not as EA lays them out')
+    print(f'{machines} machines read, {bad} findings')
     return 1 if bad else 0
 
 

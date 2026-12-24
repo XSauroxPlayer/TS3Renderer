@@ -1,7 +1,8 @@
 """Fixes a mod's Sim animations in one go and writes a report for its author: every package of the given files or
 folders goes through tools/clipfix.py (IK channels, flips, excursions, spins), the result through
 tools/clipcheck.py and tools/paircheck.py (each Sim clip against its object's), the package's Jazz machines through
-tools/jazzcheck.py (a clip pattern without its zero unit is mended), and what is left needs the author's hands.
+tools/jazzcheck.py (a clip pattern without its zero unit is mended; a prop object no installed package has is
+listed), and what is left needs the author's hands.
 
     python tools/modfix.py <package or folder> ... --out <folder> [--report report.md] [--keep-spikes] [--keep-turns]
 
@@ -52,6 +53,8 @@ ADVICE = {
             'jumps: look at both clips at those frames',
     'jazz': 'a state machine not laid out as EA\'s: write clip patterns with their zero unit (s3py\'s writer leaves it '
             'out), or use the fixed copy',
+    'prop': 'a state machine makes a prop from an object that no installed package has: ship the object\'s package '
+            'with the mod (or name the expansion or store item it needs), else the Sim\'s hand stays empty',
 }
 
 
@@ -110,6 +113,7 @@ def run(paths: list[str], out: Path, keep_spikes: bool = False, spread: bool = T
             clips.append({'name': c.name, 'changed': changed, 'notes': notes, 'left': left})
         fixed = len(replace)
         machines, mended = jazzcheck.check(str(path))
+        machines += jazzcheck.missing_props(str(path), jazzcheck.installed_objects())
         replace.update(mended)
         written = None
         if replace:
@@ -141,16 +145,16 @@ def report(results: list[dict]) -> str:
         for c in r['clips']:
             for k in {line.split(':')[0] for line in c['left']}:
                 kinds[k] = kinds.get(k, 0) + 1
-        if r['jazz']:
-            kinds['jazz'] = kinds.get('jazz', 0) + 1
+        for k in {jazzcheck.lines(m)[0].split(':')[0] for m in r['jazz']}:
+            kinds[k] = kinds.get(k, 0) + 1
     if kinds:
         lines += ['', '## What is left, by kind', '']
         for k, n in sorted(kinds.items(), key=lambda x: -x[1]):
-            lines.append(f'- **{k}** ({n} {"packages" if k == "jazz" else "clips"}): {ADVICE.get(k, "")}')
+            lines.append(f'- **{k}** ({n} {"packages" if k in ("jazz", "prop") else "clips"}): {ADVICE.get(k, "")}')
     for r in results:
         lines += ['', f"## {r['name']}", '']
         if r['written']:
-            mended = sum(1 for m in r['jazz'] if m['mended'])
+            mended = sum(1 for m in r['jazz'] if m.get('mended'))
             lines.append(f"Fixed copy: `{r['written'].name}` ({r['fixed']} clips changed"
                          + (f", {mended} state machines mended" if mended else '') + ').')
             lines.append('')
