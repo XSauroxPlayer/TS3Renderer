@@ -154,3 +154,15 @@ def test_own_seat():
     for name in ('a2o_chairDining_idle_breathe', 'a_barStoolOut_idle_x', 'a2o_livingChairSeated_read_x',
                  'a_couchPotato_x', 'a2o_psyDisc_seated_x', 'a2o_chair_sit_x'):
         assert seatcheck.own_seat(name, [[(0, 'x', 'b__L_Hand__'), (1, 'diningChair', 'sit_template')]]) is None
+
+
+def test_words_and_seat_objects():
+    assert seatcheck._words('TsmInterrogationChair') == {'tsm', 'interrogation', 'chair'}
+    assert seatcheck._words('chairInterrogation') == {'chair', 'interrogation'}
+    objects = [(1, 'Sims3.Gameplay.Objects.TS3Medieval.TsmInterrogationChair'),
+               (2, 'Sims3.Gameplay.Objects.TS3Medieval.TsmThrone'),
+               (3, 'Sims3.Gameplay.Objects.Seating.ChairDining')]
+    assert seatcheck.seat_objects('chairInterrogation', objects) == objects[:1]
+    assert seatcheck.seat_objects('throne', objects) == objects[1:2]
+    assert seatcheck.seat_objects('chairBooth', objects) == []
+    assert seatcheck.own_seat('a2o_gameTable_placeBet_x', [[(0, 'chairX', 'sit_template')]]) is None

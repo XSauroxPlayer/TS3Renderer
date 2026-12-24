@@ -31,9 +31,13 @@ clip. Clips that never sit are left out (a standing Sim cleaning a toilet has th
 table). The game's own (2026-12-24): 476 such clips on their seats (1819 seat rows) read gap +0.3..+5.2 cm, cover
 0.10.., sink ..9.1 cm, arms ..5.0 cm, but for the snack bowl's seated eat, arms 6-10 cm into the living chairs'
 armrests. A clip named for a seat the game's chairs and sofa do not stand for (seatcheck.own_seat: a word of its name
-or an actor of its IK table naming a booth, throne, lifeguard chair, rocket bench...) is listed as not checked; of the
-game's 476 only the 4 lifeguard chair ones are. Open for Business (2026-12-24): 44 of its 60 such clips are its
-booth's; of the rest, the seated toasts' listen sequences put the arms 6-10 cm into the armrests, like the snack bowl.
+or an actor of its IK table naming a booth, throne, lifeguard chair, rocket bench...) is tried on that seat instead:
+up to three objects of the given packages and the installed mods whose script class shares its words
+(chairInterrogation: TsmInterrogationChair), on their sit_template bones, or on the object's origin when it has none;
+with no such object it is listed as not checked. Of the game's 476 only the 4 lifeguard chair ones are its own seat's.
+TS3Medieval (2026-12-24): its interrogation chair's 27 clips on the chair read gap +0.2..+5.2 cm, all fine but one
+pose on one of three chairs (cover 0.06). Open for Business: 44 of its 60 such clips are its booth's (not installed
+here); of the rest, the seated toasts' listen sequences put the arms 6-10 cm into the armrests, like the snack bowl.
 
 Recorded (an npz of tools/rec2npz.py): a draw counts as seated when at least 20 points of the lower half of the Sim's
 torso and thighs have one of the object's upward faces within 15 cm straight under or over them; the result is the
@@ -65,6 +69,7 @@ down read gap 10.5, a sofa 6.3. `--rows` prints every seated draw or seat pose.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import re
 import sys
@@ -188,7 +193,7 @@ class Sitter:
         added, the IK targets of its table on the Sim's own bones and on the seat's (with the seat's suffix: the
         targets of sit_template_02 are _IKtarget_sitTemplate_butt_02...), the root chain solved, then the limbs."""
         clip, table = self.clip(name)
-        suffix = seat_names[slot][len(SLOT):]
+        suffix = seat_names[slot][len(SLOT):] if seat_names[slot].lower().startswith(SLOT) else ''
         index = {n.lower(): i for i, n in enumerate(seat_names)}
         records = [[(SIM_ID, self.rig.names.index(bone), n) if actor == 'x' else
                     (SEAT_ID, index.get((bone + suffix).lower(), index.get(bone.lower(), -1)), n)
@@ -261,7 +266,7 @@ THIGH_SEATED = 45.0         # degrees from straight down: a thigh nearer the ver
 SAYS_SEATED = re.compile(r'seated|sitting', re.I)
 SEAT_WORD = re.compile(r'chair|sofa|couch|loveseat|stool|bench|throne', re.I)
 # Seats the base game seats stand for: a clip named for one of them, or for none, is tried on them.
-COMMON_SEAT = re.compile(r'dining|dinning|living|sofa|couch|loveseat|barstool|^(chairs?|stool|bench)$', re.I)
+COMMON_SEAT = re.compile(r'dining|dinning|living|sofa|couch|loveseat|barstool|^(chairs?|chair[xyzw]|stool|bench)$', re.I)
 
 
 def may_sit(name: str, table: list, tracks) -> bool:
@@ -320,6 +325,37 @@ def own_seat(name: str, table: list) -> str | None:
     return None
 
 
+def _words(text: str) -> set[str]:
+    """The lower-case words of a camel-case or underscored name: TsmInterrogationChair -> tsm, interrogation, chair."""
+    return {w.lower() for w in re.findall(r'[A-Z]?[a-z]+|[A-Z]+(?![a-z])|[0-9]+', text)}
+
+
+@functools.lru_cache(maxsize=1)
+def mod_objects() -> tuple[tuple[int, str], ...]:
+    """(OBJK instance, script class) of every object of the packages given to pkg.use and the installed mods."""
+    out = []
+    for path in pkg.mod_packages():
+        try:
+            for e in pkg.read_index(path):
+                if e.type == objmesh.OBJK:
+                    m = OBJK_CLASS.search(pkg.read(e))
+                    if m:
+                        out.append((e.instance, m.group().decode()))
+        except (OSError, ValueError):
+            continue
+    return tuple(out)
+
+
+def seat_objects(seat: str, objects=None, most: int = 3) -> list[tuple[int, str]]:
+    """Up to `most` objects whose script class shares the words of a clip's own seat (chairInterrogation:
+    TsmInterrogationChair; throne: TsmThrone): all of them when the seat is one word, two otherwise."""
+    want = _words(seat)
+    need = min(2, len(want))
+    found = [(o, c) for o, c in (mod_objects() if objects is None else objects)
+             if len(want & _words(c.rsplit('.', 1)[-1])) >= need]
+    return found[:most]
+
+
 def seats_for(name: str) -> tuple:
     """The base game seats a clip is tried on, by its name: a barstool's (or a bar's), a dining chair's, a living chair's or sofa's,
     else every chair and the sofa."""
@@ -333,8 +369,9 @@ def seats_for(name: str) -> tuple:
     return DINING_SEATS + LIVING_SEATS
 
 
-def clip_fit(name: str, sitter: Sitter, steps: int = CLIP_STEPS) -> list[dict]:
-    """The clip on each of its base game seats (seats_for), at `steps` times: per seat the
+def clip_fit(name: str, sitter: Sitter, steps: int = CLIP_STEPS, seats_: list | None = None) -> list[dict]:
+    """The clip on each of its seats ((OBJK instance, seat bone); default its base game seats, seats_for), at
+    `steps` times: per seat the
     median gap, cover, sink and arms over the times the Sim sits on the seat (thighs THIGH_SEATED or more from
     straight down, the body on the seat), and how many they are. A clip named seated or sitting whose Sim stands with
     straight legs at every time gets a row with the fault that it stands in the seat (an upper body clip of another
@@ -345,7 +382,7 @@ def clip_fit(name: str, sitter: Sitter, steps: int = CLIP_STEPS) -> list[dict]:
     body = sitter.body
     seat_points, arms = body.is_(*SEAT), body.is_(*ARMS)
     out = []
-    for objd, bone in seats_for(name):
+    for objd, bone in seats_for(name) if seats_ is None else seats_:
         rig = rigmod.read(pkg.game().get(pkg.RIG, lib.rig(objd)))
         model = lib.model(objd)
         rest = pose.matrices(rig, pose.rest(rig)).astype(np.float64)
@@ -507,20 +544,34 @@ def grouped(rows: list[dict]) -> list[str]:
     return out
 
 
+def _seat_bones(objd: int) -> list[str]:
+    """The sit_template bones of an object's rig, else its root bone (an object's own seat with no sit_template,
+    such as TS3Medieval's thrones, seats the Sim on the object's origin); [] when its rig cannot be read."""
+    try:
+        rig = rigmod.read(pkg.game().get(pkg.RIG, objmesh.library().rig(objd)))
+    except Exception:  # noqa: BLE001 - no rig, or a Granny 2 one
+        return []
+    return [n for n in rig.names if n.lower().startswith(SLOT)] or rig.names[:1]
+
+
 def clip_results(path: str, sitter: Sitter) -> list[dict]:
     """Per clip of the package that may play on a seated Sim and sits on some seat: {'name', 'rows', 'line',
     'faulted', 'error'}, `line` the summary the command prints."""
     out = []
     for name, data in seated_clips(path):
         seat = own_seat(name, cm.ik_table(data))
+        on = None
         if seat:
-            out.append({'name': name, 'rows': [], 'faulted': False, 'error': False,
-                        'line': f'{name}: not checked (made for its own seat, {seat}: the game\'s chairs do not stand '
-                                'for it)'})
-            continue
+            objects = seat_objects(seat)
+            on = [(o, bone) for o, _ in objects for bone in _seat_bones(o)]
+            if not on:
+                out.append({'name': name, 'rows': [], 'faulted': False, 'error': False,
+                            'line': f'{name}: not checked (made for its own seat, {seat}, and no installed or given '
+                                    'object whose rig reads is that seat)'})
+                continue
         try:
             sitter.load(name, data)
-            rows = clip_fit(name, sitter)
+            rows = clip_fit(name, sitter, seats_=on)
         except Exception as e:      # a clip or seat this reader does not decode
             out.append({'name': name, 'rows': [], 'faulted': False, 'error': True,
                         'line': f'{name}: could not be checked ({type(e).__name__}: {e})'})
@@ -533,8 +584,9 @@ def clip_results(path: str, sitter: Sitter) -> list[dict]:
         measured = (f"gap {span('gap_cm')} cm, cover {min(r['cover'] for r in sat):.2f}.., sink "
                     f"..{max(r['sink_cm'] for r in sat):.1f} cm, arms ..{max(r['arms_cm'] for r in sat):.1f} cm"
                     if sat else 'never seated')
+        where = f' on its own seat ({seat})' if seat else ''
         out.append({'name': name, 'rows': rows, 'faulted': bool(wrong), 'error': False,
-                    'line': f"{name}: {len(rows)} seats, {measured}: {' | '.join(wrong) or 'fine'}"})
+                    'line': f"{name}: {len(rows)} seats{where}, {measured}: {' | '.join(wrong) or 'fine'}"})
     return out
 
 

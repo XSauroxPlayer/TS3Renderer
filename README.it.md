@@ -217,8 +217,9 @@ un Sim seduto, sulle sedie e su un divano del gioco base: una clip che tiene il 
 lascia le gambe dritte (una clip del solo busto di un altro gioco, come le sovrapposizioni da seduto di TS2, fatta
 diventare una clip di tutto il corpo: il Sim sta in piedi nella sedia). Delle 476 clip di questo tipo del gioco una
 sola supera un limite (la ciotola di snack mangiata da seduti: le braccia nei braccioli di una poltrona). Una clip fatta
-per la seduta di un oggetto particolare (un separé, un trono, la sedia del bagnino: lo dice una parola del nome o un
-attore della sua tabella IK) è elencata come non controllata: le sedie del gioco non la rappresentano. Una
+per la seduta di un oggetto particolare (un separé, un trono, una sedia da interrogatorio: lo dice una parola del nome
+o un attore della sua tabella IK) si prova invece su quell'oggetto, se è installato o fra i pacchetti dati; altrimenti
+è elencata come non controllata. Una
 registrazione trasformata in npz da `tools/rec2npz.py` si controlla allo stesso modo.
 
 ## Contribuire
