@@ -98,6 +98,11 @@ python tools/rec2scene.py <reg> <primo> <ultimo> <id oggetti> --choices --looks 
 python tools/bodyshape.py <registrazione.ts3rec>
 python tools/animcheck.py s.npz --start <tick>  # difetti di una scena giocata: dentro gli oggetti, pavimento, scatti
 python tools/ikfix.py s.json <clip> corretta.npz  # la stessa scena con la clip dotata dei canali IK del gioco
+python tools/ikpull.py <registrazione.ts3rec> --names mod.package  # quanto l'IK del gioco ha spostato mani, piedi, bacino di ogni clip
+python tools/rec2npz.py <registrazione.ts3rec> s.npz --objd <OBJD>  # le pose di una registrazione come npz di scena, per animcheck
+python tools/seatcheck.py --package mod.package     # ogni seduta di una mod, senza gioco: il Sim galleggia, affonda, siede a metà?
+python tools/seatcheck.py --clips --package mod.package  # le clip da seduto della mod sulle sedie e sul divano del gioco
+python tools/seatcheck.py s.npz                     # lo stesso per un Sim registrato su una seduta della mod
 python tools/clipcheck.py <pacchetto o cartella della mod>   # controllo rapido delle clip del Sim, senza scena
 python tools/clipdiff.py <vecchia> <nuova>                   # due versioni delle clip del Sim di una mod: cosa migliora e cosa peggiora
 python tools/paircheck.py <pacchetto o cartella della mod>   # ogni clip del Sim contro la clip del suo oggetto
@@ -199,6 +204,22 @@ mod, le altre mod, i prodotti del gioco): il gioco non crea niente e la mano del
 questo tipo nelle macchine del gioco e delle mod installate, qui ne mancavano cinque: oggetti dello store e di
 espansioni non installati, e l'ecografo di una mod sulla gravidanza di terzi, lasciato fuori dal suo download.
 `--no-props` salta questo controllo (legge l'indice di ogni pacchetto installato, circa 30 s).
+
+`tools/seatcheck.py` dice come si siede un Sim su una sedia, un divano, uno sgabello o una panca di una mod: quanto la
+parte bassa del busto e le cosce galleggiano sopra le facce rivolte in alto della seduta, quanto vi affondano, quanta
+parte vi poggia, e se le braccia entrano nei braccioli. La seduta di una mod usa lo script e le clip del gioco, così una
+mesh che non corrisponde alle sue ossa di seduta si vede qui. Con `--package` non serve avviare il gioco: siede un Sim
+su ogni osso di seduta con ogni ciclo che il gioco vi esegue e risolve l'IK delle clip sulle ossa della seduta come fa
+il gioco; su 122 sedute registrate in gioco dà gli stessi numeri (distanza entro 0,1 cm in 9 casi su 10). I limiti
+stanno appena oltre le sedute del gioco (205, in ogni postura, nessuna segnalata); una seduta spostata di 8 cm viene
+trovata, 3-5 cm restano in quello che fanno le sedute del gioco. Con `--clips` controlla invece le clip della mod per
+un Sim seduto, sulle sedie e su un divano del gioco base: una clip che tiene il Sim sopra la seduta o dentro, e una che
+lascia le gambe dritte (una clip del solo busto di un altro gioco, come le sovrapposizioni da seduto di TS2, fatta
+diventare una clip di tutto il corpo: il Sim sta in piedi nella sedia). Delle 476 clip di questo tipo del gioco una
+sola supera un limite (la ciotola di snack mangiata da seduti: le braccia nei braccioli di una poltrona). Una clip fatta
+per la seduta di un oggetto particolare (un separé, un trono, la sedia del bagnino: lo dice una parola del nome o un
+attore della sua tabella IK) è elencata come non controllata: le sedie del gioco non la rappresentano. Una
+registrazione trasformata in npz da `tools/rec2npz.py` si controlla allo stesso modo.
 
 ## Contribuire
 

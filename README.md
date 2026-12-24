@@ -201,7 +201,9 @@ none flagged); a seat 8 cm off is caught, 3 to 5 cm is within what the game's ow
 mod's own clips for a seated Sim instead, on base game chairs and a sofa: a clip that keeps the Sim over the seat or
 in it, and one that leaves the legs straight (an upper body clip of another game, such as TS2's seated overlays,
 made into a whole body clip: the Sim stands in the chair). Of the game's own 476 such clips only one goes past a
-limit (a snack bowl eaten seated: the arms into a living chair's armrests). A recording made into an npz by `tools/rec2npz.py` can be checked the same way.
+limit (a snack bowl eaten seated: the arms into a living chair's armrests). A clip made for an object's own seat (a
+booth, a throne, a lifeguard chair: a word of its name or an actor of its IK table says so) is listed as not checked:
+the game's chairs do not stand for it. A recording made into an npz by `tools/rec2npz.py` can be checked the same way.
 
 ## Layout
 

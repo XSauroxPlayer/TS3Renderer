@@ -30,8 +30,10 @@ every time stands in the seat: an upper body clip of another game (TS2's seated 
 clip. Clips that never sit are left out (a standing Sim cleaning a toilet has the toilet's sit_template in its
 table). The game's own (2026-12-24): 476 such clips on their seats (1819 seat rows) read gap +0.3..+5.2 cm, cover
 0.10.., sink ..9.1 cm, arms ..5.0 cm, but for the snack bowl's seated eat, arms 6-10 cm into the living chairs'
-armrests. A clip made for one object's own seat (a throne, a game table's chairs) reads on the game's chairs: a fault
-there may be the object's design.
+armrests. A clip named for a seat the game's chairs and sofa do not stand for (seatcheck.own_seat: a word of its name
+or an actor of its IK table naming a booth, throne, lifeguard chair, rocket bench...) is listed as not checked; of the
+game's 476 only the 4 lifeguard chair ones are. Open for Business (2026-12-24): 44 of its 60 such clips are its
+booth's; of the rest, the seated toasts' listen sequences put the arms 6-10 cm into the armrests, like the snack bowl.
 
 Recorded (an npz of tools/rec2npz.py): a draw counts as seated when at least 20 points of the lower half of the Sim's
 torso and thighs have one of the object's upward faces within 15 cm straight under or over them; the result is the
@@ -257,6 +259,9 @@ PELVIS = pkg.fnv32('b__pelvis__')
 CLIP_STEPS = 8              # poses per clip and seat, first to last frame
 THIGH_SEATED = 45.0         # degrees from straight down: a thigh nearer the vertical is a standing Sim's
 SAYS_SEATED = re.compile(r'seated|sitting', re.I)
+SEAT_WORD = re.compile(r'chair|sofa|couch|loveseat|stool|bench|throne', re.I)
+# Seats the base game seats stand for: a clip named for one of them, or for none, is tried on them.
+COMMON_SEAT = re.compile(r'dining|dinning|living|sofa|couch|loveseat|barstool|^(chairs?|stool|bench)$', re.I)
 
 
 def may_sit(name: str, table: list, tracks) -> bool:
@@ -304,11 +309,22 @@ def thigh_angle(rig: rigmod.Rig, model: np.ndarray) -> float:
     return float(np.mean(out))
 
 
+def own_seat(name: str, table: list) -> str | None:
+    """The seat a clip is made for when the game's chairs and sofa do not stand for it: a word of its name or an
+    actor of its IK table that names a seat other than a dining or living chair, sofa, loveseat, stool or bench
+    (Open for Business's chairBooth, a throne, a rocket bench). None for a common seat, or for none."""
+    words = re.split(r'_', name) + [actor for chain in table for _, actor, _ in chain if actor != 'x']
+    for word in words:
+        if SEAT_WORD.search(word) and not COMMON_SEAT.search(word):
+            return word
+    return None
+
+
 def seats_for(name: str) -> tuple:
-    """The base game seats a clip is tried on, by its name: a barstool's, a dining chair's, a living chair's or sofa's,
+    """The base game seats a clip is tried on, by its name: a barstool's (or a bar's), a dining chair's, a living chair's or sofa's,
     else every chair and the sofa."""
     low = name.lower()
-    if 'barstool' in low:
+    if 'barstool' in low or re.search(r'(^|_)bar(_|$)', low):     # at a bar: on its stools
         return STOOLS
     if 'dining' in low:
         return DINING_SEATS
@@ -496,6 +512,12 @@ def clip_results(path: str, sitter: Sitter) -> list[dict]:
     'faulted', 'error'}, `line` the summary the command prints."""
     out = []
     for name, data in seated_clips(path):
+        seat = own_seat(name, cm.ik_table(data))
+        if seat:
+            out.append({'name': name, 'rows': [], 'faulted': False, 'error': False,
+                        'line': f'{name}: not checked (made for its own seat, {seat}: the game\'s chairs do not stand '
+                                'for it)'})
+            continue
         try:
             sitter.load(name, data)
             rows = clip_fit(name, sitter)

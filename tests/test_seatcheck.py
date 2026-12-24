@@ -143,3 +143,14 @@ def test_seats_for():
     assert seatcheck.seats_for('a_GraphicalXTC_CouchSitDown_AF') == seatcheck.LIVING_SEATS
     assert seatcheck.seats_for('a_drink_spitOut_seated_barStool_glass') == seatcheck.STOOLS
     assert seatcheck.seats_for('a_drink_spitOut_seated_x') == seatcheck.DINING_SEATS + seatcheck.LIVING_SEATS
+    assert seatcheck.seats_for('a_elanvrOFB_toastingGlass_toast_seated_side_start_bar_x') == seatcheck.STOOLS
+    assert seatcheck.seats_for('a_toast_seated_barrel_x') == seatcheck.DINING_SEATS + seatcheck.LIVING_SEATS
+
+
+def test_own_seat():
+    assert seatcheck.own_seat('a_elanvrOFB_chairBooth_cuddle_cuddler_accept_loop01_x', []) == 'chairBooth'
+    assert seatcheck.own_seat('a2o_lifeguard_survey_breathe_x', [[(0, 'ChairLifeguard', 'sit_template')]]) == \
+        'ChairLifeguard'
+    for name in ('a2o_chairDining_idle_breathe', 'a_barStoolOut_idle_x', 'a2o_livingChairSeated_read_x',
+                 'a_couchPotato_x', 'a2o_psyDisc_seated_x', 'a2o_chair_sit_x'):
+        assert seatcheck.own_seat(name, [[(0, 'x', 'b__L_Hand__'), (1, 'diningChair', 'sit_template')]]) is None
