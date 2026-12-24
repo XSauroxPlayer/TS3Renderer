@@ -89,7 +89,7 @@ SINK_MAX = 10.0
 COVER_MIN = 0.07
 ARMS_MAX = 6.0
 SEAT = ('torso', 'L thigh', 'R thigh')
-SEAT_CLASS = re.compile(r'Seating|Chair|Sofa|Loveseat|Stool|Bench|Couch', re.I)
+SEAT_CLASS = re.compile(r'Seating|Chair|Sofa|Loveseat|Stool|(?<!work)Bench|Couch', re.I)   # a workbench is no seat
 ARMS = tuple(f'{s} {k}' for s in 'LR' for k in ('forearm', 'hand', 'fingers', 'upperarm'))
 
 

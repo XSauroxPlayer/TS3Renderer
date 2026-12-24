@@ -92,6 +92,8 @@ def test_objk_class():
     assert m.group() == b'Sims3.Gameplay.Objects.Seating.Mimics.SofaClub'
     assert seatcheck.SEAT_CLASS.search(m.group().decode())
     assert not seatcheck.SEAT_CLASS.search('Sims3.Gameplay.Objects.Tables.Mimics.TableCoffee')
+    assert not seatcheck.SEAT_CLASS.search('Sims3.Gameplay.Objects.TS2OFB.FlowerWorkbench')
+    assert seatcheck.SEAT_CLASS.search('Sims3.Gameplay.Objects.Seating.BenchPicnic')
 
 
 def test_may_sit():
