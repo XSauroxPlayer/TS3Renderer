@@ -348,12 +348,16 @@ def mod_objects() -> tuple[tuple[int, str], ...]:
 
 def seat_objects(seat: str, objects=None, most: int = 3) -> list[tuple[int, str]]:
     """Up to `most` objects whose script class shares the words of a clip's own seat (chairInterrogation:
-    TsmInterrogationChair; throne: TsmThrone): all of them when the seat is one word, two otherwise."""
+    TsmInterrogationChair; throne: TsmThrone), the seat word among them, most shared first: all of them when the
+    seat is one word, two otherwise (tinkerRocketBench: RocketBench, not TinkerHandRocket)."""
     want = _words(seat)
-    need = min(2, len(want))
-    found = [(o, c) for o, c in (mod_objects() if objects is None else objects)
-             if len(want & _words(c.rsplit('.', 1)[-1])) >= need]
-    return found[:most]
+    need, seat_words = min(2, len(want)), {w for w in want if SEAT_WORD.search(w)}
+    found = []
+    for o, c in mod_objects() if objects is None else objects:
+        shared = want & _words(c.rsplit('.', 1)[-1])
+        if len(shared) >= need and seat_words <= shared:
+            found.append((-len(shared), o, c))
+    return [(o, c) for _, o, c in sorted(found, key=lambda f: f[0])[:most]]
 
 
 def seats_for(name: str) -> tuple:
@@ -577,6 +581,9 @@ def clip_results(path: str, sitter: Sitter) -> list[dict]:
                         'line': f'{name}: could not be checked ({type(e).__name__}: {e})'})
             continue
         if not rows:
+            if seat:
+                out.append({'name': name, 'rows': [], 'faulted': False, 'error': False,
+                            'line': f'{name}: never seated on its own seat ({seat}): not a seated clip there'})
             continue                # never on a chair: not a seated clip
         wrong = grouped(rows)
         sat = [r for r in rows if np.isfinite(r['gap_cm'])]

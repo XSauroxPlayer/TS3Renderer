@@ -166,3 +166,6 @@ def test_words_and_seat_objects():
     assert seatcheck.seat_objects('throne', objects) == objects[1:2]
     assert seatcheck.seat_objects('chairBooth', objects) == []
     assert seatcheck.own_seat('a2o_gameTable_placeBet_x', [[(0, 'chairX', 'sit_template')]]) is None
+    bench = [(4, 'Sims3.Gameplay.Objects.TinkerBenches.TinkerHandRocket'),
+             (5, 'Sims3.Gameplay.Objects.TinkerBenches.RocketBench')]
+    assert seatcheck.seat_objects('tinkerRocketBench', bench) == bench[1:]
