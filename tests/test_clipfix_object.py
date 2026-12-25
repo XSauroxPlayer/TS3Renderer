@@ -24,6 +24,16 @@ def clip_of(degrees, frames=None):
     return c
 
 
+def chain_rig(names, hashes):
+    """A rig of bones each hanging from the one before, 10 cm apart along y."""
+    from engine import rig as rigmod
+    n = len(names)
+    pos = np.zeros((n, 3), np.float32)
+    pos[1:, 1] = 0.1
+    rot = np.tile(np.array([0, 0, 0, 1], np.float32), (n, 1))
+    return rigmod.Rig(list(names), list(range(-1, n - 1)), list(hashes), pos, rot, np.ones((n, 3), np.float32))
+
+
 def angles(c):
     q = c.tracks[0x1234][cm.ORIENTATION].values
     return np.degrees(np.unwrap(2 * np.arctan2(q[:, 2], q[:, 3])))
@@ -54,14 +64,13 @@ def test_sparse_keys_are_left():
 
 
 def test_a_turn_that_stays_is_spread_and_the_motion_around_it_kept(monkeypatch):
-    from engine import rig as rigmod
-    rig = rigmod.Rig.__new__(rigmod.Rig)
-    rig.names, rig.hashes = ['b__R_Hand__'], [0x1234]
+    rig = chain_rig(['b__R_Hand__'], [0x1234])
     # the hand stands still (its speed decides whether the turn is a throw's)
     monkeypatch.setattr(clipfix.ikfix, '_poses', lambda rig, c: (None, [[[0.0] * 12] for _ in range(14)]))
     # a hand turning 1 degree a frame, then 170 degrees at once at frame 6, then 1 a frame again
     deg = [0, 1, 2, 3, 4, 5, 175, 176, 177, 178, 179, 180, 181, 182]
     c = clip_of(deg)
+    c.frame_duration, c.frame_count = 1 / 30, len(deg)
     changed, lines = clipfix.spread_turns(rig, c)
     a = angles(c)
     steps = np.abs(np.diff(a))
@@ -77,6 +86,39 @@ def test_a_turn_of_a_fast_bone_is_kept(monkeypatch):
     # the hand moving 20 cm a frame: a throw
     monkeypatch.setattr(clipfix.ikfix, '_poses', lambda rig, c: (None, [[[0.2 * f] + [0.0] * 11] for f in range(14)]))
     c = clip_of([0, 1, 2, 3, 4, 5, 175, 176, 177, 178, 179, 180, 181, 182])
+    assert clipfix.spread_turns(rig, c) == ({}, [])
+
+
+def leg_clip(thigh, calf, foot):
+    c = cm.Clip.__new__(cm.Clip)
+    frames = np.arange(len(thigh))
+    c.tracks = {h: {cm.ORIENTATION: cm.Curve(cm.ORIENTATION, frames, about_z(d), None)}
+                for h, d in ((1, thigh), (2, calf), (3, foot))}
+    c.frame_duration, c.frame_count = 1 / 30, len(thigh)
+    return c
+
+
+LEG = ['b__R_Thigh__', 'b__R_Calf__', 'b__R_Foot__']
+STILL = [0, 1, 2, 3, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5]
+
+
+def test_a_thigh_and_a_foot_turning_against_each_other_are_spread_together(monkeypatch):
+    rig = chain_rig(LEG, [1, 2, 3])
+    monkeypatch.setattr(clipfix.ikfix, '_poses', lambda rig, c: (None, [[[0.0] * 12] * 3 for _ in range(14)]))
+    # the thigh turns 150 degrees at frame 6, the foot 150 back: the foot stays still in the world
+    c = leg_clip([d + 150 * (f >= 6) for f, d in enumerate(STILL)], [0] * 14, [-150 * (f >= 6) for f in range(14)])
+    changed, lines = clipfix.spread_turns(rig, c)
+    assert len(changed) == 2 and all('frame 6' in line for line in lines)
+
+
+def test_a_spread_that_turns_a_bone_below_faster_is_undone(monkeypatch):
+    rig = chain_rig(LEG, [1, 2, 3])
+    # the calf moves 20 cm a frame, so its turn is kept: spreading the thigh and the foot around it would turn the
+    # foot, still in the world before, by the calf's 100 degrees in one frame (Castaway's fightee_start, frame 43)
+    monkeypatch.setattr(clipfix.ikfix, '_poses', lambda rig, c: (None, [[[0.0] * 12, [0.2 * f] + [0.0] * 11, [0.0] * 12]
+                                                                        for f in range(14)]))
+    c = leg_clip([d + 150 * (f >= 6) for f, d in enumerate(STILL)], [100 * (f >= 6) for f in range(14)],
+                 [-250 * (f >= 6) for f in range(14)])
     assert clipfix.spread_turns(rig, c) == ({}, [])
 
 
@@ -110,12 +152,11 @@ def test_a_loop_that_closes_on_its_first_frame_is_left(monkeypatch):
 
 def test_a_turn_of_an_arm_that_holds_an_object_is_kept(monkeypatch):
     from types import SimpleNamespace
-    from engine import rig as rigmod
-    rig = rigmod.Rig.__new__(rigmod.Rig)
-    rig.names, rig.hashes = ['b__R_Hand__'], [0x1234]
+    rig = chain_rig(['b__R_Hand__'], [0x1234])
     rig.chains = [SimpleNamespace(bones=[]), SimpleNamespace(bones=[0])]
     monkeypatch.setattr(clipfix.ikfix, '_poses', lambda rig, c: (None, [[[0.0] * 12] for _ in range(14)]))
     c = clip_of([0, 1, 2, 3, 4, 5, 175, 176, 177, 178, 179, 180, 181, 182])
+    c.frame_duration, c.frame_count = 1 / 30, 14
     # the right hand on the object's crank: its grip changes with the target
     assert clipfix.spread_turns(rig, c, [[], [(0, 'object', 'slot_crank_ik')]]) == ({}, [])
     assert clipfix.spread_turns(rig, c, [[], [(0, 'x', 'b__ROOT__')]])[1]

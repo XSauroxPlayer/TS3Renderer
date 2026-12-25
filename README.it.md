@@ -158,6 +158,9 @@ le lascia fuori):
   distribuita su alcuni fotogrammi, al massimo 30 gradi ciascuno, salvo che l'osso si muova veloce (un lancio): in
   gioco la mano di `LemonadeStandAdult_SellAdult` è passata da 86 a 16 gradi per 1/60 s di cambio di rotazione, dove
   le clip del gioco restano sotto 30 (cambierebbe 50 delle 3343 clip del gioco: prese con le dita, qualche polso);
+  una distribuzione che fa girare più veloce di prima, nel modello, un osso dell'arto sotto di essa viene annullata
+  (una coscia e un piede che girano l'uno contro l'altro attorno a un polpaccio troppo veloce da distribuire: il
+  piede, prima fermo, girava di 127 gradi in un fotogramma);
 - un arto che trema (un passo oltre 45 gradi fra passi nel verso opposto, dove il percorso fra i fotogrammi attorno è
   lento: il braccio di reNuYuSenso_getOut che ruota di +21, -63, +32 gradi fra passi di 4-9) viene smussato, salvo
   che la mano o il piede alla sua estremità mantenga un percorso regolare (un avambraccio che si torce mentre la mano

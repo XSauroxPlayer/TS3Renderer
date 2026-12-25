@@ -34,7 +34,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from engine import clip as cm, clipwrite, ik, pkg  # noqa: E402
+from engine import clip as cm, clipwrite, ik, pkg, pose  # noqa: E402
 from engine import rig as rigmod  # noqa: E402
 import ikfix  # noqa: E402
 
@@ -431,6 +431,24 @@ OBJECT_TURN, OBJECT_ISOLATED = 45.0, 0.2
 # and the jumps over 60 degrees per 1/60 s went 11 -> 1: on by default (spread=False in fixed, --keep-turns).
 SPREAD = 30.0
 FAST = 10.0             # cm a frame: a bone moving faster around its turn swings (a throw), and keeps its turn
+# The bones a spread may not turn faster (the fingers under a hand may: a hand's 161 degrees in one frame, spread, is
+# worth a finger's few more, Open for Business's blowKiss_kisser_side_reject)
+SPREAD_KEEPS = {f'b__{s}_{b}__' for s in 'LR' for b in ('UpperArm', 'Forearm', 'Wrist', 'Hand', 'Thigh', 'Calf', 'Foot')} \
+    | {'b__Pelvis__', 'b__Head__'}
+
+
+def _world_turns(rig: rigmod.Rig, c: cm.Clip, bones: list[int], f0: int, f1: int) -> np.ndarray:
+    """Per bone of `bones`, the largest turn (degrees) it makes in the model from one frame to the next, f0..f1."""
+    rots = []
+    for f in range(max(f0, 0), min(f1, c.frame_count - 1) + 1):
+        m = pose.matrices(rig, pose.sample(rig, c, f * c.frame_duration))
+        rots.append([np.linalg.svd(m[i][:3, :3]) for i in bones])
+    rots = np.array([[u @ vt for u, _, vt in row] for row in rots])
+    if len(rots) < 2:
+        return np.zeros(len(bones))
+    rel = np.einsum('fbji,fbjk->fbik', rots[:-1], rots[1:])
+    cos = np.clip((np.trace(rel, axis1=2, axis2=3) - 1) / 2, -1, 1)
+    return np.degrees(np.arccos(cos)).max(axis=0)
 
 
 def spread_turns(rig: rigmod.Rig, c: cm.Clip, table: list | None = None) -> tuple[dict, list[str]]:
@@ -470,31 +488,78 @@ def spread_turns(rig: rigmod.Rig, c: cm.Clip, table: list | None = None) -> tupl
             ps = [np.array([float(v) for v in models[f][i][0:3]]) for f in range(max(frame - 2, 0), min(frame + 2, len(models)))]
             return max((float(np.linalg.norm(b - a)) * 100 for a, b in zip(ps, ps[1:])), default=0.0)
         steps = {f: kept for f, items in steps.items() if (kept := [x for x in items if speed(x[0], f) <= FAST])}
-    for frame, items in sorted(steps.items()):
-        n = int(np.ceil(max(t for _, _, t in items) / SPREAD))
-        for track, k, turn in items:
-            name, curve, q = curves[track]
-            frames = np.asarray(curve.frames, int)
-            a, b = k - (n + 1) // 2, k + n // 2          # keys a..b-1 take a share; a-1 keeps all, b on unchanged
-            a, b = max(a, 1), min(b, len(q))
-            if np.any(np.diff(frames[a - 1:b + 1]) != 1):
-                continue                                # keys not one frame apart around the step
-            r = Rotation.from_quat(q)
-            jump = r[k] * r[k - 1].inv()
-            share = Slerp([0.0, 1.0], Rotation.concatenate([Rotation.identity(), jump]))
-            for j in range(a, b):
-                s = (j - a + 1) / (b - a + 1)
-                base = r[j] if j < k else jump.inv() * r[j]
-                q[j] = (share([s])[0] * base).as_quat()
-            values = curve.values.copy()
-            values[:, :4] = q.astype(np.float32)
-            new = cm.Curve(cm.ORIENTATION, curve.frames, values, curve.no_blend)
-            c.tracks[track][cm.ORIENTATION] = new
-            curves[track] = (name, new, q)
-            changed[(track, cm.ORIENTATION)] = new
-            lines.append(f'{name}: turn of {turn:.0f}° at frame {frame} spread over frames {int(frames[a])}-'
-                         f'{int(frames[b - 1])}')
+    # The bones of the steps and the ones hanging from them, in the model: spread, none may turn more a frame than it
+    # did or than SPREAD (Castaway's a2o_y_soc_fightAttack_fightee_start, frame 43: thigh 169, calf 135, foot 158
+    # degrees, the foot still in the world; the calf moved too fast to be spread, so spreading the thigh and the foot
+    # turned the foot 127 degrees in one frame). Else those steps stay as they were. Steps whose windows meet are
+    # judged together (Open for Business's blowKiss_kisser_side_reject: the hand's 151 degrees at frame 97 after a
+    # step at 96; spread alone, the first made the hand turn 179 degrees instead of 176, both 82).
+    at = {h: i for i, h in enumerate(rig.hashes)}
+    width = {frame: int(np.ceil(max(t for _, _, t in items) / SPREAD)) for frame, items in steps.items()}
+    groups = []
+    for frame in sorted(steps):
+        lo, hi = frame - width[frame] - 1, frame + width[frame] + 1
+        if groups and lo <= groups[-1][1]:
+            groups[-1][1] = max(groups[-1][1], hi)
+            groups[-1][2].append(frame)
+        else:
+            groups.append([lo, hi, [frame]])
+    for lo, hi, frames_of in groups:
+        tops = {at[track] for f in frames_of for track, _, _ in steps[f]}
+        under = [i for i, name in enumerate(rig.names) if name in SPREAD_KEEPS and _hangs_from(rig, i, tops)]
+        before = _world_turns(rig, c, under, lo, hi) if under else None
+        kept = {track: (curves[track], c.tracks[track][cm.ORIENTATION], changed.get((track, cm.ORIENTATION)))
+                for f in frames_of for track, _, _ in steps[f]}
+        lines_before = len(lines)
+        for frame in frames_of:
+            _spread_step(c, steps[frame], width[frame], frame, curves, changed, lines)
+        if under and len(lines) > lines_before and np.any(_world_turns(rig, c, under, lo, hi)
+                                                          > np.maximum(before, SPREAD) + 1.0):
+            for track, (entry, curve, old) in kept.items():
+                curves[track] = entry
+                c.tracks[track][cm.ORIENTATION] = curve
+                if old is None:
+                    changed.pop((track, cm.ORIENTATION), None)
+                else:
+                    changed[(track, cm.ORIENTATION)] = old
+            del lines[lines_before:]
     return changed, lines
+
+
+def _spread_step(c: cm.Clip, items: list, n: int, frame: int, curves: dict, changed: dict, lines: list) -> None:
+    """Spreads the steps of one frame (spread_turns) over n frames, the curves put in c, curves and changed."""
+    from scipy.spatial.transform import Rotation, Slerp
+    for track, k, turn in items:
+        name, curve, q = curves[track]
+        q = q.copy()
+        frames = np.asarray(curve.frames, int)
+        a, b = k - (n + 1) // 2, k + n // 2          # keys a..b-1 take a share; a-1 keeps all, b on unchanged
+        a, b = max(a, 1), min(b, len(q))
+        if np.any(np.diff(frames[a - 1:b + 1]) != 1):
+            continue                                # keys not one frame apart around the step
+        r = Rotation.from_quat(q)
+        jump = r[k] * r[k - 1].inv()
+        share = Slerp([0.0, 1.0], Rotation.concatenate([Rotation.identity(), jump]))
+        for j in range(a, b):
+            s = (j - a + 1) / (b - a + 1)
+            base = r[j] if j < k else jump.inv() * r[j]
+            q[j] = (share([s])[0] * base).as_quat()
+        values = curve.values.copy()
+        values[:, :4] = q.astype(np.float32)
+        new = cm.Curve(cm.ORIENTATION, curve.frames, values, curve.no_blend)
+        c.tracks[track][cm.ORIENTATION] = new
+        curves[track] = (name, new, q)
+        changed[(track, cm.ORIENTATION)] = new
+        lines.append(f'{name}: turn of {turn:.0f}° at frame {frame} spread over frames {int(frames[a])}-'
+                     f'{int(frames[b - 1])}')
+
+
+def _hangs_from(rig: rigmod.Rig, bone: int, tops: set[int]) -> bool:
+    while bone >= 0:
+        if bone in tops:
+            return True
+        bone = rig.parents[bone]
+    return False
 
 
 # A limb bone that wobbles: a step over WOBBLE degrees (its own frame) next to a step over WOBBLE_BACK the other way,
