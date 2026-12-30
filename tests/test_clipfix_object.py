@@ -122,6 +122,19 @@ def test_a_spread_that_turns_a_bone_below_faster_is_undone(monkeypatch):
     assert clipfix.spread_turns(rig, c) == ({}, [])
 
 
+def test_a_fast_bone_swung_by_the_bone_above_is_spread_with_it(monkeypatch):
+    rig = chain_rig(LEG, [1, 2, 3])
+    # the calf moves 20 cm a frame because the thigh turns on the same frame: left out, it would turn in the
+    # model by its 100 degrees in one frame (hotTub_cuddler_makeout_reject, frame 32); all three are spread
+    monkeypatch.setattr(clipfix.ikfix, '_poses', lambda rig, c: (None, [[[0.0] * 12, [0.2 * f] + [0.0] * 11, [0.0] * 12]
+                                                                        for f in range(14)]))
+    c = leg_clip([d - 100 * (f >= 6) for f, d in enumerate(STILL)], [100 * (f >= 6) for f in range(14)],
+                 [-100 * (f >= 6) for f in range(14)])
+    changed, lines = clipfix.spread_turns(rig, c)
+    assert {track for track, _ in changed} == {1, 2, 3} and len(lines) == 3
+    assert clipfix._world_turns(rig, c, [0, 1, 2], 0, 13).max() < clipfix.SPREAD
+
+
 def test_a_loop_whose_first_frames_hold_another_pose_takes_the_pose_it_closes_on(monkeypatch):
     from engine import rig as rigmod
     rig = rigmod.Rig.__new__(rigmod.Rig)

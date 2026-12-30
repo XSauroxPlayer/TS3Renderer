@@ -149,7 +149,9 @@ The converted clips also get two fixes the game's own clips rarely need (`--keep
   `LemonadeStandAdult_SellAdult`'s hand went from 86 to 16 degrees per 1/60 s of change of turn, where the game's own
   clips stay under 30 (it would change 50 of the game's 3343 clips: finger grabs, a few wrists); a spread that makes
   a limb bone below it turn faster in the model than before is undone (a thigh and a foot turning against each other
-  around a calf too fast to spread: the foot, still before, turned 127 degrees in one frame);
+  around a calf too fast to spread: the foot, still before, turned 127 degrees in one frame), after a second try that
+  also spreads the fast bones hanging from a bone spread on that frame, whose speed is its turn, not a throw
+  (the love tub's `hotTub_cuddler_makeout_reject`: 105 degrees a frame at the calf, 33 after);
 - a limb that wobbles (a step over 45 degrees between steps the other way, where the way across is slow:
   reNuYuSenso_getOut's upper arm rolling +21, -63, +32 degrees between steps of 4 to 9) is smoothed, unless the
   hand or foot at its end keeps a steady path through it (a forearm twisting while the hand turns back the other

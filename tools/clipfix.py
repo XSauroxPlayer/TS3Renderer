@@ -479,51 +479,75 @@ def spread_turns(rig: rigmod.Rig, c: cm.Clip, table: list | None = None) -> tupl
                 steps.setdefault(int(curve.frames[k]), []).append((track, k, turn))
                 curves[track] = (name, curve, q)
     changed, lines = {}, []
+    at = {h: i for i, h in enumerate(rig.hashes)}
+    swung = {}                                  # frame -> its fast steps of bones hanging from a bone spread there
     if steps:
         models = ikfix._poses(rig, c)[1]
-        at = {h: i for i, h in enumerate(rig.hashes)}
 
         def speed(track: int, frame: int) -> float:
             i = at[track]
             ps = [np.array([float(v) for v in models[f][i][0:3]]) for f in range(max(frame - 2, 0), min(frame + 2, len(models)))]
             return max((float(np.linalg.norm(b - a)) * 100 for a, b in zip(ps, ps[1:])), default=0.0)
-        steps = {f: kept for f, items in steps.items() if (kept := [x for x in items if speed(x[0], f) <= FAST])}
+        every = steps
+        steps = {f: kept for f, items in every.items() if (kept := [x for x in items if speed(x[0], f) <= FAST])}
+        for f, items in steps.items():
+            tops = {at[track] for track, _, _ in items}
+            swung[f] = [x for x in every[f] if x not in items and _hangs_from(rig, at[x[0]], tops)]
     # The bones of the steps and the ones hanging from them, in the model: spread, none may turn more a frame than it
     # did or than SPREAD (Castaway's a2o_y_soc_fightAttack_fightee_start, frame 43: thigh 169, calf 135, foot 158
     # degrees, the foot still in the world; the calf moved too fast to be spread, so spreading the thigh and the foot
     # turned the foot 127 degrees in one frame). Else those steps stay as they were. Steps whose windows meet are
     # judged together (Open for Business's blowKiss_kisser_side_reject: the hand's 151 degrees at frame 97 after a
     # step at 96; spread alone, the first made the hand turn 179 degrees instead of 176, both 82).
-    at = {h: i for i, h in enumerate(rig.hashes)}
-    width = {frame: int(np.ceil(max(t for _, _, t in items) / SPREAD)) for frame, items in steps.items()}
+    # A group that fails is tried again with the fast bones hanging from a bone spread on the same frame: their speed is
+    # that bone's turn, not a throw (hotTub_cuddler_makeout_reject, frame 32: the thigh's 93 degrees swing the calf
+    # 55 cm; the calf spread too, no leg bone turns over 33 degrees a frame, 105 before).
+    def width(items: list) -> int:
+        return int(np.ceil(max(t for _, _, t in items) / SPREAD))
     groups = []
     for frame in sorted(steps):
-        lo, hi = frame - width[frame] - 1, frame + width[frame] + 1
+        lo, hi = frame - width(steps[frame]) - 1, frame + width(steps[frame]) + 1
         if groups and lo <= groups[-1][1]:
             groups[-1][1] = max(groups[-1][1], hi)
             groups[-1][2].append(frame)
         else:
             groups.append([lo, hi, [frame]])
-    for lo, hi, frames_of in groups:
-        tops = {at[track] for f in frames_of for track, _, _ in steps[f]}
-        under = [i for i, name in enumerate(rig.names) if name in SPREAD_KEEPS and _hangs_from(rig, i, tops)]
-        before = _world_turns(rig, c, under, lo, hi) if under else None
-        kept = {track: (curves[track], c.tracks[track][cm.ORIENTATION], changed.get((track, cm.ORIENTATION)))
-                for f in frames_of for track, _, _ in steps[f]}
-        lines_before = len(lines)
-        for frame in frames_of:
-            _spread_step(c, steps[frame], width[frame], frame, curves, changed, lines)
-        if under and len(lines) > lines_before and np.any(_world_turns(rig, c, under, lo, hi)
-                                                          > np.maximum(before, SPREAD) + 1.0):
-            for track, (entry, curve, old) in kept.items():
-                curves[track] = entry
-                c.tracks[track][cm.ORIENTATION] = curve
-                if old is None:
-                    changed.pop((track, cm.ORIENTATION), None)
-                else:
-                    changed[(track, cm.ORIENTATION)] = old
-            del lines[lines_before:]
+    for _, _, frames_of in groups:
+        tries = [{f: steps[f] for f in frames_of}]
+        if any(swung[f] for f in frames_of):
+            tries.append({f: steps[f] + swung[f] for f in frames_of})
+        for spread in tries:
+            if _spread_group(rig, c, {f: (items, width(items)) for f, items in spread.items()}, curves, changed, lines):
+                break
     return changed, lines
+
+
+def _spread_group(rig: rigmod.Rig, c: cm.Clip, group: dict, curves: dict, changed: dict, lines: list) -> bool:
+    """Spreads the steps of a group (frame -> its items and width, spread_turns); all put back, and False, if a bone of
+    SPREAD_KEEPS of the steps or hanging from them then turns more a frame than before and than SPREAD."""
+    at = {h: i for i, h in enumerate(rig.hashes)}
+    lo, hi = min(f - n - 1 for f, (_, n) in group.items()), max(f + n + 1 for f, (_, n) in group.items())
+    tracks = {track for items, _ in group.values() for track, _, _ in items}
+    under = [i for i, name in enumerate(rig.names)
+             if name in SPREAD_KEEPS and _hangs_from(rig, i, {at[track] for track in tracks})]
+    before = _world_turns(rig, c, under, lo, hi) if under else None
+    kept = {track: (curves[track], c.tracks[track][cm.ORIENTATION], changed.get((track, cm.ORIENTATION)))
+            for track in tracks}
+    lines_before = len(lines)
+    for frame, (items, n) in group.items():
+        _spread_step(c, items, n, frame, curves, changed, lines)
+    if not under or len(lines) == lines_before \
+            or not np.any(_world_turns(rig, c, under, lo, hi) > np.maximum(before, SPREAD) + 1.0):
+        return True
+    for track, (entry, curve, old) in kept.items():
+        curves[track] = entry
+        c.tracks[track][cm.ORIENTATION] = curve
+        if old is None:
+            changed.pop((track, cm.ORIENTATION), None)
+        else:
+            changed[(track, cm.ORIENTATION)] = old
+    del lines[lines_before:]
+    return False
 
 
 def _spread_step(c: cm.Clip, items: list, n: int, frame: int, curves: dict, changed: dict, lines: list) -> None:
